@@ -332,7 +332,9 @@ test("a failed load case or a failed pair paints its parts failed, and a failure
     .poll(() => paintOf(page))
     .toBe("DLT-0001:own DLT-0002:own DLT-0003:unknown DLT-0004:warn DLT-0102:own DLT-0901:own");
   await expect(page.locator("#legend")).not.toContainText("All checks passed");
-  await expect(page.locator("#legend .legend-note")).toContainText("1 check that didn't pass names no single part");
+  await expect(page.locator("#legend .legend-note")).toContainText(
+    "1 check that didn't pass can't be placed on a part of the model",
+  );
 });
 
 test("side by side on Checks paints each pane from its own build's checks, and a failed refresh withdraws them", async ({
@@ -356,7 +358,7 @@ test("side by side on Checks paints each pane from its own build's checks, and a
   await expect.poll(() => paintOf(page, 1)).not.toContain(":pass");
   expect(await paintOf(page, 0)).not.toContain(":fail");
   expect(await legendKinds(page)).not.toContain("pass");
-  await expect(page.locator("#legend .legend-note")).toContainText("No check colors");
+  await expect(page.locator("#legend .legend-note")).toContainText("Check colors are hidden");
 });
 
 test("in overlay a removed part stands where it was, and a click on it picks it", async ({ page }) => {
@@ -402,7 +404,7 @@ test("a direct link to the Parts tab says which part has no geometry once the mo
   // Review of PR #1814: the note's listener was added after the first model had shown, so a cold link missed it.
   await open(page, lamp, "version=0.2.0&compare=none&tab=parts");
   await expect(page.locator('#panel-body li.part-row[data-pn="LMP-0003"] .part-note')).toHaveText(
-    "No geometry in this model",
+    "Not in the 3D model",
   );
 });
 
@@ -414,7 +416,7 @@ test("the parts foldout lists every part, says which has no geometry and which i
   await page.locator("#parts-fold-toggle").click();
   const rows = page.locator("#parts-fold li.fold-row");
   await expect(rows).toHaveCount(6);
-  await expect(rows.filter({ hasText: "LMP-0003" })).toContainText("No geometry in this model");
+  await expect(rows.filter({ hasText: "LMP-0003" })).toContainText("Not in the 3D model");
   for (const pn of ["LMP-0008", "LMP-0009", "LMP-0010"])
     await expect(rows.filter({ hasText: pn })).toContainText("Stand-in");
   await expect(rows.filter({ hasText: "LMP-0004" }).locator(".fold-note")).toHaveCount(0);
@@ -440,7 +442,7 @@ test("the parts foldout lists every part, says which has no geometry and which i
   // The Parts tab says the same of each row, once the model has shown.
   await page.getByRole("tab", { name: "Parts" }).click();
   await expect(page.locator('#panel-body li.part-row[data-pn="LMP-0003"] .part-note')).toHaveText(
-    "No geometry in this model",
+    "Not in the 3D model",
   );
   await expect(page.locator('#panel-body li.part-row[data-pn="LMP-0008"] .part-note')).toHaveText("Stand-in");
   await expect(page.locator('#panel-body li.part-row[data-pn="LMP-0004"] .part-note')).toHaveCount(0);

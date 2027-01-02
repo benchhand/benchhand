@@ -57,7 +57,7 @@ for (const { mode, panes } of MODES) {
     await expect(rows.first().locator('[data-param="cap_wall"] ins')).toHaveText("3.25");
     await expect(rows.first()).toContainText("Added 23520 mm³");
     await expect(rows.first()).toContainText("Removed 5880 mm³");
-    await expect(page.locator("#panel-body")).not.toContainText("No part changed");
+    await expect(page.locator('#panel-body [data-outcome="unchanged"]')).toHaveCount(0);
   });
 }
 
@@ -82,9 +82,9 @@ test("a compare that could not judge LMP-0004 tints nothing and never says no pa
   await expect(page.locator("#callouts .callout")).toHaveCount(0);
   const panel = page.locator("#panel-body");
   await expect(panel).toContainText("Not compared");
-  await expect(panel).toContainText("The compare is not complete");
+  await expect(panel).toContainText("The comparison is incomplete");
   await expect(panel.locator("li.row[data-pn='LMP-0004']")).toContainText("holds no STEP for LMP-0004");
-  await expect(panel).not.toContainText("No part changed");
+  await expect(panel.locator('[data-outcome="unchanged"]')).toHaveCount(0);
 });
 
 test("the URL reopens the same view: version, compare, mode, tab and the hidden parts", async ({ page }) => {
@@ -172,7 +172,9 @@ test("the Parts tab opens a part's parameters beside the compared version's, and
   await expect(page.locator('[data-detail="LMP-0004"]')).toHaveCount(0);
 });
 
-test("an entity change that no part line holds is listed under Record as the record holds it", async ({ page }) => {
+test("an entity change that no part line holds is listed under Other changes, saying what changed and where", async ({
+  page,
+}) => {
   // Entity changes the part lines don't hold are shown as the record holds them, under Record.
   const body = (await fixture("diff/0.1.0-0.2.0", "lamp")) as {
     entities: { changes: Record<string, unknown>[] };
@@ -186,11 +188,16 @@ test("an entity change that no part line holds is listed under Record as the rec
     await open(page, "version=0.2.0&compare=0.1.0");
     const record = page.locator("li.record-change");
     await expect(record).toHaveCount(2);
-    await expect(record.first()).toContainText("requirement REQ-004");
+    await expect(record.first()).toContainText("Requirement REQ-004");
     await expect(record.first().locator("del")).toHaveText("62 g");
     await expect(record.first().locator("ins")).toHaveText("60 g");
     // LMP-0001's parameter changed but its geometry did not: it is listed as a record change, and not tinted.
-    await expect(record.nth(1)).toContainText("parameter LMP-0001/base_t");
+    await expect(record.first()).toContainText("in limit");
+    await expect(record.nth(1)).toContainText("Parameter LMP-0001/base_t");
+    // The tab says what changed where at a glance: one part changed, and two changes belong to no part.
+    await expect(page.locator(".changes-summary")).toHaveText("1 part changed · 2 other changes");
+    await expect(page.locator("#panel-body .group-heading").filter({ hasText: "Other changes" })).toBeVisible();
+    await expect(page.locator("#panel-body .group-heading").filter({ hasText: "Parts that changed" })).toBeVisible();
     await expect(page.locator("#views canvas")).toHaveAttribute("data-tinted", "LMP-0004:changed");
   } finally {
     site.override("diff/0.1.0-0.2.0", { body: JSON.stringify(await fixture("diff/0.1.0-0.2.0", "lamp")) });

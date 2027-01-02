@@ -68,7 +68,7 @@ test("the workbench opens on the record at 1440 px: every request on 127.0.0.1, 
   await expect(page.locator(".step")).toHaveCount(6);
   await expect(page.locator('.step[aria-checked="true"]')).toHaveAttribute("data-v", "0.6.0");
   await expect(page.getByRole("tab")).toHaveText(["Changes", "Checks", "Parts", "Files"]);
-  await expect(page.locator("#panel-body .panel-heading")).toHaveText("0.4.0 → 0.6.0");
+  await expect(page.locator("#panel-body .panel-heading")).toHaveText("Changes from 0.4.0 to 0.6.0");
   await expect(page.locator("#panel-body li.row[data-pn]")).toHaveText([/DLT-0002/, /DLT-0101/]);
   await expect(page.locator(".live")).toContainText("Live");
 

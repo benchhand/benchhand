@@ -11,12 +11,21 @@
 
 const LABELS_KEY = "bh.labels";
 const SELECT_KEY = "bh.selectColour";
+const XRAY_KEY = "bh.xray";
 
 function stored(key: string): boolean {
   try {
     return localStorage.getItem(key) !== "off";
   } catch {
     return true;
+  }
+}
+/** A choice that is off until the owner turns it on. */
+function storedOn(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "on";
+  } catch {
+    return false;
   }
 }
 function store(key: string, on: boolean): void {
@@ -52,6 +61,7 @@ export interface State {
   hidden: string[]; // part numbers left out of the model
   selectColour: boolean; // paint selected parts in the selection colour
   labels: boolean; // part labels on the model
+  xray: boolean; // every part see-through, so hidden and inner parts and their fits show
   pending: { version: string } | null; // while the agent builds
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
@@ -77,6 +87,7 @@ export const state: State = {
   hidden: readHidden(),
   selectColour: stored(SELECT_KEY),
   labels: stored(LABELS_KEY),
+  xray: storedOn(XRAY_KEY),
   pending: null,
   ready: null,
   follow: true,
@@ -119,6 +130,7 @@ export function set(patch: Patch): void {
   Object.assign(state, values);
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
+  if (patch.xray !== undefined) store(XRAY_KEY, patch.xray);
   if ("hidden" in patch) writeHash();
   if (["version", "base", "noCompare", "mode", "tab", "page"].some((k) => k in patch)) writeQuery();
   for (const fn of listeners) fn(state, patch);

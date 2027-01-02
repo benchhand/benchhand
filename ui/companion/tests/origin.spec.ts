@@ -21,10 +21,21 @@ test.afterEach(async () => {
 
 const elsewhere = (path: string) => ({ status: 302, headers: { location: `${witness.url}${path}` } });
 
-test("a record body that redirects to another site is refused and the other site is never asked", async ({ page }) => {
-  site.override("flow", elsewhere("flow"));
+test("the versions body that redirects to another site is refused and the other site is never asked", async ({
+  page,
+}) => {
+  site.override("versions", elsewhere("versions"));
   await page.goto(site.url);
   await expect(page.locator(".boot-error")).toContainText("The record didn't load");
+  expect(witness.hits).toEqual([]);
+});
+
+test("a flow body that redirects to another site is refused in the band, and the other site is never asked", async ({
+  page,
+}) => {
+  site.override("flow", elsewhere("flow"));
+  await page.goto(site.url);
+  await expect(page.locator("#band .flow-error")).toContainText("The flow didn't load");
   expect(witness.hits).toEqual([]);
 });
 

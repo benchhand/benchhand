@@ -7,11 +7,18 @@ import type { CheckResult, ServeCompare, ServeVersion, ServeVersions } from "../
 import { fixture } from "./fixtures";
 
 const compares = new Map<string, ServeCompare>();
+/** What a read of a body fails with, by route, in a test that needs one to fail. */
+const failing = new Map<string, string>();
+const read = async (route: string) => {
+  const why = failing.get(route);
+  if (why) throw new Error(why);
+  return fixture(route);
+};
 vi.mock("../../src/adapter/api", () => ({
   forget: () => undefined,
-  getProject: async () => fixture("project"),
-  getFlow: async () => fixture("flow"),
-  getVersions: async () => fixture("versions"),
+  getProject: () => read("project"),
+  getFlow: () => read("flow"),
+  getVersions: () => read("versions"),
   getCompare: async (from: string, to: string) => {
     const body = compares.get(`${from}-${to}`);
     if (!body) throw new Error(`no compare ${from}-${to}`);
@@ -23,13 +30,45 @@ const record = await import("../../src/record");
 
 const versions = (fixture("versions") as ServeVersions).versions;
 const rec = (): Awaited<ReturnType<typeof record.loadRecord>> => ({
-  project: fixture("project") as never,
-  flow: fixture("flow") as never,
+  project: { ok: true, value: fixture("project") } as never,
+  flow: { ok: true, value: fixture("flow") } as never,
   versions: structuredClone(versions),
 });
 const at = (r: ReturnType<typeof rec>, label: string): ServeVersion => record.versionOf(r, label);
 
-beforeEach(() => compares.clear());
+beforeEach(() => {
+  compares.clear();
+  failing.clear();
+});
+
+describe("loadRecord", () => {
+  it("reads every body of the record", async () => {
+    const got = await record.loadRecord();
+    expect(got.project).toEqual({ ok: true, value: fixture("project") });
+    expect(got.flow).toEqual({ ok: true, value: fixture("flow") });
+    expect(got.versions).toEqual(versions);
+  });
+
+  it("keeps the versions and the project when the flow fails its validator, and names the flow's failure", async () => {
+    failing.set("flow", "api/flow: /conditions/0/reason must be string");
+    const got = await record.loadRecord();
+    expect(got.flow).toEqual({ ok: false, error: "api/flow: /conditions/0/reason must be string" });
+    expect(got.project.ok).toBe(true);
+    expect(got.versions).toEqual(versions);
+  });
+
+  it("keeps the flow and the versions when the project fails", async () => {
+    failing.set("project", "api/project: /identity must be object");
+    const got = await record.loadRecord();
+    expect(got.project).toEqual({ ok: false, error: "api/project: /identity must be object" });
+    expect(got.flow.ok).toBe(true);
+  });
+
+  it("fails when the versions do: without them there is no record to show", async () => {
+    failing.set("versions", "api/versions: /versions/0/version must match pattern");
+    await expect(record.loadRecord()).rejects.toThrow("/versions/0/version");
+  });
+});
 
 describe("the versions", () => {
   it("number from 1, oldest first, and have a model exactly when they have a kept build", () => {
