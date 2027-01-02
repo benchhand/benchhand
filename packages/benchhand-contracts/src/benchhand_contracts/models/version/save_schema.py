@@ -61,7 +61,7 @@ class VersionSaveInput(ContractModel):
 
 class VersionSaveChecked(ContractModel):
     """
-    A dry run of a save: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made
+    A dry run of a save whose checks don't refuse it: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made. A dry run whose save check fails is the save's save.checks_failed error instead
     """
 
     model_config = ConfigDict(

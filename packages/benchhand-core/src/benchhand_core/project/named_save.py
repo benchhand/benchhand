@@ -446,8 +446,9 @@ def check_version(opened: Opened, request: SaveRequest) -> Checked | SaveStopped
     the parse with its record findings, the machines, the save checks and the suggestion. It takes the store lock
     to read, and neither ``HEAD.lock`` nor the admission's settlement: it writes no ref, tag, draft, record or
     stored reply, so the ``op_id`` stays free and no version number is used. The capture's blobs may stay as loose
-    objects, which git collects. A refusal a save would give before its checks is a ``SaveStopped`` with
-    ``published`` false. The request's rules are the save's."""
+    objects, which git collects. A refusal a save would give, before its checks or from them, as
+    ``save.checks_failed`` with the failed checks' error findings, is a ``SaveStopped`` with ``published`` false, so
+    a dry run never names a version a save would refuse. The request's rules are the save's."""
     site = _request_site(opened, request)
     if isinstance(site, SaveStopped):
         return site
@@ -572,8 +573,16 @@ class _Save:
         if isinstance(suggestion, Finding):
             return Checked(None, None, None, checks, (suggestion, *found))
         version = self._chosen(suggestion)
+        revision = _revision_unfit(version, derived)
+        if revision is not None:
+            raise _Refused(revision)
         tag = f"{settings.prefix}{version}"
         self._free(tag, version, frozenset(each.name for each in (*saved.tags, *versions.own)))
+        # what a save refuses after its naming, so the dry run names no version it won't make
+        failed = _checks_failed(checks, draft=False)
+        if failed is not None:
+            self.findings.extend(failed[1])
+            raise _Refused(failed[0])
         return Checked(version, tag, suggestion, checks, (*found, *suggestion.notes))
 
     def _stopped(self, finding: Finding) -> SaveStopped:
@@ -1282,11 +1291,13 @@ def _through_link(source: _Source, path: str) -> bool:
     return any("/".join(parts[:depth]) in source.links for depth in range(1, len(parts) + 1))
 
 
-def _checks_failed(checks: tuple[CheckResult, ...]) -> tuple[Finding, list[Finding]] | None:
+def _checks_failed(
+    checks: tuple[CheckResult, ...], *, draft: bool = True
+) -> tuple[Finding, list[Finding]] | None:
     """``save.checks_failed`` and the error findings of the save checks that failed, at most :data:`MOST_LIFTED` of
     them, or None when no check failed (bead bhn-v9chz). A failed check is a fact the version would carry to its
     builds and its release, so the save makes none: the refusal names each failure at the top of the reply, where
-    the guidance reads it, and the capture is kept as a draft."""
+    the guidance reads it, and the capture is kept as a draft, which a dry run (``draft`` false) never makes."""
     failed = [check for check in checks if check.status is CheckResultStatus.fail]
     if not failed:
         return None
@@ -1297,10 +1308,8 @@ def _checks_failed(checks: tuple[CheckResult, ...]) -> tuple[Finding, list[Findi
             if isinstance(each, dict) and each.get("severity") == Severity.error.value:
                 lifted.append(Finding.model_validate({k: v for k, v in each.items() if k != "status"}))
     names = ", ".join(dict.fromkeys(check.check for check in failed))
-    message = (
-        f"the save checks {names} failed with {len(lifted) or len(failed)} error(s), so no version was made; "
-        "the capture is kept as a draft"
-    )
+    kept = "the capture is kept as a draft" if draft else "the dry run keeps no draft"
+    message = f"the save checks {names} failed with {len(lifted) or len(failed)} error(s), so no version was made; {kept}"
     action = "Fix what each error finding names, then call version.save again with a new op_id."
     refusal = error(CHECKS_FAILED, PROJECT, message, subject=PROJECT, action=action)
     return refusal, lifted[:MOST_LIFTED]

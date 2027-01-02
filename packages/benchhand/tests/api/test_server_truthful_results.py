@@ -9,8 +9,9 @@ fixture kernel provider:
 
 - bhn-x46xh: a save whose records fail their schema more often than the result bound holds still shows every error
   in the reply it delivers, and leaves the payload out first;
-- bhn-ylhmg: ``version.save`` with ``dry_run`` reports those errors and makes no version, and the ``op_id`` stays
-  free for the save that follows;
+- bhn-ylhmg: ``version.save`` with ``dry_run`` gives the reply the save would: the save's refusal when its own
+  check fails, else the version and tag it would take, and makes no version, so the ``op_id`` stays free for the
+  save that follows;
 - bhn-69j78: ``jobs.result`` of a build whose checks fail reads ``fail``, with each failing check as an error, though
   the job succeeded;
 - bhn-tbmso: the print plates place a part as many times as the BOM counts it."""
@@ -48,7 +49,7 @@ CORE_3MF = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
 
 BROKEN_JOINTS = 10
 """Joints with neither a type nor an axis: each fails the assembly schema, and together they put a save's reply over
-the result bound, as the walkthrough's 0.9.0 did."""
+the result bound, as the walkthrough's 0.9.0 did, while its checks payload was sent."""
 SCHEMA = "record.schema"
 SMALL_BED = {"build_volume_mm": [12, 12, 12], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 """The lamp's printer, ``h2d``, with a bed the fixture kernel's 15 mm tall parts don't fit: ``fdm.fits_build_volume``
@@ -74,35 +75,47 @@ def _codes(envelope: dict[str, Any], code: str) -> list[dict[str, Any]]:
     return [each for each in envelope["findings"] if each["code"] == code]
 
 
-def test_a_dry_run_over_the_result_bound_shows_every_schema_error_and_leaves_the_payload_out(
+def test_a_dry_run_over_many_schema_errors_gives_the_save_s_refusal_whole_with_every_error(
     world: World,  # noqa: F811 - the imported fixture
     served: list[Served],  # noqa: F811 - the imported fixture
 ) -> None:
-    """bhn-x46xh (P0): the errors of a save sat only in the part the result bound cut off, behind an ``ok``. A save
-    whose check fails is refused since bhn-v9chz, so the dry run, which still carries every check, is the reply that
-    passes the bound."""
+    """bhn-x46xh (P0): the errors of a save sat only in the part the result bound cut off, behind an ``ok`` and its
+    checks payload. A save whose check fails is refused since bhn-v9chz, and its dry run gives that refusal, which
+    carries no checks payload: the reply is whole and shows every schema error. The cut that leaves a crowding
+    payload out before an error is guarded in ``test_result_retrieve``."""
     server = _opened(world, served)
     _break_joints(world.lamp)
 
     sent = server.call("version.save", {"message": "Broken joints", "op_id": new_ulid(), "dry_run": True})
 
-    assert sent.get("truncated") is not None, (
-        "the reply must be over the bound for this test to mean anything"
+    assert sent.get("truncated") is None, sent["truncated"]
+    assert (sent["status"], sent["findings"][0]["code"], sent["payload"]) == (
+        "error",
+        CHECKS_FAILED,
+        {"published": False},
     )
-    assert "payload" not in sent
-    assert sent["truncated"]["left_out"]["findings"]["error"] == 0
     errors = _codes(sent, SCHEMA)
     assert len(errors) >= BROKEN_JOINTS
     assert {each["path"] for each in errors} == {"assembly.toml"}
     assert all(each["severity"] == "error" for each in errors)
-    assert sent["next_actions"][-1]["tool"] == "result.retrieve"
 
 
-def test_a_dry_run_save_reports_the_record_errors_and_makes_no_version(
+def _shape(envelope: dict[str, Any]) -> list[tuple[str, str, str | None, str | None]]:
+    """Each finding of ``envelope`` as its code, severity, path and subject, in order: what a dry run and the save
+    after it share, whose messages may differ in what the save keeps."""
+    return [
+        (each["code"], each["severity"], each.get("path"), each.get("subject"))
+        for each in envelope["findings"]
+    ]
+
+
+def test_a_dry_run_of_a_save_its_own_check_refuses_names_no_version_and_gives_the_save_s_refusal(
     world: World,  # noqa: F811 - the imported fixture
     served: list[Served],  # noqa: F811 - the imported fixture
 ) -> None:
-    """bhn-ylhmg: every record error cost a version number, so the agent wrote its own validator."""
+    """bhn-ylhmg over bhn-v9chz: the dry run read ``ok`` and named 0.1.0 and its tag while the save it judged, whose
+    own schema check fails, refuses with ``save.checks_failed``. It gives that refusal now, with the check's errors
+    and no version or tag, and the save that follows with the same ``op_id`` refuses alike."""
     server = _opened(world, served)
     with (world.lamp / "assembly.toml").open("a", encoding="utf-8") as assembly:
         assembly.write('\n[joint.broken]\nparent = "base"\nchild = "head"\n')
@@ -110,17 +123,38 @@ def test_a_dry_run_save_reports_the_record_errors_and_makes_no_version(
 
     checked = server.call("version.save", {"message": "Check", "op_id": op_id, "dry_run": True})
 
-    assert (checked["status"], checked["verdict"]) == ("ok", "fail"), checked
-    payload = checked["payload"]
-    assert (payload["dry_run"], payload["published"], payload["version"]) == (True, False, "0.1.0")
+    assert checked["status"] == "error", checked
+    assert checked["findings"][0]["code"] == CHECKS_FAILED
+    assert "kept as a draft" not in checked["findings"][0]["message"]  # a dry run makes no draft
+    assert checked["payload"] == {"published": False}
+    assert [action["tool"] for action in checked["next_actions"]] == ["version.save"]
     assert _codes(checked, SCHEMA)
     assert _ok(server.call("version.list", {}))["versions"] == []
     sent = server.call("version.save", {"message": "Saved", "op_id": op_id})
-    assert sent["status"] == "error", sent  # bhn-v9chz: a save whose own check fails makes no version
-    assert sent["findings"][0]["code"] == CHECKS_FAILED
-    assert sent["payload"] == {"published": False}
-    assert _codes(sent, SCHEMA)
+    assert (sent["status"], sent["payload"]) == ("error", {"published": False}), sent
+    assert _shape(sent) == _shape(checked)
+    assert [action["tool"] for action in sent["next_actions"]] == ["version.save"]
     assert _ok(server.call("version.list", {}))["versions"] == []
+
+
+def test_a_dry_run_of_a_save_that_passes_names_the_version_and_tag_the_save_then_takes(
+    world: World,  # noqa: F811 - the imported fixture
+    served: list[Served],  # noqa: F811 - the imported fixture
+) -> None:
+    """bhn-ylhmg: a dry run of a save whose checks pass still names the version and tag a save would take, the save
+    after it with the same ``op_id`` takes exactly those, and the dry run used no version number."""
+    server = _opened(world, served)
+    op_id = new_ulid()
+
+    checked = server.call("version.save", {"message": "Check", "op_id": op_id, "dry_run": True})
+
+    assert checked["status"] == "ok", checked
+    payload = checked["payload"]
+    assert (payload["dry_run"], payload["published"], payload["version"]) == (True, False, "0.1.0")
+    assert not _codes(checked, CHECKS_FAILED)
+    assert _ok(server.call("version.list", {}))["versions"] == []
+    saved = _ok(server.call("version.save", {"message": "Saved", "op_id": op_id}))
+    assert (saved["version"], saved["tag"]) == (payload["version"], payload["tag"])
 
 
 def test_jobs_result_of_a_build_whose_checks_fail_reads_fail_with_each_failure(

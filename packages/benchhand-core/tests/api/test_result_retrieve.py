@@ -313,6 +313,36 @@ def indivisible_payload() -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
 
 
+CROWDED_PARTS, CROWDED_ERRORS = 400, 90
+"""A ``version.parts`` payload and errors that each fit the bound and together don't: the cut would keep the
+payload and leave out errors."""
+
+
+def test_a_payload_that_crowds_out_an_error_is_left_out_before_any_error(make: Callable[..., Rig]) -> None:
+    """bhn-x46xh: a result's errors sat only in the part the cut left out, behind its ``ok`` payload. The payload
+    goes first: the part sent keeps none and shows every error. This guard moved here from the server's dry-run save,
+    whose refusal of a failed check carries no checks payload since bhn-v9chz."""
+    payload = {
+        "version": "v1",
+        "path": ".benchhand/sealed/versions/v1",
+        "manifest_sha256": "0" * 64,
+        "build_digest": "1" * 64,
+        "parts": [sealed_part(n) for n in range(CROWDED_PARTS)],
+        "assembly_outputs": [],
+    }
+    errors = [finding(n) for n in range(CROWDED_ERRORS)]
+    whole = build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=errors))
+    assert size(whole) > RESULT_BOUND_BYTES
+
+    sent = make(whole, tool=PAYLOAD).call()
+
+    assert_sound(sent, PAYLOAD)
+    assert sent.payload is None
+    assert sent.truncated is not None
+    assert sent.truncated.left_out.findings.error == 0
+    assert [wire(item) for item in shown(sent) if not item.synthetic] == [wire(item) for item in errors]
+
+
 def first_finding_too_large() -> Envelope:
     return build(
         ResultParts(

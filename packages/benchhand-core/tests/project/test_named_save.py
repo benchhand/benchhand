@@ -1704,15 +1704,21 @@ def test_a_drawn_project_s_version_fits_the_rev_cell_at_1_8_mm_or_is_refused(
 ) -> None:
     """The title block's Rev. cell holds the version's semver: 8 characters at 3.5 mm, and 17 shrunk to 1.8 mm, the
     smallest size (bead bhn-h3q4z). A project with a part sheet takes a version of 17; one of 18 is refused before
-    anything is published, naming the cell and the length."""
+    anything is published, naming the cell and the length. Its dry run gives the same outcome first, and names no
+    version the save refuses."""
     drawn = world(tmp_path, source=SHEET_PROJECT)
     version = _version_of(length)
+    dry = check_version(
+        drawn.open(), SaveRequest("a check", new_ulid(), version=version, library=drawn.library)
+    )
 
     outcome = drawn.save(version=version)
 
     if code is None:
+        assert isinstance(dry, Checked) and dry.version == version, dry
         assert (saved(outcome).version, tags(drawn.root)) == (version, [f"v{version}"])
         return
+    assert isinstance(dry, SaveStopped) and (dry.finding.code, dry.published) == (code, False), dry
     refused = stopped(outcome)
     assert (refused.finding.code, refused.finding.subject, refused.published) == (code, "revision", False)
     assert "18 characters" in refused.finding.message

@@ -196,13 +196,15 @@ def version_save_body(directory: Directory) -> ToolBody:
 
 def _dry_run(opened: Opened, request: SaveRequest) -> Envelope:
     """A dry run of ``version.save`` (bead bhn-ylhmg): ``ok`` with what a save would take and its checks, and the
-    verdict they give; a refusal before the checks is the error a save gives, with ``published`` false."""
+    verdict they give; a refusal a save would give, before its checks or from them as ``save.checks_failed``, is the
+    error that save gives, with ``published`` false and no version or tag."""
     try:
         result = check_version(opened, request)
     except StorageBusyError as busy:
         return _error([busy.finding()])
     if isinstance(result, SaveStopped):
-        return _error([result.finding, *result.findings], {"published": False})
+        actions = [_SAVE_AGAIN] if result.finding.code == CHECKS_FAILED else []
+        return _error([result.finding, *result.findings], {"published": False}, actions)
     payload = {
         "dry_run": True,
         "version": result.version,
