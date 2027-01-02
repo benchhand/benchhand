@@ -696,8 +696,10 @@ def test_the_lamp_fdm_full_build_records_where_its_time_went(full: FullLamp, tmp
     the payload's stages with the work it did and the runner and its load, goes to the file
     ``BENCHHAND_BUILD_SPEED`` names, which a heavy-tier run uploads and the release notes compare with the previous
     candidate's (tools/ci/build_speed.py). The work names whether the build made and checked the FreeCAD document,
-    which it does only with a FreeCAD on the host, so a candidate that lost it is never read as faster. It records
-    and reports: no stage's time is ever a failure."""
+    which it does only with a FreeCAD on the host, so a candidate that lost it is never read as faster. Its ``export``
+    stage makes that document, so it is measured only with a FreeCAD on the host; without one the stage does none of
+    its work and is left out of the times (bead bhn-b6npy). It records and reports: no stage's time is ever a
+    failure."""
     lamp = full.journey
     stages = lamp.payload("result")["result"]["payload"]["stages"]
     (document,) = [row for row in build_checks(lamp) if row["check"] == "cad.document"]
@@ -713,7 +715,11 @@ def test_the_lamp_fdm_full_build_records_where_its_time_went(full: FullLamp, tmp
 
     written = build_speed.load(target)
     assert written["workload"] == {"freecad_document": full.freecadcmd is not None}
-    measured = {"parts", "process", "plates", "assemble", "checks", "export", "finish"}
+    measured = {"parts", "process", "plates", "assemble", "checks", "finish"}
+    if full.freecadcmd is not None:
+        measured.add("export")
+    else:
+        assert "export" not in written["top_level"], written["top_level"]
     assert measured <= written["top_level"].keys(), written["top_level"]
     for name in measured:
         ran = sum(each["seconds"] for each in stages if each["stage"] == name)
