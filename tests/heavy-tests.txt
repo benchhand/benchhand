@@ -12,6 +12,7 @@
 # run with xdist on a loaded host. The seconds are the slowest case's; they are an upper bound for a CI runner's.
 packages/benchhand-contracts/tests/test_validation.py::test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused  # 2.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_build_tools.py::test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_group_kill_and_ends_cancelled  # 1.1 s slowest of 1 case, a lamp build through the real provider host and a provider process; needed for the build cancel's stop allowance, no faster form, heavy tier
+packages/benchhand-core/tests/api/test_build_tools.py::test_a_build_displaced_by_another_builds_cancel_on_their_shared_provider_is_resent_and_publishes_once  # 7 s: two lamp builds through the real provider host, a group kill and a fresh provider process; the in-process guard kernel/test_build_stage_displaced.py stays on PRs (bhn-li8vg), heavy tier
 packages/benchhand-core/tests/api/test_profile_tools.py::test_a_failing_check_names_its_findings_in_the_envelope_and_the_audit_line  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/api/test_profile_tools.py::test_a_passing_check_has_no_finding_in_the_envelope_or_the_audit_line  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/api/test_profile_tools.py::test_a_recording_that_conflicts_with_the_record_is_written_and_the_check_reports_the_conflict  # 1.0 s slowest of 1 case

@@ -10,7 +10,8 @@ other request on it fails ``provider-exited`` (spec 010 FR-023), marked as displ
 (``tests/api/provider_host/test_deadlines.py`` pins the mark). A build's request that was only displaced is sent
 again, into its emptied output folder; one whose own job was cancelled meanwhile, or that failed on its own, is not.
 The host here is a stand-in that gives each call the next outcome of a list, as ``test_build_sheets`` stands one
-in: the displacement itself needs two jobs on one resident provider that ignores its cancel past the grace."""
+in: the displacement itself needs two jobs on one shared provider that ignores its cancel past the grace, which
+``api/test_build_tools.py`` runs through the real provider host (bead bhn-li8vg)."""
 
 from __future__ import annotations
 
