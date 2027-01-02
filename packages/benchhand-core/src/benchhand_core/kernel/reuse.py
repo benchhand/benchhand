@@ -125,6 +125,7 @@ from benchhand_core.kernel.part_key import (
 )
 from benchhand_core.kernel.part_plan import STEP_FORMAT, StagedFile, part_stages
 from benchhand_core.kernel.process_stage import PRINT_KERNEL
+from benchhand_core.kernel.result_cache import ResultCache
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
@@ -236,6 +237,8 @@ class PartReuse:
     """The launch digest of each runnable provider, read once as the build begins inside its admission
     (``ProviderHost.admit``), which adopts no launch change until the build ends: every key the build gives holds
     the digests of the providers it names, so a stored entry is reused only under the launch that made it."""
+    results: ResultCache | None = None
+    """The project's result cache, beside its part cache: the interference pairs the build reuses and stores."""
 
     def inputs_changed(self, kernel: KernelName) -> Finding | None:
         """The error of the refusal ``infra.provider.manifest_changed`` when a settings or manifest file the host
@@ -355,6 +358,7 @@ def part_reuse(
         return None, findings
     try:
         cache = PartCache.of(store, job.project_id)
+        results = ResultCache.of(store, job.project_id)
     except ValueError:  # a project id no store folder can be named by
         return None, findings
     inputs = keys if isinstance(keys, InputCheck) else None
@@ -368,6 +372,7 @@ def part_reuse(
         inputs=inputs,
         locks=locks,
         launches=launches,
+        results=results,
     )
     return reuse, findings
 

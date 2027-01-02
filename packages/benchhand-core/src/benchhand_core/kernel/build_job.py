@@ -132,7 +132,9 @@ bhn-ni4ib.8).
    counts as missing for ``outputs_present``. ``readback``, ``mass_target`` and ``features_present`` are judged from the
    build's verified records and features documents (:mod:`~benchhand_core.kernel.core_checks`), and
    ``no_interference`` of each scene pair from one ``interference`` request over the assembly's scene
-   (:mod:`~benchhand_core.kernel.interference_stage`); each is withdrawn, ``unknown`` with ``build.output_changed``,
+   (:mod:`~benchhand_core.kernel.interference_stage`), which asks only the pairs the result cache holds no entry of
+   their exact key for, unless the build is ``fresh``: a reused pair's row is judged again with the others and its
+   result marked reused (:mod:`~benchhand_core.kernel.pair_cache`); each is withdrawn, ``unknown`` with ``build.output_changed``,
    when a part it was judged from isn't its verified bytes at the final measurement. A check this build doesn't run
    yet, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
    The plan is made once from the record, before any stage is sent. A build whose assembly is credited, its files
@@ -184,11 +186,15 @@ from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, Final, get_args
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultReusedFrom,
+    CheckResultStatus,
+)
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion, FdmMachine
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint
 from benchhand_contracts.models.project.flow_schema import FlowFile
@@ -253,6 +259,7 @@ from benchhand_core.freecad.document_input import (
     document_name_refusal,
     document_role,
 )
+from benchhand_core.kernel import pair_cache
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
     ASSEMBLY_MODEL,
@@ -335,6 +342,7 @@ from benchhand_core.kernel.process_stage import (
     run_stage,
 )
 from benchhand_core.kernel.reach_stage import INSERTION_OUT, REACH_OUT, ReachKernel
+from benchhand_core.kernel.result_cache import store_pairs
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
@@ -431,6 +439,7 @@ from benchhand_core.project.settings import CONFIG_FILE, read_project_settings
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.write_limits import record_overruns
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
@@ -633,6 +642,11 @@ class _Rows:
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
     lock: tuple[str, int] | None = None
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
+    reused_results: list[dict[str, Any]] = field(default_factory=list)
+    """The receipt's row of each result whose output the result cache gave (``store/receipt``
+    ``ReceiptReusedResult``), in the order the build looked them up."""
+    results_stored: bool = False
+    """Whether the build stored a result-cache entry, so the cache is evicted as the build ends."""
     sheets: SheetRun = field(default_factory=SheetRun)
     """The part sheets the build planned, drew and published (:mod:`~benchhand_core.kernel.sheet_stage`)."""
     judged: list[Judged] = field(default_factory=list)
@@ -760,6 +774,9 @@ class BuildCall:
     stages: StageClock = field(default_factory=StageClock)
     """Where each stage's start and end go (:mod:`~benchhand_core.kernel.stage_times`): with none given, they are
     kept and written nowhere."""
+    fresh: bool = False
+    """True for ``model.build``'s ``fresh``: the build looks up no result-cache entry and runs every interference
+    pair, though it stores what it finds; the part cache is still used."""
 
 
 def build_version(
@@ -1130,13 +1147,18 @@ def _store_printed(built: _Rows) -> None:
 
 
 def _evict_stored(built: _Rows) -> None:
-    """Evict the part cache's entries of each part number this build built with a key, past the newest five."""
+    """Evict the part cache's entries of each part number this build built with a key, past the newest five, and
+    the result cache past its bounds when the build stored an entry in it."""
     if built.reuse is None:
         return
     pns = [pn for pn, row in built.parts.items() if row["source"] == "built" and "key" in row]
     failed = evicted(built.reuse.cache, pns)
     if failed is not None:
         built.findings.append(failed)
+    if built.results_stored and built.reuse.results is not None:
+        results = pair_cache.evicted_results(built.reuse.results)
+        if results is not None:
+            built.findings.append(results)
 
 
 def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> None:
@@ -2191,32 +2213,157 @@ def _interference(
     subjects: Sequence[str],
     interfaces: Mapping[str, ProjectInterface],
 ) -> list[CheckResult]:
-    """Send the one ``interference`` request over the scene the assembly was built from, and judge each pair of it
-    (:func:`~benchhand_core.checks.interference.interference_results`); each subject is ``interference.not_run`` when
-    there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
-    reply."""
+    """The ``interference`` of the scene the assembly was built from, and each pair of it judged
+    (:func:`~benchhand_core.checks.interference.interference_results`): each pair whose key a verified result-cache
+    entry holds is judged from that entry's row and marked reused (:mod:`~benchhand_core.kernel.pair_cache`), unless
+    the build is ``fresh``, and one request asks the kernel for the others. Every pair is judged with the current
+    record, reused or not. A pair the kernel is asked is ``interference.not_run`` when there is no built assembly, a
+    cancel came first, the request breaks its contract or the call gives no usable reply."""
     request = _interference_request(built, call, interfaces)
     if isinstance(request, str):
         return interfering.not_run(subjects, request)
     asked, value = request
+    keys = _pair_keys(built, value)
+    looked = pair_cache.Looked() if keys is None or call.fresh else pair_cache.reused_rows(keys, asked)
+    built.findings.extend(looked.findings)
+    built.reused_results.extend(looked.receipt)
+    instances = (
+        built.scene.instances if built.scene is not None else ()
+    )  # the request was made from the scene
+    reused = [pair for pair in asked if pair in looked.rows]
+    origins = {f"{one}+{other}": looked.origins[(one, other)] for one, other in reused}
+    found = {
+        each.subject: each.model_copy(update={"source": "reused", "reused_from": origins[each.subject]})
+        for each in interfering.interference_results(
+            reused, list(looked.rows.values()), instances, interfaces
+        )
+    }
+    _stage_reused(call.stages, looked)
+    remaining = [pair for pair in asked if pair not in looked.rows]
+    if remaining:
+        for each in _measured_pairs(kernel, built, call, (remaining, value, keys), interfaces):
+            found[each.subject] = each
+    return [found[f"{one}+{other}"] for one, other in asked]
+
+
+def _stage_reused(clock: StageClock, looked: pair_cache.Looked) -> None:
+    """One reused ``interference`` stage row of the pairs each earlier build gave, with 0 seconds."""
+    by_origin: dict[tuple[str, str, str], int] = {}
+    for origin in looked.origins.values():
+        named = (origin.version, origin.version_commit, origin.job)
+        by_origin[named] = by_origin.get(named, 0) + 1
+    for (version, commit, job), count in by_origin.items():
+        origin = {"version": version, "version_commit": commit, "job": job}
+        clock.reused("interference", f"{count} pairs from the result cache", origin)
+
+
+def _measured_pairs(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    asking: tuple[Sequence[tuple[str, str]], Mapping[str, Any], pair_cache.PairKeys | None],
+    interfaces: Mapping[str, ProjectInterface],
+) -> list[CheckResult]:
+    """Send the one ``interference`` request of ``value``'s pairs among ``remaining``, judge each, and store the
+    rows of a passing reply under ``keys``."""
+    remaining, value, keys = asking
+    subjects = [f"{one}+{other}" for one, other in remaining]
     folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
     if isinstance(folder, Finding):
         return interfering.not_run(subjects, folder.message)
+    wanted = set(remaining)
+    subset = {**value, "pairs": [each for each in value["pairs"] if (each["a"], each["b"]) in wanted]}
     body = _with_features(
-        built, value, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput
+        built, subset, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput
     )
     if isinstance(body, str):
         return interfering.not_run(subjects, body)
-    reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
+    name = assembling_kernel(built.kernels)
+    with call.stages.stage("interference", f"{provider_of(name)} {len(remaining)} pairs"):
+        reply = kernel.interference(name, built.job.folder / INTERFERENCE_OUT, body)
     if reply.output is None:
         why = f"{reply.provider} gave no interference" + (
             f": {reply.finding.message}" if reply.finding else ""
         )
         return interfering.not_run(subjects, why)
-    instances = (
-        built.scene.instances if built.scene is not None else ()
-    )  # the request was made from the scene
-    return interfering.interference_results(asked, reply.output.values.pairs, instances, interfaces)
+    if keys is not None and reply.reply is not None:
+        _store_pairs(built, keys, reply.reply, remaining)
+    instances = built.scene.instances if built.scene is not None else ()
+    return interfering.interference_results(remaining, reply.output.values.pairs, instances, interfaces)
+
+
+def _pair_keys(built: _Rows, value: Mapping[str, Any]) -> pair_cache.PairKeys | None:
+    """The key of each pair of the ``interference`` request ``value``, projected from it
+    (:func:`~benchhand_core.kernel.pair_cache.pair_documents`), or None when the build reuses and stores no pair: no
+    result cache, or an assembling kernel with no environment key or launch digest, whose lock changed or that the
+    host launched in another environment than its key names."""
+    reuse = built.reuse
+    if reuse is None or reuse.results is None:
+        return None
+    name = assembling_kernel(built.kernels)
+    runtime, provider = reuse.runtimes.get(name), provider_of(name)
+    launch = reuse.launches.get(provider)
+    if (
+        runtime is None
+        or runtime.key is None
+        or launch is None
+        or _pair_key_refused(built, provider, runtime.key)
+    ):
+        return None
+    assembly = built.pinned.assembly.model
+    joints = (assembly.joint or {}) if assembly is not None else {}
+    chains = pair_cache.chains(joints, [each["occurrence"] for each in value["occurrences"]])
+    documents = pair_cache.pair_documents(
+        value,
+        chains,
+        _features_entries(built, _press_parts(value)),
+        {"name": provider, "runtime_key": runtime.key, "launch": launch},
+        reuse.benchhand_version,
+    )
+    return pair_cache.PairKeys(reuse.results, provider, runtime.key, documents)
+
+
+def _pair_key_refused(built: _Rows, provider: str, runtime_key: str, *, storing: bool = False) -> bool:
+    """Whether ``provider``'s lock no longer holds the bytes its key was resolved from, which the build then reports
+    once, or the host launched it in another environment than ``runtime_key``: its pairs then key nothing. A lookup
+    takes a provider this build hasn't launched yet, whose launch its admission holds (``ProviderHost.admit``), as
+    a part lookup does; a store needs the one launch, of that environment, as a part store does
+    (:func:`~benchhand_core.kernel.reuse.launch_mismatch`)."""
+    assert built.reuse is not None  # the caller keys pairs only with a reuse
+    stale = built.reuse.stale_lock(provider)
+    if stale is not None:
+        if stale not in built.findings:
+            built.findings.append(stale)
+        return True
+    launched = _launch_record(built, provider)
+    if launched is None or (not launched and not storing):
+        return False
+    return sorted(each.key.digest if each is not None else "" for each in launched) != [runtime_key]
+
+
+def _store_pairs(
+    built: _Rows, keys: pair_cache.PairKeys, reply: HookOutcome, remaining: Sequence[tuple[str, str]]
+) -> None:
+    """Store each row of ``reply`` of a pair among ``remaining`` under its key, once the reply's coverage is
+    ``pass`` (:func:`~benchhand_core.kernel.result_cache.store_pairs`), and only while the assembling kernel's key
+    still holds (:func:`_pair_key_refused`)."""
+    if _pair_key_refused(built, keys.provider, keys.runtime_key, storing=True):
+        return
+    documents = {(min(pair), max(pair)): keys.documents[pair] for pair in remaining if pair in keys.documents}
+    job = built.job
+    try:
+        produced = CheckResultReusedFrom(
+            version=job.version, version_commit=str(job.version_commit), job=job.job_id
+        )
+    except ValidationError:  # a version or job no entry can name
+        return
+    stored = store_pairs(keys.cache, reply, documents, produced)
+    built.results_stored |= any(each.outcome in _PLACED for each in stored)
+    built.findings.extend(pair_cache.store_findings(stored))
+
+
+_PLACED: Final = frozenset({"stored", "replaced", "conflict"})
+"""The store outcomes that changed the result cache, so it is evicted as the build ends."""
 
 
 def _interference_request(
@@ -2291,6 +2438,13 @@ def _press_features(built: _Rows, pns: Collection[str]) -> bytes | None:
     empty. A part whose document is missing or doesn't parse has no entry."""
     if not pns:
         return None
+    document = {"format": FEATURES_FORMAT, "parts": _features_entries(built, pns)}
+    return (json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+
+
+def _features_entries(built: _Rows, pns: Collection[str]) -> dict[str, Any]:
+    """The verified features entry of each of ``pns``, as JSON, by part number: what :func:`_press_features` sends
+    and a pair's key holds. A part whose document is missing or doesn't parse has none."""
     parts: dict[str, Any] = {}
     for pn in sorted(pns):
         data = _features_of(built, pn)
@@ -2302,8 +2456,7 @@ def _press_features(built: _Rows, pns: Collection[str]) -> bytes | None:
             continue
         if entry is not None:
             parts[pn] = entry.model_dump(mode="json", exclude_none=True, by_alias=True)
-    document = {"format": FEATURES_FORMAT, "parts": parts}
-    return (json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+    return parts
 
 
 def _to_run(ran: ExpectedSet, check: str) -> bool:
@@ -3722,6 +3875,7 @@ def _receipt(
         expected=_pairs(expected),
         outputs=_outputs(outputs, built.producers),
         parts=[built.parts[pn] for pn in sorted(built.parts) if built.rows.get(pn, {}).get("state") in DONE],
+        reused_results=built.reused_results,
     )
     return receipt if isinstance(receipt, Finding) else None
 
