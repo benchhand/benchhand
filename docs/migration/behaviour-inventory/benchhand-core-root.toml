@@ -127,3 +127,8 @@ path = "packages/benchhand-core/tests/test_job_log_folder.py"
 disposition = "port"
 bead = "M3.22"
 reason = "new v8 test module: a link or a file at .benchhand/logs/jobs or .benchhand/logs is jobs.log_folder_refused before any row, a plain folder still starts a job; ports no case of the prototype, which followed links there (ADR-0026 gap closed by bhn-iwpkv)"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_changes.py"
+disposition = "keep"
+reason = "new v8 test module (bead bhn-etzaf): the job changes a waiting jobs.status waits on end a wait at the change, answer at once for a job that doesn't run and keep ended jobs within their bound; ports no case of the prototype, which had no waiting status"

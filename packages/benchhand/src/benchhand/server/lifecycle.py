@@ -122,6 +122,12 @@ class Lifecycle:
             self._in_flight[number] = tool
             return number
 
+    def stopping(self) -> bool:
+        """Whether intake stopped: shutdown began, so a call that waits, as a ``jobs.status`` with ``wait_s``
+        does, answers now rather than hold the exit back (``job_wait``)."""
+        with self._lock:
+            return self._stopped
+
     def done(self, number: int) -> None:
         """Call ``number`` is over: its answer was written, or it ended with none."""
         with self._lock:

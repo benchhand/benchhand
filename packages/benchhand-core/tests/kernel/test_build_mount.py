@@ -16,23 +16,40 @@ from __future__ import annotations
 
 import json
 import math
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.provider.protocol_schema import KernelMountDistanceInput
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelJointSweepInput,
+    KernelMountDistanceInput,
+    KernelName,
+)
+from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.mount_stage import KernelMount
+from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
-from kernel.test_build_job import LAMP_PARTS, FakeKernel, late_lost, mount_reply, unlink_after_checks
+from kernel.test_build_job import (
+    LAMP_PARTS,
+    FakeKernel,
+    late_lost,
+    mount_reply,
+    sweep_reply,
+    unlink_after_checks,
+)
 
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelMountDistanceInput"
 SEAT = (3.935, 0.0, 21.5)
 J_007 = 'child = "base-bushing"\n'
+LATCH_S = 30.0
+"""How long one side of a pair of latches waits for the other: only a build that runs them one after the other
+waits it out."""
 
 
 def _lamp(tmp_path: Path, point: tuple[float, float, float] = SEAT) -> World:
@@ -161,6 +178,63 @@ def test_a_build_of_a_flow_that_leaves_mount_out_sends_no_mount_request(
 
     assert kernel.mounts == []
     assert _outcome(_mounts(done)["j-007"]) == ("unknown", "check.excluded")
+
+
+def test_the_sweep_and_the_mount_of_a_build_on_two_providers_are_in_flight_together(
+    seated: tuple[World, str],
+) -> None:
+    """bhn-07scr: the lamp's parts are cadquery's, so its mount goes to kernel-cadquery and its joint sweep to
+    kernel-build123d, and the two requests overlap: each waits, at its provider, for the other to have been sent."""
+    project, version = seated
+    sweeping, mounting = threading.Event(), threading.Event()
+    met: dict[str, bool] = {}
+
+    def sweep(request: KernelJointSweepInput) -> KernelSweep:
+        sweeping.set()
+        met["sweep"] = mounting.wait(LATCH_S)
+        return KernelSweep("kernel-build123d", sweep_reply(request))
+
+    def mount(request: KernelMountDistanceInput) -> KernelMount:
+        mounting.set()
+        met["mount"] = sweeping.wait(LATCH_S)
+        return _measuring(request)
+
+    done, _ = _build(project, version, FakeKernel(swept=sweep, measured=mount))
+
+    assert not done.failed, done.errors
+    assert met == {"sweep": True, "mount": True}
+    assert _outcome(_mounts(done)["j-007"]) == ("pass", None)
+
+
+def test_the_sweep_and_the_mount_of_a_build_on_one_provider_run_one_after_the_other(
+    seated: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GPT r1 on #1836: a build whose parts are build123d's, or of both kernels, assembles on build123d, so its mount,
+    reach and insertion go to kernel-build123d, as its sweep does. The provider runs one request at a time and the
+    host charges the wait to the request's deadline, so the sweep runs first, on the build's own thread, and the
+    mount is sent once it has answered. The lamp's models import cadquery, which a save on build123d refuses, so the
+    build's assembling kernel is made build123d here."""
+    project, version = seated
+    monkeypatch.setattr(build_job, "assembling_kernel", lambda _kernels: KernelName.build123d)
+    ran: list[tuple[str, threading.Thread]] = []
+
+    def sweep(request: KernelJointSweepInput) -> KernelSweep:
+        ran.append(("sweep", threading.current_thread()))
+        reply = KernelSweep("kernel-build123d", sweep_reply(request))
+        ran.append(("swept", threading.current_thread()))
+        return reply
+
+    def mount(request: KernelMountDistanceInput) -> KernelMount:
+        ran.append(("mount", threading.current_thread()))
+        return KernelMount("kernel-build123d", mount_reply(request))
+
+    done, kernel = _build(project, version, FakeKernel(swept=sweep, measured=mount))
+
+    assert not done.failed, done.errors
+    assert [each.value for each, _, _ in kernel.mounts] == ["build123d"]
+    assert [each for each, _ in ran] == ["sweep", "swept", "mount"]
+    assert {thread for _, thread in ran} == {threading.current_thread()}
+    assert _outcome(_mounts(done)["j-007"]) == ("pass", None)
 
 
 def test_a_mount_the_kernel_refuses_is_unmeasured_and_the_build_goes_on(seated: tuple[World, str]) -> None:

@@ -192,7 +192,10 @@ class _Building:
             plates=Plates(kernel),
             stages=clock,
         )
-        return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
+        try:
+            return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
+        finally:
+            kernel.release_kept()  # the providers this build held up between its requests (bead bhn-32rvi)
 
 
 def _report(value: Mapping[str, Any]) -> bytes:

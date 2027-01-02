@@ -100,7 +100,7 @@ One timed stage of a build: its name, what it ran on, when it started after the 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `stage` | `BuildStageName` | yes |  |
-| `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook |
+| `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep |
 | `offset_s` | `number` | yes | Seconds from the build's start to the stage's |
 | `seconds` | `number` | yes | How long the stage took, in seconds |
 

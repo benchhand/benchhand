@@ -115,6 +115,7 @@ class Client:
     def __init__(self, edge: Edge, *, protocol: str = "2025-06-18") -> None:
         self.exit: int | None = None
         self.failure: BaseException | None = None
+        self.notifications: list[dict[str, Any]] = []
         self._replies: queue.Queue[bytes] = queue.Queue()
         self._next = 0
         in_read, in_write = os.pipe()
@@ -157,21 +158,29 @@ class Client:
         self._to_server.flush()
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """The reply to one request; each notification the server sent before it is kept in ``notifications``."""
         self._next += 1
         self.send({"jsonrpc": "2.0", "id": self._next, "method": method, "params": params})
-        reply = json.loads(self._replies.get(timeout=WAIT_S))
+        while "id" not in (reply := json.loads(self._replies.get(timeout=WAIT_S))):
+            self.notifications.append(reply)
         assert reply["id"] == self._next, reply
         return reply
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call(
+        self, tool: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """``ask``, and for an ``init`` the server refuses as unconfirmed, the call its refusal names (the user's yes,
         ``confirm_support``)."""
-        return confirming(self.ask, tool, arguments)
+        return confirming(self.ask, tool, arguments, meta)
 
-    def ask(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """The result of ``tools/call`` of ``tool``, checked: its text block is the structured envelope as compact
-        JSON, the envelope passes its contract, and it is a tool error exactly when its status is ``error``."""
-        result = self.request("tools/call", {"name": tool, "arguments": arguments})["result"]
+    def ask(self, tool: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The result of ``tools/call`` of ``tool``, with ``meta`` as its ``_meta`` when given, checked: its text
+        block is the structured envelope as compact JSON, the envelope passes its contract, and it is a tool error
+        exactly when its status is ``error``."""
+        params: dict[str, Any] = {"name": tool, "arguments": arguments}
+        if meta is not None:
+            params["_meta"] = meta
+        result = self.request("tools/call", params)["result"]
         envelope = result["structuredContent"]
         assert [block["type"] for block in result["content"]] == ["text"]
         assert json.loads(result["content"][0]["text"]) == envelope

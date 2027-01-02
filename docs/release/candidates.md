@@ -118,6 +118,8 @@ With immutable releases on, a published release takes no new asset, so this orde
 
 A candidate's release notes are release-please's changelog since the previous candidate, followed by the install pointer. The changelog lists the `feat`, `fix`, `perf` and `refactor` commits. It hides `docs`, `chore`, `test`, `ci`, `build` and `style`, and it skips any other type. The phase summary remains the record of what the candidate holds.
 
+The notes also say how the build's speed moved. The candidate's heavy-tier run builds `tests/fixtures/lamp-fdm-full` once from its wheels and uploads the stage times of that build as the `build-speed` artifact, with the runner's CPU count and load beside them (bead bhn-7tkbu). Download this candidate's and the previous one's, run `python tools/ci/build_speed.py compare previous.json this.json`, and paste its table under the changelog. Each record names the work its build did: a build without FreeCAD makes and checks no FreeCAD document, and the table of two builds of different work gives no change. It records and reports: no run fails on a build's time, and a runner under load slows every stage, so read the load line before the numbers.
+
 ## Install a candidate
 
 Before you install a candidate over an earlier build, read the [upgrade notes](upgrade-notes.md).

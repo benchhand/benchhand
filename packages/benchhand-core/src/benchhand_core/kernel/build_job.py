@@ -176,8 +176,11 @@ import hashlib
 import json
 import os
 import re
+import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future
 from contextlib import ExitStack
+from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -370,7 +373,7 @@ from benchhand_core.kernel.sheet_stage import (
     uncredited_limit,
 )
 from benchhand_core.kernel.stage_times import StageClock
-from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
+from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
 from benchhand_core.process.fdm.plates import plate_roles
@@ -2064,9 +2067,50 @@ def _swept(
     joints = assembly.joint or {}
     results: list[CheckResult] = []
     ran = expected.built(sweeping.CHECK)
+    sweep: Future[list[CheckResult]] | None = None
     if _to_run(ran, sweeping.CHECK):
         expected = ran
-        results.extend(_sweep(kernel, built, call, (joints, interfaces)))
+        if assembling_kernel(built.kernels) == SWEEP_KERNEL:
+            results.extend(_sweep(kernel, built, call, (joints, interfaces)))
+        else:
+            sweep = _beside(lambda: _sweep(kernel, built, call, (joints, interfaces)))
+    try:
+        expected = _other_inspections(kernel, built, call, (joints, expected), results)
+    finally:
+        swept = [] if sweep is None else sweep.result()
+    return expected, [*swept, *results]
+
+
+def _beside[T](work: Callable[[], T]) -> Future[T]:
+    """Run ``work`` on a thread of its own in the caller's context, the host's admission of the build included, beside
+    what the caller does next: the joint sweep's request goes to its own provider while the other inspections' go to
+    theirs (bead bhn-07scr). Only for a build whose other inspections go to another provider than the sweep's: a
+    provider runs one request at a time and the host charges the wait for it to the request's deadline
+    (``providers/residency.py``), so two requests of one provider side by side gain nothing and can cost the second
+    its deadline."""
+    done: Future[T] = Future()
+    context = copy_context()
+
+    def run() -> None:
+        try:
+            done.set_result(context.run(work))
+        except BaseException as failure:  # noqa: BLE001 - the caller's result() raises it
+            done.set_exception(failure)
+
+    threading.Thread(target=run, name="build-sweep", daemon=True).start()
+    return done
+
+
+def _other_inspections(
+    kernel: BuildKernel,
+    built: _Rows,
+    call: BuildCall,
+    of: tuple[Mapping[str, ProjectJoint], ExpectedSet],
+    results: list[CheckResult],
+) -> ExpectedSet:
+    """The mount distances, the tool reach and the insertion paths, each result appended to ``results``: the set of
+    a build that ran each one that had something to run."""
+    joints, expected = of
     ran = expected.built(mounting.CHECK)
     if _to_run(ran, mounting.CHECK):
         expected = ran
@@ -2079,7 +2123,7 @@ def _swept(
     if _to_run(ran, inserting.CHECK):
         expected = ran
         results.extend(_insertions(kernel, built, call, ran))
-    return expected, results
+    return expected
 
 
 def _judged(
