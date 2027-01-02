@@ -784,6 +784,12 @@ def test_a_topopt_job_after_the_open_that_binds_the_session_is_stamped_with_both
     assert built["status"] == "pending", built
     build_job = built["job"]["jobId"]
     assert _finished(server, build_job)["status"] == "succeeded"
+    # bhn-b6npy r1 (P1): a build of some parts, with no document and no assembly, reports its parts but never an
+    # export or an attach, which had nothing to do, among the stages it ran (on 464d0d6c both were listed).
+    timing = _ok(server.call("jobs.result", {"job_id": build_job}))["timing"]
+    ran = {each["stage"] for each in (*timing["top_level"], *timing["slowest"])}
+    assert "parts" in {each["stage"] for each in timing["top_level"]}, timing
+    assert not ran & {"export", "attach", "assemble"}, timing
 
     arguments = {
         "version": version,
@@ -988,19 +994,9 @@ def test_a_settings_edit_before_flow_advance_is_taken_and_the_build_succeeds(
 # bhn-qbxte, bhn-u5t3d and bhn-2folh): a job ends when its work does, its result says which providers started cold,
 # its payload and log time each stage, and a build of the same version while one runs follows that job.
 
-TOP_STAGES = {
-    "parts",
-    "process",
-    "plates",
-    "assemble",
-    "checks",
-    "fea",
-    "export",
-    "drawings",
-    "finish",
-    "attach",
-}
-"""The build's top-level stages, listed here as the contract names them, never read from the code."""
+ALWAYS_RUN = {"parts", "process", "checks", "finish", "attach"}
+"""The top-level stages every whole build runs, named as the contract names them, never read from the code: the rest
+(plates, assemble, fea, export, drawings) are listed only when the build had their work to do (bhn-b6npy)."""
 TOP_ORDER = (
     "parts",
     "process",
@@ -1068,7 +1064,7 @@ def test_a_build_ends_when_its_work_does_and_its_result_says_what_ran_and_where_
         False,
         f"the {PROVIDER} provider and 1 other started cold",
     ), result
-    assert TOP_STAGES <= {each["stage"] for each in stages}, stages
+    assert ALWAYS_RUN <= {each["stage"] for each in stages}, stages
     assert {("provider_start", PROVIDER), ("kernel", PROVIDER), ("request", f"{PROVIDER} kernel/build")} <= {
         (each["stage"], each.get("detail")) for each in stages
     }, stages
@@ -1080,12 +1076,14 @@ def test_a_build_ends_when_its_work_does_and_its_result_says_what_ran_and_where_
 
 
 def _assert_timing(timing: dict[str, Any], stages: list[dict[str, Any]]) -> None:
-    """bhn-b6npy: ``jobs.result``'s timing section holds the job's waits, each top-level stage once and in the order a
-    build runs them, and at most five slowest stages, slowest first. No time is asserted, only the structure."""
-    order = [name for name in TOP_ORDER if name in {each["stage"] for each in stages}]
-    assert [each["stage"] for each in timing["top_level"]] == order, timing
-    assert order[0] == "parts" and order[-1] == "attach", order
-    assert timing["queue_wait_s"] >= 0 and timing["run_s"] >= 0 and timing["stages_s"] > 0, timing
+    """bhn-b6npy: ``jobs.result``'s timing section lists each top-level stage the payload lists once, and the stages
+    that always run in the order a build runs them; at most five slowest stages, slowest first, each one the payload
+    lists. No time is asserted, only the structure."""
+    names = [each["stage"] for each in timing["top_level"]]
+    assert sorted(names) == sorted({each["stage"] for each in stages} & set(TOP_ORDER)), timing
+    always = [name for name in names if name in ("parts", "process", "checks", "finish", "attach")]
+    assert always == ["parts", "process", "checks", "finish", "attach"], timing
+    assert isinstance(timing["stages_s"], float) and "run_s" not in timing, timing
     slowest = timing["slowest"]
     assert 0 < len(slowest) <= 5, timing
     assert [each["seconds"] for each in slowest] == sorted(

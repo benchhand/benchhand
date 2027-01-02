@@ -284,12 +284,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
     ("gc",): (Row(tool="gc.collect", audit="project"),),
     # bhn-b6npy: `jobs timing` reads the journal of the world's project, which holds no job: `jobs.unknown_job`, exit 1.
-    # Opening the job service creates the journal file when the project has none, as `debug call` of a job tool does.
-    ("jobs", "timing"): (
-        Row(
-            ("job-nope",), "jobs.result", code=1, audit="project", writes=("project/.benchhand/jobs.sqlite*",)
-        ),
-    ),
+    # The lookup is read-only: it creates no journal file and writes nothing but the project's audit entry.
+    ("jobs", "timing"): (Row(("job-nope",), "jobs.result", code=1, audit="project"),),
     # bhn-ve3j8: `prime` reads the map, then the topic of the stage the world's project is at: two flow.guide calls.
     ("prime",): (Row(tool="flow.guide", calls=2, audit="project"),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing

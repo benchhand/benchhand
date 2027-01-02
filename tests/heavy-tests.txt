@@ -575,7 +575,6 @@ packages/benchhand/tests/api/test_server_build.py::test_a_flow_condition_over_bu
 packages/benchhand/tests/test_cli_debug_call.py::test_job_completed_prints_final_result  # a real model.build through the run's job service and a provider process, over 1 s; needed for FR-048's wait, no faster form
 packages/benchhand/tests/test_cli_debug_call.py::test_job_interrupted_prints_interrupted_result  # as above, an interrupt of the wait
 packages/benchhand/tests/test_cli_debug_call.py::test_job_final_result_is_stamped_and_audited  # as above, the stamp and audit entry of the finaliser
-packages/benchhand/tests/test_cli_jobs_timing.py::test_a_finished_build_reads_back_its_timing_in_another_run_as_json_and_as_text  # a real model.build through a provider process, over 1 s, read back by a second main(); the server's own timing assertions stay on pull requests in test_server_build (bhn-b6npy)
 packages/benchhand-core/tests/flow/test_findings_catalogue.py::test_the_flow_catalogue_and_its_emitters_pass_the_static_check  # 15.8 s of 1 case: the one static check parses every package source (constitution IX)
 packages/benchhand/tests/api/test_debug_call_parity.py  # 1 s to 4 s a case under load: each case runs a setup server, a server on its copy and a debug call on the other copy; SC-007 needs every tool through both surfaces, no cheaper form, heavy tier
 packages/benchhand/tests/test_cli_mcp.py::test_mcp_launcher_real_entry  # 3 s: the process of `benchhand mcp` starts, answers initialize and tools/list and exits; only a process shows the real entry, heavy tier

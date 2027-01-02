@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's timing report, 2027-01-02; bead `bhn-b6npy`). `JobResult`, the payload of `jobs.result`, gains `timing`, a `JobTiming`: the seconds the job waited queued (`queue_wait_s`, whole seconds, as the job's own timestamps are) and ran (`run_s`), the seconds its timed stages span (`stages_s`), the build's top-level stages as each ran in total, in the order a build runs them (`top_level`, each a `StageTotal`), its slowest stages of any level (`slowest`, at most 5, each a `TimedStage` as the payload's `stages` lists it) and `cache_reused`, which names what the build's cache supplied instead of doing it and which no build fills yet, so it is absent. A job whose kept result lists no stages has the two waits and empty lists. No input changes, and `timing` is a new field of an output that a client reads by name. Migration note: none.
+        `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's timing report, 2027-01-02; bead `bhn-b6npy`). `JobResult`, the payload of `jobs.result`, gains `timing`, a `JobTiming`: the seconds between the job's recorded lifecycle times, whole seconds as the journal writes them: creation to start (`created_to_started_s`) and start to the reap that finished it (`started_to_finished_s`), each absent when its times read backwards; the seconds its timed stages span (`stages_s`), the build's top-level stages as each ran in total, in the order a build runs them (`top_level`, each a `StageTotal`), its slowest stages of any level (`slowest`, at most 5, each a `TimedStage` as the payload's `stages` lists it) and `cache_reused`, which names what the build's cache supplied instead of doing it and which no build fills yet, so it is absent. A job whose kept result lists no stages has the lifecycle fields and empty lists; a stage row that fails `TimedStage`'s schema is left out. A build leaves out a stage that had nothing to do. No input changes, and `timing` is a new field of an output that a client reads by name. Migration note: none.
         """,
     },
     #{
@@ -89,7 +89,7 @@ const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
 const jobsResultTool: Tool.Descriptor.ToolDescriptor = #{
   name: "jobs.result",
   title: "Job result",
-  description: "Returns a finished job's kept result and its handle, with its timing: the queue wait, the run, each top-level stage of a build and its slowest stages. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+  description: "Returns a finished job's kept result and its handle, with its timing: its recorded lifecycle times, each top-level stage a build ran and its slowest stages. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -168,21 +168,21 @@ model JobResult {
   timing: JobTiming;
 }
 
-/** The timing report of a finished job. queue_wait_s and run_s come from the job's handle, whose times are whole seconds, so each is right to a second; the stage fields come from the kept result's payload, in seconds as its build clock read them, and are empty for a job whose result lists no stages */
+/** The timing report of a finished job. It reports only what was recorded, each field named by what it measures. The two lifecycle fields are read from the handle's journal times, which are whole seconds: startedAt is written once the job's work was launched and finishedAt once the service reaped its end, which may be after the work exited, so neither is the work's own run time. An interval whose end reads before its start is absent, never 0. The stage fields come from the kept result's payload, in seconds as its build clock read them, and list each stage the build timed as doing its work: a build leaves out a stage that had nothing to do, such as export without a document or attach on a build of some parts. A kept result written before that rule may list such a stage. The build-speed record of PR #1851 is built from these fields: its total_s is stages_s, absent here when no stage was timed, and its top_level map is this top_level list keyed by stage, empty when no stage was timed */
 model JobTiming {
-  /** Seconds from the job's creation to its start, or, for a job that ended before it started, to its end; absent when the handle has no end */
+  /** Seconds from the job's createdAt to its startedAt, as the journal recorded them, launch included; absent for a job that never started or whose times read backwards */
   @minValue(0)
-  queue_wait_s?: float64;
+  created_to_started_s?: float64;
 
-  /** Seconds from the job's start to its end; absent for a job that never started */
+  /** Seconds from the job's startedAt to its finishedAt, as the journal recorded them, the wait for the service to reap the job included; absent for a job that never started, has no end or whose times read backwards */
   @minValue(0)
-  run_s?: float64;
+  started_to_finished_s?: float64;
 
   /** Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed. */
   @minValue(0)
   stages_s?: float64;
 
-  /** The top-level stages the result lists, each with the seconds of all its runs summed, in the order a build runs them. */
+  /** The top-level stages the result lists as run, each with the seconds of all its runs summed, in the order a build runs them. */
   @maxItems(16)
   top_level: StageTotal[];
 

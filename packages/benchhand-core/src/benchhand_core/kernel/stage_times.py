@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
-__all__ = ["BUILD_STAGES", "MAX_STAGES", "StageClock", "StageTime"]
+__all__ = ["BUILD_STAGES", "MAX_STAGES", "StageClock", "StageTime", "Timed"]
 
 BUILD_STAGES = (
     "parts",
@@ -75,6 +75,17 @@ class StageTime:
         return wire
 
 
+class Timed:
+    """A stage the clock times, which its block marks ``skip()`` when it had nothing to do."""
+
+    def __init__(self) -> None:
+        self.skipped = False
+
+    def skip(self) -> None:
+        """Leave the stage out of the times kept: it did none of its work."""
+        self.skipped = True
+
+
 class StageClock:
     """The stage times of one build, written to the open log descriptor ``log``, which the clock owns and ``close``
     closes (at most ``max_bytes`` in all), and reported as progress to ``progress``; with neither, the times are
@@ -98,17 +109,23 @@ class StageClock:
         self._done: set[str] = set()
 
     @contextmanager
-    def stage(self, name: str, detail: str | None = None) -> Iterator[None]:
-        """Time the stage ``name`` on ``detail`` while the block runs."""
+    def stage(self, name: str, detail: str | None = None) -> Iterator[Timed]:
+        """Time the stage ``name`` on ``detail`` while the block runs. A block that did none of the stage's work says
+        so with ``skip()``: the stage is then left out of ``times``, so the payload never lists as run a stage that
+        wasn't, and its log line says ``skipped``. It counts as done for the progress either way."""
         begun = self._clock()
         self._write(name, detail, "start")
         if name in BUILD_STAGES:
             self._report(f"{name} running")
+        timed = Timed()
         try:
-            yield
+            yield timed
         finally:
             seconds = self._clock() - begun
-            self.add(name, detail, begun - self._started, seconds)
+            if timed.skipped:
+                self._write(name, detail, "skipped")
+            else:
+                self.add(name, detail, begun - self._started, seconds)
             if name in BUILD_STAGES:
                 with self._lock:
                     self._done.add(name)

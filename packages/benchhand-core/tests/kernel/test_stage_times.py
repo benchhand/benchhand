@@ -52,3 +52,22 @@ def test_the_attach_stage_is_reported_as_the_progress_while_it_runs_and_the_last
 
     assert reported[-1] == (0.9, "attach running")
     assert [each.stage for each in clock.times()] == list(BUILD_STAGES)
+
+
+def test_a_stage_its_block_skips_is_left_out_of_the_times_and_its_log_says_skipped(tmp_path: Path) -> None:
+    """PR #1859 review r1 (P1): a stage that had nothing to do, such as export with no document, is never listed as
+    run: the payload's times leave it out and its log line says so (at 464d0d6c every wrapper was listed)."""
+    log = tmp_path / "job.log"
+    with open(log, "ab") as opened:
+        clock = StageClock(os.dup(opened.fileno()), max_bytes=10_000)
+    with clock.stage("parts"):
+        pass
+    with clock.stage("export") as timed:
+        timed.skip()
+    clock.close()
+
+    assert [each.stage for each in clock.times()] == ["parts"]
+    assert [line.split(" ")[2:4] for line in log.read_text(encoding="utf-8").splitlines()][-1] == [
+        "export",
+        "skipped",
+    ]

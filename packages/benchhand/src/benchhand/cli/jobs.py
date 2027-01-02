@@ -5,7 +5,8 @@
 """``benchhand jobs timing <id>`` (bead bhn-b6npy): where a finished job's time went.
 
 The command runs ``jobs.result`` through the chain, on the project folder ``--project DIR`` names or the working
-directory, with a job service over the project's journal, so it reads a job that an earlier ``benchhand mcp`` ran. It
+directory, over a read-only lookup of the project's journal, so it reads a job that an earlier ``benchhand mcp`` ran
+and never opens a job service, whose start would prune old jobs and delete their kept results. It
 prints the handle and the ``timing`` of that answer, never the kept result, as a table or, with ``--json``, as the
 envelope whose payload is ``{"job": ..., "timing": ...}``. A job that isn't finished, or isn't known, prints the
 refusal ``jobs.result`` gives, and exits as any refused call does."""
@@ -62,14 +63,14 @@ def _reused(timing: dict[str, Any]) -> str:
 
 
 def timing_text(envelope: Envelope) -> str:
-    """The lines of ``envelope``'s timing: the job, its waits, each top-level stage and the slowest stages."""
+    """The lines of ``envelope``'s timing: the job, its recorded lifecycle times, the span of its timed stages, each top-level stage and the slowest stages."""
     payload: Any = envelope.payload
     job, timing = payload["job"], payload["timing"]
     lines = [
         f"job {job['jobId']} ({job['kind']}, {job['status']})",
-        f"queue wait: {_seconds(timing.get('queue_wait_s'))}",
-        f"run: {_seconds(timing.get('run_s'))}",
-        f"stages: {_seconds(timing.get('stages_s'))}",
+        f"created to started (recorded): {_seconds(timing.get('created_to_started_s'))}",
+        f"started to finished (recorded, reap included): {_seconds(timing.get('started_to_finished_s'))}",
+        f"timed stages span: {_seconds(timing.get('stages_s'))}",
         "top-level stages:",
         *[f"  {each['stage']}: {_seconds(each['seconds'])}" for each in timing["top_level"]],
         "slowest stages:",
@@ -89,7 +90,7 @@ def jobs_timing(
     project: ProjectOption = None,
     json_output: JsonOption = False,
 ) -> None:
-    """Show where a finished job's time went: its queue wait, its run, each top-level stage of a build and its
+    """Show where a finished job's time went: its recorded lifecycle times, each top-level stage of a build and its
     slowest stages. Reads the job's kept result, and writes nothing."""
     edge = ctx.find_object(Edge)
     if edge is None:

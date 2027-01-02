@@ -22,6 +22,7 @@ is a bug and still raises.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Protocol
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
@@ -47,7 +48,13 @@ from benchhand_core.jobs.errors import (
     UnknownKind,
 )
 from benchhand_core.jobs.finalise import ResultFinaliser
-from benchhand_core.jobs.journal import JournalBusy, JournalError, JournalUnavailable, StartUndetermined
+from benchhand_core.jobs.journal import (
+    JournalBusy,
+    JournalError,
+    JournalOffReason,
+    JournalUnavailable,
+    StartUndetermined,
+)
 from benchhand_core.jobs.keys import JOBS_STATUS_TOOL, JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.kinds import JobKinds
 from benchhand_core.jobs.service import JobService, JobStart
@@ -215,7 +222,16 @@ def cancel_job(service: JobService, job_id: str) -> JobOutcome:
         return _not_answered(service, error, JOBS_CANCEL_TOOL)
 
 
-def job_result(service: JobService, job_id: str) -> ResultOutcome:
+class KeptResults(Protocol):
+    """What ``job_result`` reads: a job service, or the read-only ``JournalLookup`` of ``benchhand jobs timing``."""
+
+    @property
+    def journal_off_reason(self) -> JournalOffReason | None: ...
+
+    def kept_result(self, job_id: str) -> JobResult: ...
+
+
+def job_result(service: KeptResults, job_id: str) -> ResultOutcome:
     """The kept result of `job_id`, a `succeeded`, `failed` or `cancelled` job, beside its handle (FR-049, FR-051,
     FR-059). It reads the kept file and never finalises again, so repeated lookups, and lookups after a restart,
     return the same result. A job with no result to serve is `Refused`, with a next action (FR-032)."""
@@ -229,7 +245,7 @@ def _answered(handle: JobHandle, rerun: ReRunCall | None) -> Answered:
     return Answered(handle) if rerun is None else Answered(handle, rerun)
 
 
-def _not_answered(service: JobService, error: BaseException, tool: str) -> Unknown | Unverifiable | Refused:
+def _not_answered(service: KeptResults, error: BaseException, tool: str) -> Unknown | Unverifiable | Refused:
     if isinstance(error, UnknownJob):
         return Unknown(_finding(UNKNOWN_JOB, tool, _unknown(service, error)))
     if isinstance(error, JobUnverifiable | RecordError):
@@ -237,7 +253,7 @@ def _not_answered(service: JobService, error: BaseException, tool: str) -> Unkno
     return _refused(error, tool)
 
 
-def _unknown(service: JobService, error: UnknownJob) -> str:
+def _unknown(service: KeptResults, error: UnknownJob) -> str:
     """The unknown job's message. With the journal off it says so, since the id may have been journaled (R7)."""
     reason = service.journal_off_reason
     if reason is None:

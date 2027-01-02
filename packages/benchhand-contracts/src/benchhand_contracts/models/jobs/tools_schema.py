@@ -147,20 +147,20 @@ class CacheReuse(ContractModel):
 
 class JobTiming(ContractModel):
     """
-    The timing report of a finished job. queue_wait_s and run_s come from the job's handle, whose times are whole seconds, so each is right to a second; the stage fields come from the kept result's payload, in seconds as its build clock read them, and are empty for a job whose result lists no stages
+    The timing report of a finished job. It reports only what was recorded, each field named by what it measures. The two lifecycle fields are read from the handle's journal times, which are whole seconds: startedAt is written once the job's work was launched and finishedAt once the service reaped its end, which may be after the work exited, so neither is the work's own run time. An interval whose end reads before its start is absent, never 0. The stage fields come from the kept result's payload, in seconds as its build clock read them, and list each stage the build timed as doing its work: a build leaves out a stage that had nothing to do, such as export without a document or attach on a build of some parts. A kept result written before that rule may list such a stage. The build-speed record of PR #1851 is built from these fields: its total_s is stages_s, absent here when no stage was timed, and its top_level map is this top_level list keyed by stage, empty when no stage was timed
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    queue_wait_s: Annotated[float | None, Field(ge=0.0)] = None
+    created_to_started_s: Annotated[float | None, Field(ge=0.0)] = None
     """
-    Seconds from the job's creation to its start, or, for a job that ended before it started, to its end; absent when the handle has no end
+    Seconds from the job's createdAt to its startedAt, as the journal recorded them, launch included; absent for a job that never started or whose times read backwards
     """
-    run_s: Annotated[float | None, Field(ge=0.0)] = None
+    started_to_finished_s: Annotated[float | None, Field(ge=0.0)] = None
     """
-    Seconds from the job's start to its end; absent for a job that never started
+    Seconds from the job's startedAt to its finishedAt, as the journal recorded them, the wait for the service to reap the job included; absent for a job that never started, has no end or whose times read backwards
     """
     stages_s: Annotated[float | None, Field(ge=0.0)] = None
     """
@@ -168,7 +168,7 @@ class JobTiming(ContractModel):
     """
     top_level: Annotated[list[StageTotal], Field(max_length=16)]
     """
-    The top-level stages the result lists, each with the seconds of all its runs summed, in the order a build runs them.
+    The top-level stages the result lists as run, each with the seconds of all its runs summed, in the order a build runs them.
     """
     slowest: Annotated[list[TimedStage], Field(max_length=5)]
     """

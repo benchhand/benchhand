@@ -229,6 +229,26 @@ def _kept_bytes(path: Path, job_id: str) -> bytes:
     return content
 
 
+def kept_of_entry(entry: JobJournalEntry, path: Path) -> dict[str, Any]:
+    """The result kept at ``path`` for the job whose entry is ``entry``, judged by that entry alone. Raises
+    NotFinalised for a job that isn't finished, JobResultTooLarge for a result over the cap, kept or not, and
+    ResultMissing for one that is gone, isn't a regular file or can't be read, with the call that makes it again."""
+    job_id = entry.job_id
+    if entry.status not in FINISHED_STATUSES:
+        rerun = rerun_call(entry) if entry.status is JobStatus.interrupted else None
+        raise NotFinalised(job_id, entry.status, rerun)
+    if entry.result_path is None and entry.result_sha256 is not None:
+        raise JobResultTooLarge(
+            f"job {job_id}'s finalised result was over {RESULT_MAX_BYTES} bytes, so it wasn't kept"
+        )
+    try:
+        if entry.result_path is None:
+            raise _Unreadable("wasn't written when the job finished")
+        return _kept_object(_kept_bytes(path, job_id))
+    except _Unreadable as unreadable:
+        raise ResultMissing(job_id, str(unreadable), _recovery_call(entry)) from None
+
+
 class JobService:
     # A method bound as `name = module.name` is defined in service_lifecycle, service_journal or service_reads
     # with `self` typed JobService: the class keeps every method under its name, so callers and patches see one
@@ -649,19 +669,7 @@ class JobService:
         stands in for it. Raises what ``kept_result`` raises for a job that isn't finished or whose kept result is
         over the cap or can't be read."""
         job_id = entry.job_id
-        if entry.status not in FINISHED_STATUSES:
-            rerun = rerun_call(entry) if entry.status is JobStatus.interrupted else None
-            raise NotFinalised(job_id, entry.status, rerun)
-        if entry.result_path is None and entry.result_sha256 is not None:
-            raise JobResultTooLarge(
-                f"job {job_id}'s finalised result was over {RESULT_MAX_BYTES} bytes, so it wasn't kept"
-            )
-        try:
-            if entry.result_path is None:
-                raise _Unreadable("wasn't written when the job finished")
-            return _kept_object(_kept_bytes(self._kept_path(job_id), job_id))
-        except _Unreadable as unreadable:
-            raise ResultMissing(job_id, str(unreadable), _recovery_call(entry)) from None
+        return kept_of_entry(entry, self._kept_path(job_id))
 
     report_progress = service_reads.report_progress
 

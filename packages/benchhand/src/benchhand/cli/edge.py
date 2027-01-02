@@ -66,6 +66,7 @@ from benchhand_core.config.load import (
     LoadedConfig,
     load_config,
 )
+from benchhand_core.jobs.lookup import JournalLookup
 from benchhand_core.middleware import (
     BoundProject,
     CallContext,
@@ -77,6 +78,7 @@ from benchhand_core.middleware import (
     InputModelMissing,
     InputOutsideRoots,
     JobServicePort,
+    JournalReadPort,
     NamedRoot,
     NoClientState,
     NoJobService,
@@ -152,10 +154,10 @@ which may write beside a policy provider's lists (spec 009, FR-043). Such a call
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
 DEBUG_CALL = ("debug", "call")
-JOBS_TIMING = ("jobs", "timing")
-JOB_COMMANDS = (DEBUG_CALL, JOBS_TIMING)
-"""The commands whose run holds a job service over the project: each reads or waits on jobs."""
 """The command path of ``debug call``, the one command that runs a job service (FR-048)."""
+JOBS_TIMING = ("jobs", "timing")
+"""The command path of ``benchhand jobs timing``, whose ``jobs.result`` reads the project's journal read-only
+(``JournalReadPort``): no job service opens, so no start's prune deletes the result it was asked for."""
 INIT_COMMAND = ("init",)
 """The command path of ``benchhand init [FOLDER]``, the one command whose run binds a folder that holds no project
 yet: its ``FOLDER`` argument, or the working directory, is the run's project folder, so its ``project.open`` call with
@@ -812,7 +814,8 @@ def build_edge(
     state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything.
     With ``server``, the edge is ``benchhand mcp``'s: its session is a ``ServerSession`` over a v8 project
     (``_session``), so its registry and chain hold only the tools that work on the v8 layout. ``command`` is the path
-    of the command that runs (``Invocation.command``): ``debug call`` and ``jobs timing`` run a job service."""
+    of the command that runs (``Invocation.command``): ``debug call`` runs a job service, and ``jobs timing`` reads the
+    journal without one."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
     project, session = _session(given, host, server=server, command=command)
@@ -847,8 +850,14 @@ def build_edge(
     )
     search = _search(loaded, host, providers)
     authorized: set[str] = set()
-    jobs_wanted = server or (tuple(command) in JOB_COMMANDS and session.binding() is not None)
+    binding = session.binding()
+    jobs_wanted = server or (tuple(command) == DEBUG_CALL and binding is not None)
     runtime = _runtime(session, (paths, roots, host), bound_limits) if jobs_wanted else None
+    reader: dict[str, Any] = (
+        {"jobs": JournalReadPort(JournalLookup(binding.root))}
+        if not server and tuple(command) == JOBS_TIMING and binding is not None
+        else {}
+    )
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -867,6 +876,7 @@ def build_edge(
             else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
+        **reader,
         settings_written=_settings_written(paths, (project, providers), runtime, bound_limits)
         if server
         else None,

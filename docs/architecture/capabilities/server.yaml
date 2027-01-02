@@ -473,10 +473,10 @@ cli:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/jobs.py#jobs_timing
     note: Prints the timing section of jobs.result for a finished job (bead
-      bhn-b6npy), read from the project's journal, so a job that an earlier
-      benchhand mcp ran reads back too. The queue wait, the run, each top-level
-      stage of a build and its slowest stages; --json prints the job's handle
-      and its timing.
+      bhn-b6npy), read from the project's journal without a job service, so a
+      job that an earlier benchhand mcp ran reads back too and nothing is
+      pruned. Its recorded lifecycle times, each top-level stage a build ran
+      and its slowest stages; --json prints the job's handle and its timing.
   - name: doctor --warm
     descriptor: env.warm
     capability: env-doctor

@@ -418,7 +418,7 @@
       "descriptor": {
         "name": "jobs.result",
         "title": "Job result",
-        "description": "Returns a finished job's kept result and its handle, with its timing: the queue wait, the run, each top-level stage of a build and its slowest stages. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+        "description": "Returns a finished job's kept result and its handle, with its timing: its recorded lifecycle times, each top-level stage a build ran and its slowest stages. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",

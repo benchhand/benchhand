@@ -16,8 +16,8 @@ direction: right
     class: owned
     label: "JobTiming  «type»"
     shape: sql_table
-    "queue_wait_s": "number"
-    "run_s": "number"
+    "created_to_started_s": "number"
+    "started_to_finished_s": "number"
     "stages_s": "number"
     "top_level": "StageTotal[0..16]" { constraint: "req" }
     "slowest": "TimedStage[0..5]" { constraint: "req" }
