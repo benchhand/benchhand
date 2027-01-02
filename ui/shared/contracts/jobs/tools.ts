@@ -31,6 +31,10 @@ export interface JobStartInput {
  */
 export interface JobStatusInput {
   job_id: string;
+  /**
+   * On the MCP server, the most seconds the call waits for the job's status or progress to change, or for the job to end, before it answers; with a progressToken, for the job to end, its progress changes sent as progress notifications, changes in quick succession coalesced into one of the latest. 0 or none answers at once, and so does a job that already ended or that this server doesn't run
+   */
+  wait_s?: number;
 }
 /**
  * The arguments of jobs.result, whose payload is JobResult

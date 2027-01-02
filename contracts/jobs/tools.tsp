@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's rc.11 walkthrough, timing pass 2: the agent learnt a build had finished 1,724 s late over five builds; bead `bhn-etzaf`). `JobStatusInput` gains the optional `wait_s`, 0 to 60 seconds, none by default: on the MCP server a call with `wait_s` above 0 answers once the job's status or progress changed since the call began, or the job ended, or `wait_s` passed, whichever is first, and a job that already ended, or that this server doesn't run, answers at once. A call that gives a `progressToken` gets the job's progress changes as `notifications/progress` of that token instead, and answers once the job ended or `wait_s` passed. The server keeps a job's latest change alone, so changes in quick succession coalesce into one notification of the latest; the job's end ends the call, whose answer is the job's final status. Another surface answers at once. The `jobs.status` descriptor's description says so. Migration note: a client that sends no `wait_s` sees no change.
+        """,
+    },
+    #{
       version: "0.2.2",
       note: """
         `jobs/tools.schema.json` moves from 0.2.1 to 0.2.2 (bead `bhn-frwtm`). The description of `JobStartInput` says that the 0.3.0 server ships `jobs.start` off and registers no job kind for it, so a call answers `jobs.unknown_kind`, and that its two examples are schema-only. No input or payload changes and no field or constraint changes. Migration note: none.
@@ -71,7 +77,7 @@ const jobsStartTool: Tool.Descriptor.ToolDescriptor = #{
 const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
   name: "jobs.status",
   title: "Job status",
-  description: "Returns a job's handle by id, including a job that a restart interrupted, with its re-run call.",
+  description: "Returns a job's handle by id, including a job that a restart interrupted, with its re-run call. With wait_s, on the MCP server, it waits up to that many seconds for the job to change, its status or its progress, or to end, and answers then: follow a running job with repeated calls of wait_s 50 rather than sleeping between calls. A call that gives a progressToken gets the job's progress changes as progress notifications instead, changes in quick succession coalesced into one of the latest, and answers once the job ended or wait_s passed.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -112,7 +118,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("${ID_PREFIX}jobs/tools.schema.json")
-@extension("x-version", "0.2.2")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;
@@ -135,6 +141,11 @@ model JobStartInput {
 @extension("x-tool-payload", Jobs.Job.JobHandle)
 model JobStatusInput {
   ...JobIdInput;
+
+  /** On the MCP server, the most seconds the call waits for the job's status or progress to change, or for the job to end, before it answers; with a progressToken, for the job to end, its progress changes sent as progress notifications, changes in quick succession coalesced into one of the latest. 0 or none answers at once, and so does a job that already ended or that this server doesn't run */
+  @minValue(0)
+  @maxValue(60)
+  wait_s?: float64;
 }
 
 /** The arguments of jobs.result, whose payload is JobResult */

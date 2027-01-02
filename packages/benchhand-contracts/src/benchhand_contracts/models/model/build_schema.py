@@ -113,7 +113,7 @@ class BuildStage(ContractModel):
     stage: BuildStageName
     detail: Annotated[str | None, Field(max_length=200, min_length=1)] = None
     """
-    What the stage ran on: a provider, a part number, or a provider and its hook
+    What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep
     """
     offset_s: Annotated[float, Field(ge=0.0)]
     """

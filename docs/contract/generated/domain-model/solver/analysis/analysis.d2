@@ -15,6 +15,7 @@ direction: right
     "code": "AnalysisCode"
     "levels": "AnalysisLevel[0..5]" { constraint: "req" }
     "convergence": "AnalysisChange"
+    "stopped": "AnalysisStop = converged|levels|node_budget"
     "zone": "AnalysisZone" { constraint: "req" }
     "loads": "AnalysisLoadCheck[0..64]"
     "reaction_n": "ProjectVec3"

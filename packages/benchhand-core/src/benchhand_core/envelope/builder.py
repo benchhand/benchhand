@@ -224,7 +224,7 @@ def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
 
 def job_follow_up(job: JobHandle) -> EnvelopeNextAction:
     """The call that follows ``job``: ``jobs.status`` with its id, which never waits on the user (FR-006)."""
-    arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json")
+    arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json", exclude_none=True)
     return EnvelopeNextAction(
         tool=JOB_FOLLOW_UP_TOOL, arguments=arguments, reason=_JOB_FOLLOW_UP_REASON, needs_user=False
     )

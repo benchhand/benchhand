@@ -4,7 +4,7 @@
   "title": "benchhand job id input, provisional",
   "description": "Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread",
   "x-status": "provisional",
-  "x-version": "0.2.2",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -65,6 +65,12 @@
       "properties": {
         "job_id": {
           "$ref": "job.schema.json#/$defs/JobId"
+        },
+        "wait_s": {
+          "description": "On the MCP server, the most seconds the call waits for the job's status or progress to change, or for the job to end, before it answers; with a progressToken, for the job to end, its progress changes sent as progress notifications, changes in quick succession coalesced into one of the latest. 0 or none answers at once, and so does a job that already ended or that this server doesn't run",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60
         }
       },
       "examples": [

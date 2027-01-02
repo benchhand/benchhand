@@ -37,7 +37,8 @@ import shutil
 import stat
 import threading
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
@@ -57,7 +58,7 @@ from benchhand_core.jobs.process import KILL_SECONDS
 from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
-from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
+from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderLease, ProviderUse
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection_waiters import STDERR_SETTLE_SECONDS
@@ -142,7 +143,9 @@ def provider_of(kernel: KernelName) -> str:
 
 class HostPartsKernel:
     """:class:`PartsKernel` over spec 010's provider host: the provider of the stage's kernel, its files opened
-    through the job's ``report``, one lease for the one request, and a wait that ends only with the reply or with
+    through the job's ``report``, one lease for each request, kept after it until the next request of that provider
+    or :meth:`release_kept`, so the build's requests of one provider run on one process rather than each starting
+    its own (bead bhn-32rvi), and a wait that ends only with the reply or with
     ``cancelled``, which cancels the request. The job's call records every provider its requests used, each by its
     latest use: the host keeps one set of uses per call, so each request records them all.
 
@@ -158,6 +161,9 @@ class HostPartsKernel:
         self._launched: dict[str, list[LaunchedEnvironment | None]] = {}
         self._launch_keys: dict[str, str | None] = {}
         self._launches = threading.Lock()
+        self._using = threading.Lock()
+        self._kept: dict[str, ProviderLease] = {}
+        self._released = False
         self.stages: StageClock | None = None
         """Where each request's time, and each provider start's, go (bead bhn-u5t3d); None times nothing."""
 
@@ -243,7 +249,7 @@ class HostPartsKernel:
         lease = self._host.lease(name, report=self._report, inputs=opened)
         if lease.failure is not None:
             return lease.failure
-        with lease:
+        with self._kept_after(name, lease):
             stage = sendable(lease.features)
             if stage is None:  # nothing sent, though the provider may have started cold for it
                 self._unsent(lease)
@@ -259,11 +265,43 @@ class HostPartsKernel:
             if not pending.dispatched:
                 self._unsent(lease)
         if clock is not None and leased is not None and sent is not None:
-            _timed(clock, (name, hook), (leased, sent), pending.uses)
+            _timed(clock, (name, _asked(hook, stage)), (leased, sent), pending.uses)
         self._used(name, pending.uses, dispatched=pending.dispatched)
         if not pending.dispatched and outcome.failure is not None:
             return outcome.failure
         return outcome
+
+    @contextmanager
+    def _kept_after(self, name: str, lease: ProviderLease) -> Iterator[None]:
+        """Hold ``lease`` past its request, as the one kept lease of ``name``, once the block ends however it returns;
+        release it at once when the block raises."""
+        try:
+            yield
+        except BaseException:
+            lease.release()
+            raise
+        self._keep(name, lease)
+
+    def _keep(self, name: str, lease: ProviderLease) -> None:
+        """Keep ``lease`` as the one that holds the process of ``name`` up between this build's requests, and
+        release the one it replaces: a process the host replaced meanwhile, as after a displaced request, is then
+        let go, and the latest one kept. After :meth:`release_kept` nothing is kept."""
+        with self._launches:
+            if self._released:
+                previous = lease
+            else:
+                previous, self._kept[name] = self._kept.get(name), lease
+        if previous is not None and previous is not lease:
+            previous.release()
+
+    def release_kept(self) -> None:
+        """Release every lease the build kept (:meth:`_keep`), so each provider this build held up is shut down
+        once no other lease holds it, as a provider that isn't resident is (FR-026). Safe to call again."""
+        with self._launches:
+            self._released = True
+            kept, self._kept = list(self._kept.values()), {}
+        for lease in kept:
+            lease.release()
 
     def _unsent(self, lease: Any) -> None:
         """Report the leased provider as started cold for the job when its process started for ``lease``, whose
@@ -275,10 +313,11 @@ class HostPartsKernel:
     def _used(self, name: str, uses: Sequence[ProviderUse], *, dispatched: bool) -> None:
         """Record the provider ``uses`` of one request of ``name`` with the host and the job's report; a sent one's
         launch too."""
-        self._uses.update((use.name, use) for use in uses)
-        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
-        for use in uses:
-            self._report.used(use)
+        with self._using:  # the joint sweep's request ends on a thread of its own (bead bhn-07scr)
+            self._uses.update((use.name, use) for use in uses)
+            self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
+            for use in uses:
+                self._report.used(use)
         if dispatched:
             self._record_launch(name, uses)
 
@@ -342,12 +381,19 @@ def _empty_at(fd: int) -> bool:
     return True
 
 
+def _asked(hook: str, stage: Mapping[str, Any] | None) -> str:
+    """The hook a request ran, with the ``kernel/inspect`` operation it asked, as its ``request`` stage names it."""
+    operation = None if stage is None else stage.get("operation")
+    return f"{hook} {operation}" if isinstance(operation, str) else hook
+
+
 def _timed(
     clock: StageClock, asked: tuple[str, str], at: tuple[float, float], uses: Sequence[ProviderUse]
 ) -> None:
     """Keep one request's times on ``clock``: ``provider_start``, from the lease to the send, when the request's
     provider process started for it (its import of the kernel included), and ``request``, from the send to the
-    reply, on ``<provider> <hook>``."""
+    reply, on ``<provider> <hook>``, with the operation of an inspection (``kernel-build123d kernel/inspect
+    joint_sweep``), so the time of each check's request is told apart."""
     name, hook = asked
     leased, sent = at
     if any(use.name == name and use.started for use in uses):

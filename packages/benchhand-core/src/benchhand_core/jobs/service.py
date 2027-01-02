@@ -53,6 +53,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 from benchhand_contracts.models.jobs.tools_schema import JobResult
 
 from benchhand_core.jobs import service_journal, service_lifecycle, service_reads
+from benchhand_core.jobs.changes import JOB_CHANGES
 from benchhand_core.jobs.database import JobsDatabaseFile, LockHold
 from benchhand_core.jobs.errors import (
     LAUNCH_FAILED,
@@ -129,6 +130,14 @@ from benchhand_core.storage.atomic import make_dirs, write_atomic
 ORDERED_ATTEMPTS: Ordered = ((OwnToolJobKind.model_build.value, "version"),)
 """The attempts whose order the journal's prune keeps (journal.py, `Ordered`): a `model.build` of one version, whose
 newest admitted attempt is that version's build fact (M3.8, tools/build_facts.py)."""
+
+
+def _follow_progress(job_id: str, work: JobWork) -> None:
+    """Have ``work`` that reports its own progress, as a build's thread does, mark each report in ``JOB_CHANGES``
+    (bead bhn-etzaf); other work has nothing to follow."""
+    follow = getattr(work, "follow_progress", None)
+    if callable(follow):
+        follow(lambda fraction, message: JOB_CHANGES.progressed(job_id, fraction, message))
 
 
 def _launcher_of(spec: JobSpec | WorkSpec) -> WorkLauncher:
@@ -444,6 +453,7 @@ class JobService:
         if replayed is not None:
             return replayed
         job.journaled = True
+        JOB_CHANGES.started(entry.job_id, JobStatus.queued.value)  # a jobs.status may wait on it from now on
         return None
 
     _journal_unavailable = service_journal._journal_unavailable
@@ -522,6 +532,7 @@ class JobService:
                 )
                 self._record(job, running)
                 self._watch(job, work)
+                _follow_progress(job.entry.job_id, work)
                 return
             except BaseException as raised:  # noqa: BLE001 - the launch fails, below
                 error = raised

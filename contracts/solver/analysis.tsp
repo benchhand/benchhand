@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `solver/analysis.schema.json` moves from 0.3.0 to 0.4.0 (owner's rc.11 walkthrough, timing pass 2: a `hold` case climbed all five mesh levels, the last a single 548.6 s solve, and never converged; bead `bhn-6tdl8`). `AnalysisReport` gains the optional `stopped`, why the ladder stopped at its last level: `converged`, `levels`, the five levels ran out, or `node_budget`, the next level's predicted nodes, the last level's times its growth over the level before, passed the ladder's budget of 150,000 nodes, so it isn't meshed or solved. A report that stopped on `node_budget` is `not_converged` with `fea.not_converged`, as one whose levels ran out is. `AnalysisStatus`'s description names the budget. A failed report carries none. Migration note: a consumer that reads `AnalysisReport` may ignore `stopped`; a study of a large part that converged at level 5 before can stop at level 4 with `fea.not_converged` now.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `solver/analysis.schema.json` 0.3.0 adds `regional_safety_factor` and stops crediting the whole part (design-v8.7 §6 Strength eligibility, C-06; bead `bhn-1n1pz`). The solver reads the stress only at the nodes outside the exclusion zones round the held and loaded faces, so a stress raiser inside a zone can govern unseen, and no band or section check over the zones bounds it. `regional_safety_factor` is the material's strength over the largest stress outside the zones on the finest level: the safety factor of that region alone, never of the whole part, set only beside an eligible stress. `safety_factor`, the whole part's, is no longer written, and the core credits nothing from it. An eligible stress is now evidence of the region's strength only, and `zone_may_govern` is no longer written: the bands stay as evidence of whether the stress rises toward a zone and gate nothing. The new field is optional, so the change is additive. Migration note: a report that 0.2.0 accepted still validates; its `safety_factor` gives no credit, so `fea.strength` reads it as `unknown`.
@@ -45,7 +51,7 @@ namespace Solver.Analysis;
 /** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
 @summary("AnalysisReport")
 @id("${ID_PREFIX}solver/analysis.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -109,6 +115,9 @@ model AnalysisReport {
   /** The change between the last two levels. Present once two levels have run */
   convergence?: AnalysisChange;
 
+  /** Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget */
+  stopped?: AnalysisStop;
+
   zone: AnalysisZone;
 
   /** One check for each force of the load case, against the authored force */
@@ -133,11 +142,18 @@ model AnalysisReport {
   regional_safety_factor?: float64;
 }
 
-/** converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it */
+/** converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it */
 union AnalysisStatus {
   "converged",
   "not_converged",
   "failed",
+}
+
+/** Why a ladder stopped: converged, levels (the five levels ran out) or node_budget (the next level's predicted nodes, the last level's times its growth over the one before, passed 150,000) */
+union AnalysisStop {
+  "converged",
+  "levels",
+  "node_budget",
 }
 
 /** The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists */

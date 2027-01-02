@@ -6,7 +6,7 @@
  */
 export type AnalysisReport = AnalysisReport1;
 /**
- * converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it
+ * converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it
  */
 export type AnalysisStatus = "converged" | "not_converged" | "failed";
 /**
@@ -44,6 +44,10 @@ export type StrengthEligibility = {
    */
   bands?: [AnalysisZoneBand, ...AnalysisZoneBand[]];
 };
+/**
+ * Why a ladder stopped: converged, levels (the five levels ran out) or node_budget (the next level's predicted nodes, the last level's times its growth over the one before, passed 150,000)
+ */
+export type AnalysisStop = "converged" | "levels" | "node_budget";
 /**
  * The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists
  */
@@ -95,6 +99,10 @@ export interface AnalysisReport1 {
     | [AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel]
     | [AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel];
   convergence?: AnalysisChange;
+  /**
+   * Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget
+   */
+  stopped?: "converged" | "levels" | "node_budget";
   zone: AnalysisZone;
   /**
    * One check for each force of the load case, against the authored force
