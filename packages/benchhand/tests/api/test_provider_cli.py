@@ -61,6 +61,7 @@ from benchhand_core.middleware.containment import (
     open_contained,
 )
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.findings import TOOL_FAILED
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import ProviderHost
 from benchhand_core.providers import builtin as builtin_package
@@ -74,6 +75,7 @@ from benchhand_core.providers.environments.builder import (
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.findings import STDERR_LABEL
 from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
+from benchhand_core.tools import provider_cli as provider_cli_module
 from benchhand_core.tools.provider_cli import provider_cli_body
 from provider_world import CLI_RUN, SYNTHETIC, World, manifest_text, world
 from repo_support import PACKAGES
@@ -518,6 +520,29 @@ def test_body_a_call_that_started_the_provider_says_so_in_its_warm_report(
     hosts.append(host)
     first = run(where, host)
     assert (first.warm, first.warm_reason) == (False, "the probe-prov provider started cold")
+
+
+def test_body_a_cold_call_whose_out_dir_cleanup_raises_after_the_hook_ends_cold_naming_the_provider(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1910 review r1: the outDir's removal raises once the hook answered, so the body raises before it
+    returns; the use reported as the request went out still makes the result cold."""
+    remove = provider_cli_module._removal_failure
+
+    def breaking(folder: Path, name: str) -> list[Any]:
+        remove(folder, name)
+        raise RuntimeError("the cleanup broke")
+
+    monkeypatch.setattr(provider_cli_module, "_removal_failure", breaking)
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    host = where.host()
+    hosts.append(host)
+
+    result = run(where, host)
+
+    assert (result.status, finding_codes(result)) == (EnvelopeStatus.error, [TOOL_FAILED])
+    wire = json.loads(result.to_wire_json())
+    assert (wire["warm"], wire["warm_reason"]) == (False, "the probe-prov provider started cold")
 
 
 # ------------------------------------------------------------------------------- the files of the call (FR-066)

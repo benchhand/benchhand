@@ -243,6 +243,19 @@ class ProviderLease:
             self._started = False
             return (use,)
 
+    def cold_start(self) -> ProviderUse | None:
+        """The use of the provider this lease holds when its process started for this lease and no sent request has
+        reported that yet, or None: the cold-start evidence a caller records before it dispatches, so a call that
+        raises later still counts it (bead bhn-78259). Unlike ``held_uses`` it leaves the start to the next request
+        sent, whose use still says it started."""
+        with self._lock:
+            if not self._started or self._released or self._owner is None or self._process is None:
+                return None
+            try:
+                return self._owner.use_of(self._process.connection, started=True)
+            except RuntimeError:  # never negotiated: nothing ran
+                return None
+
     @staticmethod
     def _send(
         owner: ManagedProvider,

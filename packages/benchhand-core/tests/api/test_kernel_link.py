@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.kernel import estimate, link
 from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware import CallContext, ChainSlots, Surface
+from benchhand_core.middleware.findings import TOOL_FAILED
 from benchhand_core.middleware.step import CallFacts, CallState
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.calls import HookOutcome, failed
@@ -125,6 +127,37 @@ def test_model_measure_reaches_the_kernel_provider_the_host_lists_and_gives_its_
     assert [(use.name, use.version) for use in result.provenance.providers] == [("kernel-build123d", "1.0.0")]
 
 
+def refuse_the_stop_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the host unable to start the thread that stops a provider no lease holds any more: the start raises
+    ``RuntimeError``, as on a host out of threads. The thread still runs, so the test leaves no process behind."""
+    start = threading.Thread.start
+
+    def refusing(thread: threading.Thread) -> None:
+        start(thread)
+        if thread.name == "provider-stop":
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refusing)
+
+
+def test_a_cold_provider_whose_stop_cannot_start_after_the_hook_ends_the_call_cold_naming_it(
+    host: ProviderHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1910 review r1: the lease's release raises after the hook answered, so the body raises before it
+    returns; the cold start the lease recorded before the request went out still makes the result cold."""
+    refuse_the_stop_thread(monkeypatch)
+    arguments = {"version": STAGED, "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+
+    result = call(host, tmp_path, "model.measure", arguments)
+
+    assert (result.status, [finding.code for finding in result.findings]) == (
+        EnvelopeStatus.error,
+        [TOOL_FAILED],
+    )
+    wire = json.loads(result.to_wire_json())
+    assert (wire["warm"], wire["warm_reason"]) == (False, "the kernel-build123d provider started cold")
+
+
 def test_model_export_keeps_the_provider_s_verified_files_under_the_versions_exports(
     host: ProviderHost, tmp_path: Path
 ) -> None:
@@ -213,6 +246,7 @@ class _Pending:
     cancelled_at: float | None = None
     settled: HookOutcome | None = None
     waits: list[float | None] = field(default_factory=list)
+    dispatched: bool = True
 
     def result(self, timeout: float | None = None) -> HookOutcome:
         self.waits.append(timeout)
@@ -244,6 +278,9 @@ class _Lease:
 
     def call(self, method: str, params: dict[str, Any]) -> _Pending:
         return self.pending
+
+    def cold_start(self) -> None:
+        return None
 
     def __enter__(self) -> _Lease:
         return self

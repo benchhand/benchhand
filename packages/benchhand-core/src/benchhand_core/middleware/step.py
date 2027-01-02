@@ -318,9 +318,11 @@ class ToolReport:
     def used(self, use: ProviderUse) -> None:
         """Report the host's ``use`` of a provider: its name, as ``provider`` takes it, and the use itself, whose
         ``started`` says whether its process started for the call, so a job's result says what ran warm and what
-        started cold (spec 008, FR-003; bead bhn-qbxte)."""
+        started cold (spec 008, FR-003; bead bhn-qbxte). A use already reported as ``started_cold``, the evidence the
+        lease recorded before its request went out, isn't counted again (bead bhn-78259)."""
         self.provider(use.name)
-        self.uses.append(use)
+        if not (use.started and use in self.uses):
+            self.uses.append(use)
 
     def started_cold(self, use: ProviderUse) -> None:
         """Report a provider whose process started for the call, ``use``, though no request the call sent reached
