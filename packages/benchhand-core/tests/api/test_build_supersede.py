@@ -300,7 +300,7 @@ def _registered(tmp_path: Path, jobs: dict[str, str]) -> tuple[build_running.Run
     running = build_running.Running()
     works = {job_id: _Work(tmp_path, job_id) for job_id in jobs}
     for job_id, version in jobs.items():
-        builds = build_running.Builds(tmp_path, "a" * 40, None, None)
+        builds = build_running.Builds(tmp_path, "a" * 40, None, None, False)
         handle: Any = SimpleNamespace(job_id=job_id, status=JobStatus.running)
         running.started(builds, handle, version, (works[job_id], True))
     return running, works

@@ -54,7 +54,7 @@ STEP = b"ISO-10303-21; the STEP of LMP-0004\n"
 GLB = b"glTF the mesh of LMP-0004"
 MEASUREMENTS = b'{"volume_mm3": 12.5}'
 DOCUMENT: dict[str, Any] = {
-    "schema": "benchhand.part-key/1",
+    "schema": "benchhand.part-key/2",
     "pn": "LMP-0004",
     "request": {"pn": "LMP-0004", "kernel": "cadquery", "expectedSolids": 1, "parameters": {"cap_wall": 3.0}},
     "files": {"parts/LMP-0004/model.py": "a" * 64},

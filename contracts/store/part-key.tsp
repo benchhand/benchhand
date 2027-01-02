@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `store/part-key.schema.json` moves from `0.3.0` to `0.4.0`, a breaking change, announced by the minor version while the contract is 0.x (result cache design §2 and §8, slice 4; bead `bhn-cxy7r`). The key document's `schema` is `benchhand.part-key/2`. It no longer holds `solver`, `part` no longer holds `load_case`, `launches` no longer holds the solver's launch, and `outputs` no longer holds a load case's picture: a part's solves are cached per load case in the result cache (`store/result-key` `FeaCaseKeyDocument`), never in its part-cache entry, so a load-case, solver or picture change no longer rebuilds the part's geometry and print files. The schema's root accepts only `benchhand.part-key/2`; the new `PartKeyDocumentV1` is the `benchhand.part-key/1` document as 0.3.0 defined it, which a receipt's part rows may still hold (`store/receipt` 0.6.0 `KeptPartKeyDocument`). Migration note: a part-cache entry holds only a `benchhand.part-key/2` document, so every entry stored before this misses once and each part builds again. A kept build's receipt still reads, and its `benchhand.part-key/1` rows still bind to the version's source, a reused part's load-case pictures still owned by its part-cache entry, so no kept build needs building again.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `store/part-key.schema.json` moves from `0.2.0` to `0.3.0` and gains the optional `launches`: the launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name (bead `bhn-krsec`). A launch digest is the sha256 of what the provider's process is started from: its parsed manifest, where it was found, its `env_passthrough` names and a digest of the values they pass, never the values. A change to any of them changes the part's key, so an entry is reused only under the launch that made it. The change is additive: the schema refuses nothing `0.2.0` accepted. Migration note: none for a reader. A writer keys `launches` for every part whose providers the host serves, so the first build after this lands builds each part again: an entry without launches is never looked up.
@@ -45,10 +51,10 @@ namespace Store.PartKey;
 /** Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed */
 @summary("PartKeyDocument")
 @id("${ID_PREFIX}store/part-key.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model PartKeyDocument {
-  schema: "benchhand.part-key/1";
+  schema: "benchhand.part-key/2";
   pn: Project.Shared.ProjectPartNumber;
 
   /** The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed */
@@ -59,7 +65,7 @@ model PartKeyDocument {
   @maxProperties(100000)
   files: Record<Provider.Protocol.Sha256>;
 
-  /** The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case */
+  /** The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here */
   @maxProperties(16)
   part: Record<unknown>;
 
@@ -84,16 +90,13 @@ model PartKeyDocument {
   /** The environment key of the kernel provider that builds the part, which covers its code */
   runtime_key: Provider.Protocol.Sha256;
 
-  /** The environment key of solver-calculix, for a part with load cases */
-  solver?: Provider.Protocol.Sha256;
-
   /** The environment key of sheet-flatmat, for a sheet part */
   sheet?: Provider.Protocol.Sha256;
 
   /** The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files */
   exporter?: PartKeyExporter;
 
-  /** The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values */
+  /** The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values */
   @maxProperties(8)
   launches?: Record<Provider.Protocol.Sha256>;
 
@@ -103,6 +106,15 @@ model PartKeyDocument {
 
   /** The version of benchhand that wrote the request and converts the results */
   benchhand_version: PluginVersion;
+}
+
+/** The benchhand.part-key/1 document, as store/part-key 0.3.0 defined it, read only from a kept build's receipt: the fields of benchhand.part-key/2, but that for a part with load cases its part also holds load_case, solver holds the solver's key, launches holds the solver's launch, and, when the build drew them, outputs holds each load case's picture role, analysis/<PN>/<case>.png, which the part's entry gave. The object is closed */
+model PartKeyDocumentV1 {
+  schema: "benchhand.part-key/1";
+  ...OmitProperties<PartKeyDocument, "schema">;
+
+  /** The environment key of solver-calculix and its tools, for a part with load cases */
+  solver?: Provider.Protocol.Sha256;
 }
 
 /** One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed */
@@ -137,7 +149,7 @@ scalar PluginVersion extends string;
 @@example(
   PartKeyDocument,
   #{
-    schema: "benchhand.part-key/1",
+    schema: "benchhand.part-key/2",
     pn: "LMP-0004",
     request: #{
       pn: "LMP-0004",

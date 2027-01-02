@@ -14,7 +14,6 @@ import "../project/shared.tsp";
 import "../provider/protocol.tsp";
 import "./manifest.tsp";
 import "./part-key.tsp";
-import "../solver/analysis.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -23,6 +22,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.4.0",
+      note: """
+        `store/part-cache-entry.schema.json` moves from 0.3.0 to 0.4.0, a breaking change, announced by the minor version while the contract is 0.x (result cache design §2 and §8, slice 4; bead `bhn-cxy7r`). It drops `analyses`, and its `key_document` is a `benchhand.part-key/2` document (`store/part-key` 0.4.0): a part's solves are cached per load case in the result cache (`store/result-cache-entry`), never in its part-cache entry. Migration note: an entry stored before this, with a `benchhand.part-key/1` key document, is damaged to a lookup and evicted; its part builds again once.
+        """,
+    },
     #{
       version: "0.3.0",
       note: """
@@ -48,7 +53,7 @@ namespace Store.PartCacheEntry;
 /** Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache) */
 @summary("PartCacheEntry")
 @id("${ID_PREFIX}store/part-cache-entry.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model PartCacheEntry {
   format: "benchhand.part-cache-entry/1";
@@ -77,10 +82,6 @@ model PartCacheEntry {
 
   /** When the entry was stored */
   at: Jobs.Job.UtcTimestamp;
-
-  /** The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries */
-  @maxItems(64)
-  analyses?: Solver.Analysis.AnalysisReport[];
 
   /** The sha256 of the entry's process.json (store/part-cache-process): the measurements the build that stored it ran for the part's process plugin over its outputs. Absent for a part no plugin served, and from an entry stored before 0.3.0 */
   process_sha256?: Provider.Protocol.Sha256;
@@ -122,7 +123,7 @@ model PartCacheMadeBy {
     format: "benchhand.part-cache-entry/1",
     key: "00000000000000000000000000000000000000000000000000000000000000a1",
     key_document: #{
-      schema: "benchhand.part-key/1",
+      schema: "benchhand.part-key/2",
       pn: "LMP-0004",
       request: #{ pn: "LMP-0004", kernel: "cadquery", expectedSolids: 1 },
       files: #{

@@ -187,13 +187,13 @@ class FakeSolver:
     probes: int = 0
 
     def environment_key(self, out_dir: Path) -> str | None:
-        """The tools' key its probe gives: ``key``, None by default, so nothing is keyed."""
+        """The tools' key its probe gives, the sha256 of ``key``, as the provider's probe digests its tools; None by
+        default, so nothing is keyed."""
         self.probes += 1
         if self.on_probe is not None:
             self.on_probe(self.probes, out_dir)
-        if self.probes > 1 and self.later_key is not None:
-            return self.later_key
-        return self.key
+        found = self.later_key if self.probes > 1 and self.later_key is not None else self.key
+        return None if found is None else hashlib.sha256(found.encode()).hexdigest()
 
     def call(self, method: str, out_dir: Path, input: Mapping[str, Any]) -> HookOutcome | ProviderFailure:
         self.calls.append((method, out_dir, input))
@@ -726,7 +726,11 @@ def test_a_solver_that_solved_with_no_tools_key_is_still_in_the_lock_so_with_no_
 
 
 class SolverAccessor(Accessor):
-    """The reuse suite's accessor, which also keys ``solver-calculix`` over its own wheel."""
+    """The reuse suite's accessor, which also keys ``solver-calculix`` over its own wheel and gives its launch
+    digest, which a load case's result-cache key holds."""
+
+    def launch_digests(self) -> dict[str, str]:
+        return {"solver-calculix": "7" * 64}
 
     def preflight(self, name: str) -> Preflight:
         if name != "solver-calculix":
@@ -767,8 +771,14 @@ def test_a_second_version_that_changes_only_spec_md_reuses_the_solve_and_starts_
 
     assert [row["state"] for row in later.rows] == ["reused"]
     assert again.calls == []
+    marks = {"message", "source", "reused_from"}
     for name in ("fea.strength", "fea.stiffness"):
-        assert reused[name].model_dump(exclude={"message"}) == measured[name].model_dump(exclude={"message"})
+        assert reused[name].model_dump(exclude=marks) == measured[name].model_dump(exclude=marks)
+        assert measured[name].source is None
+        assert reused[name].source == "reused"
+        came = reused[name].reused_from
+        assert came is not None
+        assert (came.version, came.job) == (version, first.job_id)
 
 
 def test_a_hit_refused_as_it_is_published_credits_none_of_its_cached_solves(
@@ -834,7 +844,7 @@ def test_other_solver_tools_miss_the_cache_and_solve_again(tmp_path: Path) -> No
     _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))
     again = FakeSolver(CONVERGING, key="tools-2")
     later, _ = _cached_build(project, _spec_only(project), again)
-    assert ([row["state"] for row in later.rows], again.solves()) == (["built"], 3)
+    assert ([row["state"] for row in later.rows], again.solves()) == (["reused"], 3)
 
 
 def test_a_part_whose_solve_failed_is_stored_under_no_key_and_solves_again(tmp_path: Path) -> None:
@@ -842,7 +852,7 @@ def test_a_part_whose_solve_failed_is_stored_under_no_key_and_solves_again(tmp_p
     _cached_build(project, version, FakeSolver(["fea.timeout: ccx passed its bound"], key="tools-1"))
     again = FakeSolver(CONVERGING, key="tools-1")
     later, found = _cached_build(project, _spec_only(project), again)
-    assert ([row["state"] for row in later.rows], again.solves()) == (["built"], 3)
+    assert ([row["state"] for row in later.rows], again.solves()) == (["reused"], 3)
     assert found["fea.stiffness"].status.value == "pass"
 
 
@@ -901,10 +911,10 @@ def test_a_solve_reply_for_another_load_than_its_request_is_a_load_mismatch_and_
     )
     _unmeasured(heavy, "fea.load_mismatch")
     assert (heavy["fea.stiffness"].report or {})["status"] == "failed"
-    again = FakeSolver([*CONVERGING, *[solved(each, 5.6, applied=(0, 0, -20)) for each in (3.9, 4.0)]])
-    again.key = "tools-1"
-    later, _ = _cached_build(project, _spec_only(project), again)
-    assert (_states(later), again.solves()) == (["built"], 5)
+    again = FakeSolver([solved(each, 5.6, applied=(0, 0, -20)) for each in (3.9, 4.0)], key="tools-1")
+    later, reused = _cached_build(project, _spec_only(project), again)
+    assert (_states(later), again.solves()) == (["reused"], 2)  # the tip's converged solve is reused, alone
+    assert (reused["fea.stiffness"].source, reused["fea.stiffness"].status.value) == ("reused", "pass")
 
 
 def test_a_reply_that_checks_one_of_a_request_s_two_forces_is_a_load_mismatch(tmp_path: Path) -> None:
@@ -957,9 +967,10 @@ def test_a_load_edited_in_the_staged_copy_before_the_key_is_read_stores_no_solve
     heavy = _resave(project, "parts/BEAM-0001/part.toml", "n = [0.0, 0.0, -10.0]", "n = [0.0, 0.0, -20.0]")
     again = FakeSolver([solved(each, 5.6, applied=(0, 0, -20)) for each in (3.9, 4.0)], key="tools-1")
     later, found = _cached_build(project, heavy, again)
-    assert (_states(later), again.solves()) == (["built"], 2)
+    assert (_states(later), again.solves()) == (["reused"], 2)  # a load isn't in the part's key
     assert (found["fea.stiffness"].report or {})["loads"][0]["applied_n"] == [0, 0, -20]
-    assert "kernel.reuse_unkeyed" in [each.code for each in first.findings]
+    assert found["fea.stiffness"].source is None
+    assert first.rows[0]["state"] == "built"
 
 
 FEATURES = b'{"of": "BEAM-0001"}'
@@ -1087,7 +1098,7 @@ def test_tools_that_change_while_the_build_solves_give_no_live_credit_and_store_
 
     again = FakeSolver(CONVERGING, key="tools-1")
     later, _ = _cached_build(project, _spec_only(project), again)
-    assert (_states(later), again.solves()) == (["built"], 3)
+    assert (_states(later), again.solves()) == (["reused"], 3)
 
 
 @dataclass
@@ -1129,13 +1140,13 @@ def test_a_part_whose_solver_launched_in_another_environment_is_bound_to_no_key_
     first, _ = _cached_build(project, version, solving(), SolverElsewhere())
 
     (row,) = json.loads((first.job.folder / "receipt.json").read_bytes())["parts"]
-    assert (row["source"], "key" in row, "key_document" in row) == ("built", False, False)
+    assert (row["source"], "key" in row) == ("built", True)  # its geometry's key names no solver
     (elsewhere,) = [each for each in first.findings if each.code == "cache.store_failed"]
     assert (elsewhere.subject, "solver-calculix" in elsewhere.message) == ("BEAM-0001", True)
 
     again = FakeSolver(CONVERGING, key="tools-1")
     later, _ = _cached_build(project, _spec_only(project), again)
-    assert (_states(later), again.solves()) == (["built"], 0 if mechanical else 3)
+    assert (_states(later), again.solves()) == (["reused"], 0 if mechanical else 3)
 
 
 def test_the_largest_load_case_the_record_allows_gives_a_mesh_request_the_protocol_accepts(
@@ -1180,7 +1191,7 @@ def test_a_reply_replayed_from_the_first_mesh_for_the_second_is_no_level_and_its
     assert (found["fea.stiffness"].report or {})["status"] == "failed"
     again = FakeSolver(CONVERGING, key="tools-1")
     later, clean = _cached_build(project, _spec_only(project), again)
-    assert (_states(later), again.solves()) == (["built"], 3)
+    assert (_states(later), again.solves()) == (["reused"], 3)
     assert clean["fea.stiffness"].status.value == "pass"
 
 
@@ -1205,6 +1216,6 @@ def test_a_case_s_replies_replayed_for_another_case_with_the_same_force_on_anoth
     )
     _unmeasured(side, "fea.solver_failed")
     assert replayed.solves() == 4
-    again = FakeSolver([*CONVERGING, *CONVERGING], key="tools-1")
+    again = FakeSolver(CONVERGING, key="tools-1")
     later, _ = _cached_build(project, _spec_only(project), again)
-    assert (_states(later), again.solves()) == (["built"], 6)
+    assert (_states(later), again.solves()) == (["reused"], 3)  # the tip's converged solve is reused
