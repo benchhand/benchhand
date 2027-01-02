@@ -107,8 +107,8 @@ class World:
         assert self.files() == before, "an inspection changed the record"
         return result
 
-    def values(self, request: dict[str, Any]) -> dict[str, Any]:
-        output = self.inspect(request).result["output"]
+    def values(self, request: dict[str, Any], features: tuple[str, ...] = FEATURES) -> dict[str, Any]:
+        output = self.inspect(request, features).result["output"]
         assert output["operation"] == request["operation"]
         assert output["kernel"]["name"] == SUITE
         return output["values"]

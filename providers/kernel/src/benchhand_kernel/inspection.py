@@ -138,12 +138,13 @@ UNREADABLE = "kernel.input_unreadable"
 
 @dataclass(frozen=True)
 class Work:
-    """A request's scratch ``folder``, the project ``root`` that every input file and ``outDir`` lie beneath, and the
-    ``max_message_bytes`` initialize negotiated, which a reply must fit."""
+    """A request's scratch ``folder``, the project ``root`` that every input file and ``outDir`` lie beneath, the
+    ``max_message_bytes`` initialize negotiated, which a reply must fit, and the optional ``features`` it negotiated."""
 
     folder: Path
     root: Path
     max_message_bytes: int = framing.DEFAULT_MAX_MESSAGE_BYTES
+    features: frozenset[str] = frozenset()
 
     @property
     def reply_budget(self) -> int:
@@ -276,7 +277,10 @@ def check_out_dir(out_dir: Path, root: Path) -> None:
 
 @contextmanager
 def scratch(
-    out_dir: Path, root: Path, max_message_bytes: int = framing.DEFAULT_MAX_MESSAGE_BYTES
+    out_dir: Path,
+    root: Path,
+    max_message_bytes: int = framing.DEFAULT_MAX_MESSAGE_BYTES,
+    features: frozenset[str] = frozenset(),
 ) -> Iterator[Work]:
     """A new folder under ``outDir/scratch``, removed on exit with its parent when that is empty. ``Refusal`` when
     ``out_dir`` doesn't resolve beneath ``root`` or ``outDir/scratch`` is a link, so nothing is made elsewhere."""
@@ -287,7 +291,7 @@ def scratch(
     parent.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="inspect-", dir=parent))
     try:
-        yield Work(folder, root, max_message_bytes)
+        yield Work(folder, root, max_message_bytes, features)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
         with contextlib.suppress(OSError):
@@ -701,14 +705,16 @@ NO_SWEEP = "joint_sweep needs python-fcl and pin, which this kernel's environmen
 
 def op_joint_sweep(request: KernelJointSweepInput, work: Work) -> Outcome:
     """Each revolute or prismatic joint of the scene moved through its range, one side of nominal at a time, and the
-    results of its sides (``benchhand_kernel.sweep``). A fixed joint is ``not_applicable``."""
+    results of its sides (``benchhand_kernel.sweep``). A fixed joint is ``not_applicable``. A host that negotiated
+    ``sweep-reuse`` is also given each side's reuse fields, while the reply's budget holds them."""
     if not sweep.AVAILABLE:
         raise Refusal(QUERY_INVALID, NO_SWEEP)
     parts = Parts(request.geometry, work)
     ref = request.features
     features_of = None if ref is None else functools.cache(lambda pn: read_features(ref, pn, work.root))
     try:
-        return Outcome(sweep.joint_sweep(request, parts.shape, features_of))
+        budget = work.reply_budget if sweep.REUSE in work.features else None
+        return Outcome(sweep.joint_sweep(request, parts.shape, features_of, budget))
     except sweep.SweepError as failure:
         raise Refusal(QUERY_INVALID, str(failure)) from None
 
@@ -989,7 +995,9 @@ def serve_inspect(
 ) -> HookResultBase:
     """Answer the ``kernel/inspect`` request whose operation is ``request``, one of ``OPERATIONS``' inputs."""
     try:
-        with scratch(Path(params.out_dir), Path(params.project_root), ctx.max_message_bytes) as work:
+        with scratch(
+            Path(params.out_dir), Path(params.project_root), ctx.max_message_bytes, frozenset(ctx.features)
+        ) as work:
             outcome = OPERATIONS[type(request)](request, work)
         coverage, artifacts = _deliver(outcome, ctx)
     except Refusal as refusal:

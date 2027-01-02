@@ -4361,11 +4361,11 @@ class KernelSweepRun(ContractModel):
         Field(max_length=5000),
     ] = None
     """
-    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0). The kernel reads a static occurrence by its part's tight bounds, its build record's `bounds_mm`, placed at nominal: the box round the eight placed corners, never OCCT's plain box, which for an unmeshed spline can reach far past the geometry. A static occurrence whose box, so read, misses the envelope is never engaged
     """
     envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
     """
-    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Past 64 first-step intervals, consecutive ones share a box, so no side needs more. Absent when a motion of the side has no finite bound, and then the side can't be reused. A side's `moving`, `engaged` and `envelope` are given side by side in order while the whole reply fits the negotiated message limit: the side they first don't fit and every later side keep their results without them, and can't be reused
     """
 
 
@@ -4414,11 +4414,11 @@ class KernelSweepPass(ContractModel):
         Field(max_length=5000),
     ] = None
     """
-    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0). The kernel reads a static occurrence by its part's tight bounds, its build record's `bounds_mm`, placed at nominal: the box round the eight placed corners, never OCCT's plain box, which for an unmeshed spline can reach far past the geometry. A static occurrence whose box, so read, misses the envelope is never engaged
     """
     envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
     """
-    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Past 64 first-step intervals, consecutive ones share a box, so no side needs more. Absent when a motion of the side has no finite bound, and then the side can't be reused. A side's `moving`, `engaged` and `envelope` are given side by side in order while the whole reply fits the negotiated message limit: the side they first don't fit and every later side keep their results without them, and can't be reused
     """
     status: Literal["pass"]
     measured: Annotated[float, Field(ge=0.0)]
@@ -4472,11 +4472,11 @@ class KernelSweepFail(ContractModel):
         Field(max_length=5000),
     ] = None
     """
-    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0). The kernel reads a static occurrence by its part's tight bounds, its build record's `bounds_mm`, placed at nominal: the box round the eight placed corners, never OCCT's plain box, which for an unmeshed spline can reach far past the geometry. A static occurrence whose box, so read, misses the envelope is never engaged
     """
     envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
     """
-    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Past 64 first-step intervals, consecutive ones share a box, so no side needs more. Absent when a motion of the side has no finite bound, and then the side can't be reused. A side's `moving`, `engaged` and `envelope` are given side by side in order while the whole reply fits the negotiated message limit: the side they first don't fit and every later side keep their results without them, and can't be reused
     """
     status: Literal["fail"]
     reason: Literal["sweep.collision"]
@@ -4532,11 +4532,11 @@ class KernelSweepUnknown(ContractModel):
         Field(max_length=5000),
     ] = None
     """
-    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0). The kernel reads a static occurrence by its part's tight bounds, its build record's `bounds_mm`, placed at nominal: the box round the eight placed corners, never OCCT's plain box, which for an unmeshed spline can reach far past the geometry. A static occurrence whose box, so read, misses the envelope is never engaged
     """
     envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
     """
-    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Past 64 first-step intervals, consecutive ones share a box, so no side needs more. Absent when a motion of the side has no finite bound, and then the side can't be reused. A side's `moving`, `engaged` and `envelope` are given side by side in order while the whole reply fits the negotiated message limit: the side they first don't fit and every later side keep their results without them, and can't be reused
     """
     status: Literal["unknown"]
     reason: Literal["sweep.clearance_unbounded"]
@@ -4595,11 +4595,11 @@ class KernelSweepBoundary(ContractModel):
         Field(max_length=5000),
     ] = None
     """
-    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0). The kernel reads a static occurrence by its part's tight bounds, its build record's `bounds_mm`, placed at nominal: the box round the eight placed corners, never OCCT's plain box, which for an unmeshed spline can reach far past the geometry. A static occurrence whose box, so read, misses the envelope is never engaged
     """
     envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
     """
-    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Past 64 first-step intervals, consecutive ones share a box, so no side needs more. Absent when a motion of the side has no finite bound, and then the side can't be reused. A side's `moving`, `engaged` and `envelope` are given side by side in order while the whole reply fits the negotiated message limit: the side they first don't fit and every later side keep their results without them, and can't be reused
     """
     status: Literal["unknown"]
     reason: Literal["sweep.fit_boundary"]

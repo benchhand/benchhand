@@ -76,7 +76,7 @@ engagement tolerance, and no deeper than it within it (schema 2.26.0), so a host
 REACH_INSERTION = "reach-insertion"
 """The feature this provider lists: its ``tool_reach`` reads a reach's ``unit_travels`` (schema 2.36.0), so a host
 sends it a part's own insertion path (bead bhn-i1lhf)."""
-SWEEP_REUSE = "sweep-reuse"
+SWEEP_REUSE = sweep.REUSE
 """The feature this provider lists where it can sweep: its ``joint_sweep`` honours ``sweep`` and gives each side's
 ``moving``, ``engaged`` and ``envelope`` (schema 2.38.0), so a host may reuse a side (bead bhn-0oqbd)."""
 OPTIONAL_FEATURES: tuple[str, ...] = (
