@@ -105,6 +105,7 @@ from benchhand_core.kernel.assemble_stage import PartFiles
 from benchhand_core.kernel.build_stage import REPLY_INVALID, provider_of
 from benchhand_core.kernel.exporting import not_kept, role_of
 from benchhand_core.kernel.link import KernelReply
+from benchhand_core.kernel.overlap import together
 from benchhand_core.kernel.part_cache import PROCESS_FORMAT
 from benchhand_core.kernel.replies import answer_export, answer_inspect
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
@@ -128,6 +129,7 @@ from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, p
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import FAIL, PASS, UNKNOWN, HookOutcome, failed
+from benchhand_core.providers.negotiation import MAX_IN_FLIGHT_CAP
 from benchhand_core.providers.unfold import PROVIDER_OUTDATED
 from benchhand_core.record.finding import error, warning
 from benchhand_core.storage.inside import read_regular
@@ -308,27 +310,55 @@ def run_stage(
     """Run each served part of ``parts``, each built in this build with its ``given`` geometry, through its plugin,
     with the print files published in the job directory at the roles ``plan`` gives
     (:func:`~benchhand_core.project.job.publish_in_job`: the job's own directory, opened again with no link
-    followed, create-only)."""
-    stage = _Stage(processes.kernel, job, given)
-    context = BuildContext(stage.measure, stage.produce, given.machines, given.materials)
+    followed, create-only). The parts' requests go out at once (bead bhn-qtk93), each part with a stage of its own,
+    and each part's findings, producers, print pairs and measurements are joined in the parts' order."""
+    stages = {part.pn: _Stage(processes.kernel, job, given) for _, part in processes.registry.served(parts)}
+
+    def measure(part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        return stages[part.pn].measure(part, requests)
+
+    def produce(part: Part, request: OutputRequest) -> bytes | Finding:
+        return stages[part.pn].produce(part, request)
+
+    context = BuildContext(measure, produce, given.machines, given.materials)
     kept: dict[str, bytes] = {}
     run = run_processes(
-        processes.registry, parts, context, job.folder, plan, publish=_job_publisher(job, kept)
+        processes.registry,
+        parts,
+        context,
+        job.folder,
+        plan,
+        publish=_job_publisher(job, kept),
+        runner=_at_once,
     )
-    producers = {role: name for role, name in stage.producers.items() if role in run.published}
-    findings = _once((*stage.findings, *run.findings))
+    ordered = list(stages.values())
+    producers = {
+        role: name for stage in ordered for role, name in stage.producers.items() if role in run.published
+    }
+    findings = _once((*(each for stage in ordered for each in stage.findings), *run.findings))
     results = tuple(cut_held(held(each, run.published), run.published) for each in run.results)
     data = {
         role: kept[role]
         for role, (sha256, _) in run.published.items()
         if role in kept and hashlib.sha256(kept[role]).hexdigest() == sha256
     }
-    launched = {pn: pair.launched for pn, pair in stage.pairs.items()}
+    launched = {pn: pair.launched for stage in ordered for pn, pair in stage.pairs.items()}
     plugins = {part.pn: plugin.id for plugin, part in processes.registry.served(parts)}
-    measured = {pn: found for pn, rows in stage.kept.items() if (found := _cached(pn, plugins.get(pn), rows))}
+    measured = {
+        pn: found
+        for stage in ordered
+        for pn, rows in stage.kept.items()
+        if (found := _cached(pn, plugins.get(pn), rows))
+    }
     return ProcessRun(
         results, run.unplanned, producers, findings, dict(run.published), data, launched, measured
     )
+
+
+def _at_once(works: Sequence[Callable[[], None]]) -> None:
+    """Run the parts' work side by side: each request still waits for a free slot of its provider
+    (``build_stage``), so no more go out at once than the provider takes."""
+    together(works, MAX_IN_FLIGHT_CAP)
 
 
 def _cached(pn: str, plugin: str | None, rows: Sequence[dict[str, Any]]) -> PartCacheProcess | None:

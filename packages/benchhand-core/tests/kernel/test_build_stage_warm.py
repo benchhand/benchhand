@@ -25,6 +25,7 @@ class _Lease:
     declare."""
 
     failure = None
+    max_in_flight = 1
     features = frozenset[str]()
 
     def __init__(self) -> None:

@@ -55,6 +55,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.process import KILL_SECONDS
+from benchhand_core.kernel.overlap import halted
 from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
@@ -159,9 +160,10 @@ class HostPartsKernel:
         self._cancelled = cancelled
         self._uses: dict[str, ProviderUse] = {}
         self._launched: dict[str, list[LaunchedEnvironment | None]] = {}
-        self._launch_keys: dict[str, str | None] = {}
+        self._launch_keys: dict[tuple[int, str], str | None] = {}
         self._launches = threading.Lock()
         self._using = threading.Lock()
+        self._slots = _Slots()
         self._kept: dict[str, ProviderLease] = {}
         self._released = False
         self.stages: StageClock | None = None
@@ -174,11 +176,12 @@ class HostPartsKernel:
             return {name: tuple(found) for name, found in self._launched.items()}
 
     def launch_key(self, name: str) -> str | None:
-        """The digest of the environment key the host launched the process of ``name`` in that ran its latest
-        request, as the lease's use of it reports it: None before one ran, for one that wasn't dispatched, or when
-        the host launched it in no environment it built."""
+        """The digest of the environment key the host launched the process of ``name`` in that ran the latest request
+        of the calling thread, as the lease's use of it reports it: None before one ran, for one that wasn't
+        dispatched, or when the host launched it in no environment it built. Kept by thread, as the process stage
+        sends its parts' requests side by side (bead bhn-qtk93)."""
         with self._launches:
-            return self._launch_keys.get(name)
+            return self._launch_keys.get((threading.get_ident(), name))
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
@@ -222,7 +225,7 @@ class HostPartsKernel:
         this job was cancelled meanwhile: one job's cancel never fails another's work (bead bhn-y8hlu)."""
         outcome = self._send_once(name, out_dir, sendable, hook)
         failure = outcome.failure if isinstance(outcome, HookOutcome) else outcome
-        if failure is None or not displaced(failure) or self._cancelled():
+        if failure is None or not displaced(failure) or self._stopped():
             return outcome
         if not _emptied(self._host.project_root, out_dir):
             return outcome
@@ -239,7 +242,7 @@ class HostPartsKernel:
         hook: str,
     ) -> HookOutcome | ProviderFailure | None:
         with self._launches:
-            self._launch_keys.pop(name, None)
+            self._launch_keys.pop((threading.get_ident(), name), None)
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
@@ -259,13 +262,15 @@ class HostPartsKernel:
                 "outDir": str(out_dir),
                 "input": dict(stage),
             }
-            sent = None if clock is None else clock.since_start()
-            pending = lease.call(hook, params)
-            outcome = self._wait(pending)
+            ready = None if clock is None else clock.since_start()
+            with self._slots.taken(name, lease.max_in_flight):
+                sent = None if clock is None else clock.since_start()
+                pending = lease.call(hook, params)
+                outcome = self._wait(pending)
             if not pending.dispatched:
                 self._unsent(lease)
-        if clock is not None and leased is not None and sent is not None:
-            _timed(clock, (name, _asked(hook, stage)), (leased, sent), pending.uses)
+        if clock is not None and leased is not None and ready is not None and sent is not None:
+            _timed(clock, (name, _asked(hook, stage)), (leased, ready, sent), pending.uses)
         self._used(name, pending.uses, dispatched=pending.dispatched)
         if not pending.dispatched and outcome.failure is not None:
             return outcome.failure
@@ -324,20 +329,47 @@ class HostPartsKernel:
     def _record_launch(self, name: str, uses: Sequence[ProviderUse]) -> None:
         ran = [use.environment_key for use in uses if use.name == name]
         with self._launches:
-            self._launch_keys[name] = ran[0] if len(ran) == 1 else None
+            self._launch_keys[(threading.get_ident(), name)] = ran[0] if len(ran) == 1 else None
             for use in uses:
                 found = self._launched.setdefault(use.name, [])
                 if use.environment not in found:
                     found.append(use.environment)
+
+    def _stopped(self) -> bool:
+        """Whether the job was cancelled, or a failure beside this request's work halted it (:mod:`overlap`)."""
+        return self._cancelled() or halted()
 
     def _wait(self, pending: Any) -> HookOutcome:
         while True:
             try:
                 return pending.result(_POLL_S)
             except TimeoutError:
-                if self._cancelled():
+                if self._stopped():
                     pending.cancel()
                     return pending.result(None)
+
+
+class _Slots:
+    """The requests of one build in flight on each provider, by its name: at most its ``maxInFlight``, so a request
+    of the build that runs beside another (:mod:`~benchhand_core.kernel.overlap`) waits here for a free slot, not in
+    the connection's queue, where the wait would count against its deadline (FR-019): its deadline starts when it
+    runs. A wait ends when a request in flight ends, each bounded by its deadline and stopped by a cancel."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._taken: Counter[str] = Counter()
+
+    @contextmanager
+    def taken(self, name: str, limit: int) -> Iterator[None]:
+        with self._changed:
+            self._changed.wait_for(lambda: self._taken[name] < limit)
+            self._taken[name] += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._taken[name] -= 1
+                self._changed.notify_all()
 
 
 def _emptied(root: Path, out_dir: Path) -> bool:
@@ -388,16 +420,16 @@ def _asked(hook: str, stage: Mapping[str, Any] | None) -> str:
 
 
 def _timed(
-    clock: StageClock, asked: tuple[str, str], at: tuple[float, float], uses: Sequence[ProviderUse]
+    clock: StageClock, asked: tuple[str, str], at: tuple[float, float, float], uses: Sequence[ProviderUse]
 ) -> None:
-    """Keep one request's times on ``clock``: ``provider_start``, from the lease to the send, when the request's
-    provider process started for it (its import of the kernel included), and ``request``, from the send to the
-    reply, on ``<provider> <hook>``, with the operation of an inspection (``kernel-build123d kernel/inspect
-    joint_sweep``), so the time of each check's request is told apart."""
+    """Keep one request's times on ``clock``: ``provider_start``, from the lease to the request being ready, when
+    the request's provider process started for it (its import of the kernel included), and ``request``, from the
+    send, once a slot of the provider was free, to the reply, on ``<provider> <hook>``, with the operation of an
+    inspection (``kernel-build123d kernel/inspect joint_sweep``), so the time of each check's request is told apart."""
     name, hook = asked
-    leased, sent = at
+    leased, ready, sent = at
     if any(use.name == name and use.started for use in uses):
-        clock.add("provider_start", name, leased, sent - leased)
+        clock.add("provider_start", name, leased, ready - leased)
     clock.add("request", f"{name} {hook}", sent, clock.since_start() - sent)
 
 

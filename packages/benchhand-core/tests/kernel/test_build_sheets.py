@@ -1536,6 +1536,7 @@ class _Lease:
     """A leased provider that negotiated ``features`` and answers every call with ``outcome``."""
 
     failure = None
+    max_in_flight = 1
 
     def __init__(self, features: frozenset[str], outcome: HookOutcome) -> None:
         self.features = features

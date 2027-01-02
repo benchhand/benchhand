@@ -43,8 +43,9 @@ BUILD_STAGES = (
     "finish",
     "attach",
 )
-"""The build's top-level stages, in the order it runs them: the fraction of them done is the job's progress, and the
-one running its message, ``attach`` the last (``model.build`` runs it after the build)."""
+"""The build's top-level stages, in the order it starts them, ``drawings`` running beside ``checks``, ``fea`` and
+``export`` (bead bhn-tpykt): the fraction of them done is the job's progress, and the one that started last its
+message, ``attach`` the last (``model.build`` runs it after the build)."""
 MAX_STAGES = 10000
 """The most stages a payload lists, the contract's bound: a build past it keeps its first ones."""
 _DETAIL_MAX = 200

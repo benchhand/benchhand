@@ -319,6 +319,7 @@ from benchhand_core.kernel.interference_stage import INTERFERENCE_OUT, Interfere
 from benchhand_core.kernel.keys import Admitting, EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
+from benchhand_core.kernel.overlap import alongside, halted
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, ProviderUnkeyed, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
@@ -863,7 +864,7 @@ def _after_parts(
     """Every stage after the parts, each timed on the call's clock: the process plugins, the plates, the assembly,
     the checks, the static analysis, the FreeCAD document and the sheets. Gives the expected set and the sweep's
     results."""
-    kernel, solver = ports
+    kernel, _ = ports
     call, built = over
     record, flow, interfaces = recorded
     planned, materials, plan = planned_of
@@ -881,6 +882,33 @@ def _after_parts(
         _ran(timed, _plates(call, built, record))
     with clock.stage("assemble") as timed:
         _ran(timed, _assemble(kernel, built, call))
+    # the sheets read only the built parts, so they are drawn beside the checks, the FEA and the document (bead
+    # bhn-tpykt); a failure of either side halts the other, and their findings join the build's as in turn
+    halting = replace(call, cancelled=lambda: call.cancelled() or halted())
+    sources = _sheet_sources(call, built)
+
+    def drawings() -> None:
+        with clock.stage("drawings") as timed:
+            _ran(timed, _draw_sheets(halting, built, sources))
+
+    with alongside(drawings, "build-drawings"):
+        expected, swept = _checked(ports, (halting, built), recorded, plan)
+    _drawn(call, built)
+    return expected, swept
+
+
+def _checked(
+    ports: tuple[BuildKernel, Solver | None],
+    over: tuple[BuildCall, _Rows],
+    recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
+    plan: tuple[PlannedOutput, ...],
+) -> tuple[ExpectedSet, Sequence[CheckResult]]:
+    """The checks, the static analysis and the FreeCAD document, each timed on the call's clock: the expected set
+    and the sweep's results."""
+    kernel, solver = ports
+    call, built = over
+    record, flow, interfaces = recorded
+    clock = call.stages
     with clock.stage("checks"):
         expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
         expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
@@ -890,8 +918,6 @@ def _after_parts(
         _ran(timed, _hinted(call, built, record) or solved)
     with clock.stage("export") as timed:
         _ran(timed, call.document is not None and _document(call.document, built, call))
-    with clock.stage("drawings") as timed:
-        _ran(timed, _draw_sheets(call, built))
     return expected, swept
 
 
@@ -2098,9 +2124,9 @@ def _beside[T](work: Callable[[], T]) -> Future[T]:
     """Run ``work`` on a thread of its own in the caller's context, the host's admission of the build included, beside
     what the caller does next: the joint sweep's request goes to its own provider while the other inspections' go to
     theirs (bead bhn-07scr). Only for a build whose other inspections go to another provider than the sweep's: a
-    provider runs one request at a time and the host charges the wait for it to the request's deadline
-    (``providers/residency.py``), so two requests of one provider side by side gain nothing and can cost the second
-    its deadline."""
+    provider runs its ``maxInFlight`` requests at once, one for a kernel, and the host kernel holds a build's next
+    request to it until a slot is free (``build_stage._Slots``), so two requests of one provider side by side gain
+    nothing."""
     done: Future[T] = Future()
     context = copy_context()
 
@@ -2643,20 +2669,34 @@ def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[Planned
     return built.sheets.outputs
 
 
-def _draw_sheets(call: BuildCall, built: _Rows) -> bool:
-    """Draw, paint and publish each planned sheet from its part's published STEP and verified features, built or
-    reused; the providers that answered count as served, and each refusal's findings are the build's. Whether it had a sheet to draw."""
-    if call.sheets is None or not built.sheets.planned:
-        return False
-    sources = {
+def _sheet_sources(call: BuildCall, built: _Rows) -> dict[str, SheetPart]:
+    """What each planned sheet is drawn from: its part's published STEP and verified features, built or reused,
+    read before the sheets go beside the checks, none when the call draws no sheet."""
+    if call.sheets is None:
+        return {}
+    return {
         pn: SheetPart((built.job.folder / built.steps[pn][0], built.steps[pn][1]), _features_of(built, pn))
         for pn in built.sheets.planned
         if built.rows.get(pn, {}).get("state") in DONE and pn in built.steps
     }
+
+
+def _draw_sheets(call: BuildCall, built: _Rows, sources: Mapping[str, SheetPart]) -> bool:
+    """Draw, paint and publish each planned sheet from ``sources`` into ``built.sheets`` alone, as it runs beside the
+    checks (:func:`_drawn` joins them to the build). Whether it had a sheet to draw."""
+    if call.sheets is None or not built.sheets.planned:
+        return False
     draw_sheets(call.sheets, built.sheets, built.job, (sources, call.cancelled))
+    return bool(sources)
+
+
+def _drawn(call: BuildCall, built: _Rows) -> None:
+    """The providers that answered the sheets count as served, and each refusal's findings are the build's, after
+    the document's as when the sheets were drawn after it."""
+    if call.sheets is None or not built.sheets.planned:
+        return
     built.served |= built.sheets.served
     built.findings.extend(built.sheets.findings)
-    return bool(sources)
 
 
 def _without_withdrawn_sheets(plan: tuple[PlannedOutput, ...], built: _Rows) -> tuple[PlannedOutput, ...]:

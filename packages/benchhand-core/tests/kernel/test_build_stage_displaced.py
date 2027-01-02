@@ -34,6 +34,7 @@ class _Lease:
     """A leased provider whose calls take the next outcome of ``outcomes``, each counted in ``sent``."""
 
     failure = None
+    max_in_flight = 1
     features = frozenset[str]()
 
     def __init__(self, outcomes: list[HookOutcome], sent: list[str]) -> None:

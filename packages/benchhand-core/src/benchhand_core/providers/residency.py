@@ -171,6 +171,17 @@ class ProviderLease:
         except RuntimeError:
             return frozenset()
 
+    @property
+    def max_in_flight(self) -> int:
+        """The requests the held provider takes at once, its negotiated `maxInFlight` (protocol section 8); 1 when the
+        lease holds no provider or it hasn't negotiated."""
+        if self._process is None:
+            return 1
+        try:
+            return self._process.connection.negotiated.max_in_flight
+        except RuntimeError:
+            return 1
+
     def call(
         self,
         method: str,
