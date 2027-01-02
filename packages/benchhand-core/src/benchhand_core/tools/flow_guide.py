@@ -58,6 +58,7 @@ from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolB
 from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.project.open import Opened, Refused, handle_site, inspect_project
 from benchhand_core.project.plan import ABORT, RESULT_RECORDED, RESUME, Directions, replay_directions
+from benchhand_core.project.stage_record import edited_stage
 from benchhand_core.tools.project_open import needs_user
 from benchhand_core.tools.write_replay import stale_binding
 
@@ -162,6 +163,7 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
         )
     evaluated = conditions(facts)
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
+    edited = edited_stage(opened.folder, facts.stage)
     # At the concept stage the user compares the variants as sketches on the Design page, so the viewer starts with the
     # stage (bhn-jas5j).
     preview = [_preview()] if facts.stage == _PREVIEW_STAGE else []
@@ -169,7 +171,7 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
         stage=_stage(facts.stage),
         flow_stage=_own(facts.stage),
         next_actions=[first, *preview, *_condition_actions(evaluated)],
-        findings=[*unmet, *facts.limitations],
+        findings=[*([] if edited is None else [edited]), *unmet, *facts.limitations],
         conditions=[each.model() for each in evaluated],
         fidelity=None if facts.fidelity is None else Fidelity(facts.fidelity),
         phase=facts.phase,

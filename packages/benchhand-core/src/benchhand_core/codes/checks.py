@@ -63,6 +63,7 @@ CODES: Mapping[str, str] = {
     "machine.bend_tool_unknown": "a bend row of a press brake names a punch or a die that the entry doesn't hold, so the machine isn't resolved or written",
     "machine.exists": "machine.new names an id that the machine library already holds, so nothing is written",
     "machine.field_missing": "machine.new leaves out a field every machine of its process must have, so it returns the missing fields and writes nothing",
+    "machine.field_unset": "machine.new made a machine without an optional field a check reads, such as an FDM machine's bed_max_c or materials, so that check reads unknown or warns until machine.edit sets it",
     "machine.invalid": "a machine, as the library holds it or as a project's override merges it, breaks the machine contract or lacks a required field, so it isn't resolved or written",
     "machine.layer_range": "a machine's layer range breaks a sanity rule: layer_min_mm must be below layer_max_mm, and layer_max_mm at most 0.8 times the largest nozzle, so it isn't resolved or written",
     "machine.library_invalid": "the machine library, machines.toml in the user's benchhand config folder, isn't valid TOML, is past the size bound or breaks the machine library contract, so no machine is taken from it and nothing is written to it",

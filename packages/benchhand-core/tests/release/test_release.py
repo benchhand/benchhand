@@ -33,7 +33,7 @@ from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT
 from kernel.test_attach import _attached, _build
 from kernel.test_build_lock import Launching
-from project.save_support import World, saved, world
+from project.save_support import World, saved, saving_failed_checks, world
 from pydantic import ValidationError
 
 _STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
@@ -259,7 +259,10 @@ def _mismatched_requirement(folder: Path) -> None:
 
 
 def test_a_waiver_that_names_a_failing_pair_is_refused_with_waiver_on_fail(tmp_path: Path) -> None:
-    project, version = _built(tmp_path, _mismatched_requirement)
+    """A version an older benchhand saved over its failed ``references`` check still blocks its release, and a
+    waiver of the failed pair is refused."""
+    with saving_failed_checks():
+        project, version = _built(tmp_path, _mismatched_requirement)
     prepared = _prepared(project, version)
 
     assert ("references", "project") in {(pair.check, pair.subject) for pair in prepared.view.failed}

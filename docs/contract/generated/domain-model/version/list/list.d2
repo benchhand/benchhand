@@ -1,0 +1,68 @@
+...@../../classes
+direction: right
+
+"version_list": {
+  class: document
+  label: "list  «document»"
+  shape: sql_table
+  "cursor": "ManifestSemver"
+  "limit": "integer"
+}
+"aggregate__version_list__VersionListPayload": {
+  class: aggregate
+  label: "VersionListPayload"
+  "version_list__VersionListPayload": {
+    class: owned
+    label: "VersionListPayload  «type»"
+    shape: sql_table
+    "versions": "VersionListEntry[0..10000]" { constraint: "req" }
+    "total": "integer" { constraint: "req" }
+    "next_cursor": "ManifestSemver"
+    "previous": "ManifestSemver or null" { constraint: "req" }
+  }
+  "version_list__VersionListEntry": {
+    class: owned
+    label: "VersionListEntry  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "tag": "TagName" { constraint: "req" }
+    "tag_object": "ObjectId" { constraint: "req" }
+    "version_commit": "ObjectId" { constraint: "req" }
+    "previous": "ManifestSemver or null" { constraint: "req" }
+    "summary": "string" { constraint: "req" }
+    "author": "ManifestAuthor = user|agent" { constraint: "req" }
+    "created_at": "UtcTimestamp" { constraint: "req" }
+    "bump": "ListedBump"
+  }
+  "version_list__ListedBump": {
+    class: owned
+    label: "ListedBump  «type»"
+    shape: sql_table
+    "suggested": "ManifestBumpLevel = major|minor|patch" { constraint: "req" }
+    "chosen": "ManifestBumpLevel = major|minor|patch" { constraint: "req" }
+    "reasons": "integer" { constraint: "req" }
+  }
+}
+"version_list__ListedVersion": {
+  class: owned
+  label: "ListedVersion  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "tag": "TagName" { constraint: "req" }
+  "tag_object": "ObjectId" { constraint: "req" }
+  "version_commit": "ObjectId" { constraint: "req" }
+  "previous": "ManifestSemver or null" { constraint: "req" }
+  "message": "string" { constraint: "req" }
+  "author": "ManifestAuthor = user|agent" { constraint: "req" }
+  "created_at": "UtcTimestamp" { constraint: "req" }
+  "bump": "ManifestBump"
+}
+"stub__store_manifest__ManifestBump": {
+  class: stub
+  label: "ManifestBump\n(store/manifest)"
+  link: "../../store/manifest/manifest.svg"
+}
+
+"aggregate__version_list__VersionListPayload"."version_list__VersionListEntry"."bump" -> "aggregate__version_list__VersionListPayload"."version_list__ListedBump": "bump [0..1]" { class: composition }
+"aggregate__version_list__VersionListPayload"."version_list__VersionListPayload"."versions" -> "aggregate__version_list__VersionListPayload"."version_list__VersionListEntry": "versions [0..10000]" { class: composition }
+"version_list__ListedVersion"."bump" -> "stub__store_manifest__ManifestBump": "bump [0..1]" { class: association }

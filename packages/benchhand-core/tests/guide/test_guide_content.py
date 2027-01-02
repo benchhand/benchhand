@@ -1443,8 +1443,9 @@ def test_the_layout_guide_records_saves_and_builds_the_layout_and_asks_before_it
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     """The layout is recorded in the files, saved with its save checks and built with its build checks, whose
-    `attach.outcome` the guide reads, and the user agrees to it before the move. The save never blocks, so the guide
-    reads each result and keeps an `unknown` as its own reason (`version.save`'s descriptor)."""
+    `attach.outcome` the guide reads, and the user agrees to it before the move. A failed save check refuses the save
+    (bead bhn-v9chz), and the guide reads each result and keeps an `unknown` as its own reason (`version.save`'s
+    descriptor)."""
     text = lead_prose(shipped_guides, "layout")
     assert_in_order(
         text,
@@ -1461,7 +1462,7 @@ def test_the_layout_guide_records_saves_and_builds_the_layout_and_asks_before_it
         ),
     )
     assert "The user accepts or edits each assumption before the layout is agreed" in text
-    assert "The save records them and never blocks" in text
+    assert "A `fail` refuses the save with `save.checks_failed`" in text
     assert "an `unknown` keeps its own `reason`" in text and "is not a pass" in text
     assert "layout.from_concept" not in text and "skeleton of the bill of materials" not in text
 

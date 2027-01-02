@@ -32,7 +32,7 @@ from benchhand_core.project.load import REQUIREMENTS, judge
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
 from benchhand_core.release.requirements import by_pair, requirements_met
-from project.save_support import World, saved, world
+from project.save_support import World, saved, saving_failed_checks, world
 
 from kernel.test_build_document import MeasuringKernel, record_of
 from kernel.test_build_job import LAMP_PAIRS, interference_reply
@@ -371,7 +371,8 @@ def test_a_refused_interfaces_file_leaves_features_present_unknown_with_its_find
     ``not_applicable``, which release reads as settled."""
     project = world(tmp_path, lamp=True)
     _edit(project.folder / "interfaces.toml", 'kind = "fit"', 'kind = "glued-ish"')
-    version = saved(project.save("a refused interfaces file")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("a refused interfaces file")).version
 
     done = _build(project, version, MeasuringKernel(features=_features(**ALL_FEATURES)))
 

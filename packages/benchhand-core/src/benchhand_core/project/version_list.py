@@ -30,7 +30,7 @@ from benchhand_core.project.versions import (
 )
 from benchhand_core.record.finding import warning
 
-__all__ = ["LISTED_CAP", "LIST_CAPPED", "TAG_DAMAGED", "ListedVersions", "list_versions"]
+__all__ = ["LISTED_CAP", "LIST_CAPPED", "TAG_DAMAGED", "ListedVersions", "list_versions", "semver_order"]
 
 TAG_DAMAGED = "version.tag_damaged"
 LIST_CAPPED = "version.list_capped"
@@ -86,9 +86,13 @@ def _capped(left_out: int) -> Finding:
     return warning(LIST_CAPPED, _PROJECT, message)
 
 
-def _semver_order(tag: VersionTag) -> tuple[tuple[int, int, int], int, str]:
+def semver_order(version: str) -> tuple[tuple[int, int, int], int, str]:
     """Semver precedence for the versions a save writes: by core, a pre-release below its release."""
-    return semver_core(tag.version) or (-1, -1, -1), 0 if "-" in tag.version else 1, tag.version
+    return semver_core(version) or (-1, -1, -1), 0 if "-" in version else 1, version
+
+
+def _semver_order(tag: VersionTag) -> tuple[tuple[int, int, int], int, str]:
+    return semver_order(tag.version)
 
 
 def _listed(repo: pygit2.Repository, tag: VersionTag) -> dict[str, Any] | None:

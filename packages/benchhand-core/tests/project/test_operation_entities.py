@@ -23,6 +23,7 @@ from benchhand_contracts.models.store.manifest_schema import (
     ManifestBumpLevel,
 )
 from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.checks.run import check_project
 from benchhand_core.project.entities import Entities, Unrepresentable, derive_entities
 from benchhand_core.project.manifest import (
     DerivedVersion,
@@ -35,7 +36,7 @@ from benchhand_core.project.suggest import ENTITIES_SCHEMA, Baseline, Suggestion
 from repo_support import CHECKOUT
 
 from .checks.support import edit
-from .save_support import World, saved, world
+from .save_support import World, saved, stopped, tags, world
 
 STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 HELD = (
@@ -204,11 +205,11 @@ def _stored_checks(lamp: World, version_commit: str) -> dict[str, dict[str, Any]
     return {each["check"]: each for each in json.loads(stored.data)}
 
 
-def test_named_save_records_schema_failure_for_a_place_with_an_invalid_parent(tmp_path: Path) -> None:
-    """ADR-0032 §9: a representable schema failure still saves. The head's parent is a list, which no lookup may
-    take as a key, so how often the head is placed isn't known, and place_head names no retainer, so its role isn't
-    known either: the version is published with ``schema: fail`` and ``assembly_operations`` unknown, never a
-    pass."""
+def test_named_save_refuses_the_schema_failure_of_a_place_with_an_invalid_parent(tmp_path: Path) -> None:
+    """ADR-0032 §9 as bead bhn-v9chz amends it: a representable schema failure refuses the save. The head's parent
+    is a list, which no lookup may take as a key, so how often the head is placed isn't known, and place_head names
+    no retainer, so its role isn't known either: the checks give ``schema: fail`` and ``assembly_operations``
+    unknown, never a pass, and no version is made."""
     lamp = world(tmp_path, source=STEPS)
     edit(lamp.folder, "assembly.toml", HELD, "")
     edit(
@@ -218,10 +219,11 @@ def test_named_save_records_schema_failure_for_a_place_with_an_invalid_parent(tm
         'pn = "LMP-0004"\nparent = ["arm_sub"]\n',
     )
 
-    version = saved(lamp.save())
-    stored = _stored_checks(lamp, str(version.version_commit))
-    assert stored["schema"]["status"] == "fail"
-    assert (stored["assembly_operations"]["status"], stored["assembly_operations"]["reason"]) == (
+    refused = stopped(lamp.save())
+    assert (refused.finding.code, tags(lamp.root)) == ("save.checks_failed", [])
+    stored = {each.check: each for each in check_project(lamp.folder)}
+    assert stored["schema"].status.value == "fail"
+    assert (stored["assembly_operations"].status.value, stored["assembly_operations"].reason) == (
         "unknown",
         "operation.placements_unknown",
     )

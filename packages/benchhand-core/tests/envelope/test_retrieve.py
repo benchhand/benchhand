@@ -205,12 +205,12 @@ def test_parts_join_to_whole() -> None:
     parts = fetch(store, handle, budget=3_000)
 
     findings, payload = joined(shown, parts, whole)
-    assert len(parts) == 14
+    assert len(parts) == 15
     assert not any("lossy" in retrieved(part) for part in parts)
     assert not any(item.synthetic for part in parts for item in part.findings)
     assert findings == list(whole.findings)
     assert payload == view
-    assert [retrieved(part)["part"] for part in parts] == list(range(2, 16))
+    assert [retrieved(part)["part"] for part in parts] == list(range(2, 17))
 
 
 def test_lossy_join() -> None:

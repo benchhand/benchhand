@@ -32,7 +32,9 @@ the identity, so a FreeCAD document of the build has an expected tree. Its ``ass
 wrong in one way: ``assemble-coverage-fail`` and ``assemble-coverage-unknown``, that coverage;
 ``assemble-stale-sha256``, a product STEP written with other bytes than the ones its output's sha256 names, as when
 the file is replaced between the worker's result and the artifact list; ``assemble-short-bin``, a product GLB whose
-binary chunk runs past its end. It lists ``integer-parameters`` and ``step-import``,
+binary chunk runs past its end. With ``no-oracle`` its export reads no print file back, as a kernel environment
+without lib3mf or trimesh: each part's readback and each plate's is ``unknown`` with ``readback.oracle_missing``
+(bead bhn-pc07o). It lists ``integer-parameters`` and ``step-import``,
 as a kernel provider built for protocol schema 2.24.0 does, except with the second argument ``outdated``, which
 lists neither, as an older provider (beads bhn-ni4ib.43, bhn-jathi). With ``deaf``, its ``parts`` stage writes ``deaf.json`` in the
 request's ``outDir``, naming its pid and process group, and then ignores the protocol's cancel and never answers, so
@@ -113,6 +115,9 @@ def _mesh(fmt: str, text: str) -> bytes:
 
 NAME = sys.argv[1] if len(sys.argv) > 1 else "kernel-build123d"
 WRONG = sys.argv[2] if len(sys.argv) > 2 else None
+NO_ORACLE = "no-oracle"
+_UNREAD = {"status": "unknown", "failures": [], "reason": "readback.oracle_missing"}
+"""The readback of a print pair or a plate on a kernel environment without lib3mf or trimesh."""
 FEATURES = ("progress", "artifacts", "cancel", "project-root")
 provider = Provider(
     NAME,
@@ -254,6 +259,9 @@ def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
         )
         checks.append({"pn": output["pn"], "format": output["format"], "closed": True, "outward": True})
     result: dict[str, Any] = {"kernel": KERNEL, "files": files, "checks": checks}
+    if WRONG == NO_ORACLE:  # each print pair written and none read back, as on a host without lib3mf
+        pairs = sorted({each["pn"] for each in files})
+        result["readback"] = [{"pn": pn, **_UNREAD} for pn in pairs]
     if params.input.get("plates"):
         result["plates"] = [_plate(plate, ctx, artifacts) for plate in params.input["plates"]]
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=result)
@@ -272,7 +280,8 @@ def _plate(plate: dict[str, Any], ctx: Context, artifacts: list[Any]) -> dict[st
         files.append(
             {"format": output["format"], "path": output["path"], "sha256": digest, "bytes": len(data)}
         )
-    return {"name": plate["name"], "files": files, "readback": {"status": "pass", "failures": []}}
+    readback = dict(_UNREAD) if WRONG == NO_ORACLE else {"status": "pass", "failures": []}
+    return {"name": plate["name"], "files": files, "readback": readback}
 
 
 def topopt_features(pn: str) -> bytes:

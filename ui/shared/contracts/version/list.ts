@@ -2,18 +2,84 @@
 // Source: contracts/version/list.tsp
 
 /**
- * Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload
+ * Provisional: the arguments of version.list, the optional cursor and limit of a page (beads bhn-gp6tx.12, bhn-bpgpx). The root carries the versionListTool descriptor, and the payload is VersionListPayload
  */
-export interface VersionListInput {}
+export interface VersionListInput {
+  /**
+   * The version of the last entry of the page before, a next_cursor it gave: the page starts at the first version after it in semver order. The first page when left out
+   */
+  cursor?: string;
+  /**
+   * The most versions the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound
+   */
+  limit?: number;
+}
 /**
- * What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first
+ * What version.list returns: a page of the project's saved versions in semver order, of at most its newest 10,000, the total of the listing, the next page's cursor, and previous, the mainline version the next save follows, or null before the first
  */
 export interface VersionListPayload {
   /**
    * @maxItems 10000
    */
-  versions: ListedVersion[];
+  versions: VersionListEntry[];
+  /**
+   * How many versions the whole listing holds, on every page: the page's versions are some of them
+   */
+  total: number;
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  next_cursor?: string;
   previous: string | null;
+}
+/**
+ * One saved version as version.list lists it, kept small: a ListedVersion with summary, the first line of its message, in place of the message, and a bump that counts its reasons (bead bhn-bpgpx)
+ */
+export interface VersionListEntry {
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
+  /**
+   * A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
+   */
+  tag: string;
+  /**
+   * A git object id: 40 lowercase hex digits
+   */
+  tag_object: string;
+  /**
+   * A git object id: 40 lowercase hex digits
+   */
+  version_commit: string;
+  previous: string | null;
+  /**
+   * The first line of the message, at most 200 characters
+   */
+  summary: string;
+  /**
+   * Who asked for a save
+   */
+  author: "user" | "agent";
+  /**
+   * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
+   */
+  created_at: string;
+  bump?: ListedBump;
+}
+/**
+ * The bump a save chose, with how many reasons its manifest lists; version.diff gives each
+ */
+export interface ListedBump {
+  /**
+   * A semver bump
+   */
+  suggested: "major" | "minor" | "patch";
+  /**
+   * A semver bump
+   */
+  chosen: "major" | "minor" | "patch";
+  reasons: number;
 }
 /**
  * One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version

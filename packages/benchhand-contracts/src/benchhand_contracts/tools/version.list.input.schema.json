@@ -1,17 +1,40 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.list.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/list.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand version.list arguments, provisional",
-  "description": "Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
+  "description": "Provisional: the arguments of version.list, the optional cursor and limit of a page (beads bhn-gp6tx.12, bhn-bpgpx). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "description": "The version of the last entry of the page before, a next_cursor it gave: the page starts at the first version after it in semver order. The first page when left out",
+      "$ref": "#/$defs/store.manifest.ManifestSemver"
+    },
+    "limit": {
+      "description": "The most versions the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    }
+  },
   "examples": [
-    {}
-  ]
+    {},
+    {
+      "cursor": "0.1.0",
+      "limit": 20
+    }
+  ],
+  "$defs": {
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    }
+  }
 }

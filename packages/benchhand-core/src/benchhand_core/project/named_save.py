@@ -60,8 +60,8 @@ every mutator runs first (:mod:`~benchhand_core.project.admission`); a refusal t
    name one git takes (``git.tag_prefix_invalid``). Then portable names, the prefix check
    (``git.tag_prefix_conflict``), the version this save follows synced again (B2), the suggester or the chosen
    version's order, a name a tag or a tombstone holds (``save.version_taken``), another tag that shares a version
-   prefix with the name (``git.tag_prefix_conflict``), the machines, the save checks (which record and never block),
-   the manifest, its documents and ``checks.json`` within their readers' caps (``save.too_large``), the version
+   prefix with the name (``git.tag_prefix_conflict``), the machines, the save checks, whose failure refuses the save
+   with ``save.checks_failed`` and its error findings and keeps a draft (bead bhn-v9chz), the manifest, its documents and ``checks.json`` within their readers' caps (``save.too_large``), the version
    commit C (parent H0) and its tag object, within its reader's cap with its tagger line (``save.too_large``), then
    B1.
 6. **Record**: ``<W>/pending-save`` (:mod:`~benchhand_core.project.pending_save`), with the facts of the reply, then
@@ -105,7 +105,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import GitBranchMode, GitSettings
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.store.manifest_schema import ManifestAuthor, ManifestBumpReason
 from benchhand_contracts.models.store.pending_save_schema import (
     Kind,
@@ -129,7 +129,14 @@ from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.admission import admit
 from benchhand_core.project.branch_update import step8
-from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture, linked_project_file
+from benchhand_core.project.capture import (
+    PROJECT_FILES_CAP,
+    Captured,
+    Widened,
+    capture,
+    declared_model,
+    linked_project_file,
+)
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks, save_notes
 from benchhand_core.project.drafts import captured_project_id, draft_captured
@@ -149,6 +156,7 @@ from benchhand_core.project.git_locks import (
     take_lock,
     token,
 )
+from benchhand_core.project.load import part_file
 from benchhand_core.project.manifest import (
     MANIFEST_FILE,
     VERSION_DIR,
@@ -159,6 +167,7 @@ from benchhand_core.project.manifest import (
     manifest_bytes,
     version_manifest,
 )
+from benchhand_core.project.model_kernel import MOST_MODEL_BYTES
 from benchhand_core.project.open import CHANGED, STALE_OPEN, Opened, handle_site, recheck_site, sparse_refusal
 from benchhand_core.project.pending_save import (
     BRANCH_SKIPPED,
@@ -175,6 +184,7 @@ from benchhand_core.project.pending_save import (
     write_pending,
 )
 from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref, utc_now
+from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.refs import (
     RefMovedError,
     RefSyncError,
@@ -227,6 +237,7 @@ from benchhand_core.storage.lock import StorageBusyError, hold_store_lock, hold_
 __all__ = [
     "BRANCH_SKIPPED",
     "CHECKOUT_CHANGED",
+    "CHECKS_FAILED",
     "CHECKS_FILE",
     "GIT_BUSY",
     "LOCK_LEFT",
@@ -253,6 +264,10 @@ GIT_BUSY = "save.git_busy"
 CHECKOUT_CHANGED = "save.checkout_changed"
 VERSION_TAKEN = "save.version_taken"
 CHECKS_INVALID = "save.checks_invalid"
+CHECKS_FAILED = "save.checks_failed"
+MOST_LIFTED = 20
+"""The most error findings of failed save checks a refused save lists beside its refusal; the rest stay in the
+draft's files for the next save's checks to find again."""
 TAG_PREFIX_CONFLICT = "git.tag_prefix_conflict"
 TAG_PREFIX_CHANGED = "git.tag_prefix_changed"
 TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
@@ -634,6 +649,11 @@ class _Save:
         self._check_checkout(pin, head, captured)
         crossed("checkout.checked")
         named = self._name(saved, derived, source)
+        failed = _checks_failed(named.checks)
+        if failed is not None:
+            draft = self._draft(head, captured)
+            self.findings.extend(failed[1])
+            raise _Refused(failed[0], draft=draft)
         crossed("step5.objects")
         tree, commit, tag_object = self._objects(pin, captured, derived, named)
         crossed("step5.written")
@@ -852,7 +872,8 @@ class _Save:
         among them, or at ``explorations`` or a folder of it, is a link there too, so the checks never read through
         it. Each sketch a round names is judged from its captured blob, its size read before any byte and one at a
         time, so no sketch enters the view."""
-        files = {path: source[path] for path in source if is_project_file(path)}
+        models = [path for path in self._declared_models(source) if self._small(source, path)]
+        files = {path: source[path] for path in (*filter(is_project_file, source), *models)}
         links = frozenset(path for path in source.links if path in files or is_exploration_container(path))
         files.update((path, b"") for path in links - files.keys())
         machines: dict[str, ResolvedMachine] = {}
@@ -872,6 +893,33 @@ class _Save:
             checks = run_save_checks(loaded)
             findings.extend(save_notes(loaded))
         return machines, findings, checks
+
+    def _declared_models(self, source: _Source) -> Iterator[str]:
+        """The captured path of the model each captured ``part.toml`` declares, at any depth below its part's folder
+        as the build reads it (``kernel.part_plan``), so the ``references`` check judges the model the build would
+        send (PR #1810 review r1). A ``part.toml`` that is a link, past ``TOML_CAP_BYTES`` or not TOML, or a model
+        outside its part's folder or reached through a captured link, gives none: the build refuses those itself."""
+        for path in source:
+            pn = _part_of(path)
+            if (
+                pn is None
+                or path in source.links
+                or object_header(self.repo, source.blobs[path])[1] > TOML_CAP_BYTES
+            ):
+                continue
+            declared = declared_model(pn, source[path])
+            if declared is not None and not _through_link(source, declared):
+                yield declared
+
+    def _small(self, source: _Source, path: str) -> bool:
+        """Whether the captured ``path`` is a blob the ``references`` check reads a model's imports from, within
+        ``MOST_MODEL_BYTES``; a larger one, or a link, is judged by no import."""
+        oid = source.blobs.get(path)
+        return (
+            oid is not None
+            and path not in source.links
+            and object_header(self.repo, oid)[1] <= MOST_MODEL_BYTES
+        )
 
     def _sketches(self, source: _Source) -> SketchJudge:
         """The judge of the captured sketches of ``source``, by their blobs' size, then their bytes."""
@@ -1119,6 +1167,42 @@ def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:
         "so no version was made"
     )
     return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=breach.pointer or None, subject=PROJECT)
+
+
+def _part_of(path: str) -> str | None:
+    """The part whose ``part.toml`` is at ``path``, or None for another file."""
+    parts = path.split("/")
+    return parts[1] if len(parts) == 3 and path == part_file(parts[1]) else None
+
+
+def _through_link(source: _Source, path: str) -> bool:
+    """Whether a captured link stands at ``path`` or a folder on the way to it."""
+    parts = path.split("/")
+    return any("/".join(parts[:depth]) in source.links for depth in range(1, len(parts) + 1))
+
+
+def _checks_failed(checks: tuple[CheckResult, ...]) -> tuple[Finding, list[Finding]] | None:
+    """``save.checks_failed`` and the error findings of the save checks that failed, at most :data:`MOST_LIFTED` of
+    them, or None when no check failed (bead bhn-v9chz). A failed check is a fact the version would carry to its
+    builds and its release, so the save makes none: the refusal names each failure at the top of the reply, where
+    the guidance reads it, and the capture is kept as a draft."""
+    failed = [check for check in checks if check.status is CheckResultStatus.fail]
+    if not failed:
+        return None
+    lifted: list[Finding] = []
+    for check in failed:
+        listed = (check.report or {}).get("findings", [])
+        for each in listed if isinstance(listed, list) else []:
+            if isinstance(each, dict) and each.get("severity") == Severity.error.value:
+                lifted.append(Finding.model_validate({k: v for k, v in each.items() if k != "status"}))
+    names = ", ".join(dict.fromkeys(check.check for check in failed))
+    message = (
+        f"the save checks {names} failed with {len(lifted) or len(failed)} error(s), so no version was made; "
+        "the capture is kept as a draft"
+    )
+    action = "Fix what each error finding names, then call version.save again with a new op_id."
+    refusal = error(CHECKS_FAILED, PROJECT, message, subject=PROJECT, action=action)
+    return refusal, lifted[:MOST_LIFTED]
 
 
 @dataclass(frozen=True)

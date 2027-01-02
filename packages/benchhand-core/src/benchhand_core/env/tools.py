@@ -72,6 +72,7 @@ from .providers import (
     provider_names,
     superseded_checks,
 )
+from .readback import KernelReadbackCheck, KernelReadbackLockCheck, ReadbackHost
 
 __all__ = ["VERDICT_OF_STATUS", "DoctorProviders", "env_doctor_body"]
 
@@ -172,6 +173,14 @@ def _providers(
     return provider_checks(host, reserved, places), provider_names(host.inspect())
 
 
+def _readback(host: DoctorProviders | None) -> tuple[CheckSource, ...]:
+    """The ``kernel.readback.lock`` and ``kernel.readback`` sources over a host that resolves a provider's
+    distributions (``ProviderHost``), or none (bead bhn-pc07o)."""
+    if not isinstance(host, ReadbackHost):
+        return ()
+    return KernelReadbackLockCheck(host), KernelReadbackCheck(host)
+
+
 def _host_of(
     call: CallState, providers: DoctorProviders | None, hosts: Callable[[Path], DoctorProviders | None] | None
 ) -> DoctorProviders | None:
@@ -201,12 +210,12 @@ def env_doctor_body(
     def body(call: CallState) -> Envelope:
         host = _host_of(call, providers, hosts)
         if host is None:
-            return _run(call, None)
+            return _run(call, None, None)
         # take a change first, so the checks enumerate the launches they judge
         with host.evidence() as evidence:
-            return _run(call, evidence)
+            return _run(call, host, evidence)
 
-    def _run(call: CallState, evidence: ProviderEvidence | None) -> Envelope:
+    def _run(call: CallState, host: DoctorProviders | None, evidence: ProviderEvidence | None) -> Envelope:
         arguments = _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
@@ -227,7 +236,7 @@ def env_doctor_body(
             config=config,
             project_root=call.context.project_root,
             freecad=freecad,
-            providers=provider_sources,
+            providers=(*provider_sources, *_readback(host)),
             hosts=HostsCheck(
                 HostPlaces(inputs.home, inputs.environ, call.context.project_root), on_read=reads.__setitem__
             ),
