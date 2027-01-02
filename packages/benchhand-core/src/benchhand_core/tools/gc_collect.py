@@ -53,6 +53,9 @@ def _counts(done: Collected) -> dict[str, int]:
         "cache_evicted": done.evicted.count,
         "cache_swept": len(done.evicted.swept),
         "cache_failed": len(done.evicted.failed),
+        "results_evicted": done.results.count,
+        "results_swept": len(done.results.swept),
+        "results_failed": len(done.results.failed),
     }
 
 

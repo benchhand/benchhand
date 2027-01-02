@@ -34,7 +34,7 @@ No fields of its own.
 
 ### `GcCollected`
 
-What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under \<C>/large/ it moved to \<C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. A file or folder that was already gone is in no count
+What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under \<C>/large/ it moved to \<C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. results_evicted, results_swept and results_failed count the same for the result cache. A file or folder that was already gone is in no count
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -46,10 +46,13 @@ What a sweep did, the payload of gc.collect on ok and the done of GcStopped. wor
 | `cache_evicted` | `integer` | yes |  |
 | `cache_swept` | `integer` | yes |  |
 | `cache_failed` | `integer` | yes |  |
+| `results_evicted` | `integer` | yes |  |
+| `results_swept` | `integer` | yes |  |
+| `results_failed` | `integer` | yes |  |
 
 ### `GcStopped`
 
-A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache folders it couldn't remove, with the core's finding on the envelope
+A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache or result-cache folders it couldn't remove, with the core's finding on the envelope
 
 | Field | Type | Required | Description |
 |---|---|---|---|

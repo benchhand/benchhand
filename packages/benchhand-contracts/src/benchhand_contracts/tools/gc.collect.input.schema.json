@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/gc.collect.input.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/store/gc.schema.json",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "benchhand gc arguments, provisional",
   "description": "Provisional: the arguments of gc.collect, which benchhand gc runs: folder is the project folder, the working directory or --project DIR, resolved. The result is GcCollected on ok and GcStopped on the error of a write that stopped",

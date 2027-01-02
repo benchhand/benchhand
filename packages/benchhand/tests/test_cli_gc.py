@@ -149,6 +149,9 @@ def _counts(**counts: int) -> dict[str, int]:
         "cache_evicted",
         "cache_swept",
         "cache_failed",
+        "results_evicted",
+        "results_swept",
+        "results_failed",
     )
     return {area: counts.get(area, 0) for area in areas}
 
@@ -185,6 +188,7 @@ def test_gc_in_words_names_the_count(project: Project, capsys: pytest.CaptureFix
     assert code == 0
     assert "moved 1 large files to the quarantine, deleted 0, and removed 0 stale pins" in out
     assert "evicted 0 part-cache entries" in out
+    assert "evicted 0 result-cache entries" in out
 
 
 def test_gc_keeps_a_live_job_s_folder_and_the_file_its_pin_names(

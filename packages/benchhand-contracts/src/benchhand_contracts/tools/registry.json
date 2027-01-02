@@ -333,7 +333,7 @@
       "descriptor": {
         "name": "gc.collect",
         "title": "Collect the project's local store",
-        "description": "Clears the project's local store of what nothing names, under the project lock, which it holds from its first read to its last removal: the state of gone worktrees; each file under <C>/large/ that no reachable build tree and no live job's pin names and that was last written over 24 hours ago, which it moves to <C>/large/.gc-trash/, where a reader still finds it, and deletes a day later unless a root names it again, when it puts it back; the pins whose job's process is gone; and the part cache's entries past the newest 5 of each part number and its damaged ones. It reads every root before it deletes anything. A root that can't be read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/, a pending release and a kept build's folder are never touched. Each cleared worktree is a worktree.gone_cleared finding, and the payload counts what was done in each area. A lock that another step holds past its wait is storage.busy, and nothing is deleted. A removal or a sync that fails stops it with an error whose publication is not_published and whose done counts what it removed before. A file whose last root a run removed, such as a gone worktree's ref, goes on the next run, so a second run can remove more.",
+        "description": "Clears the project's local store of what nothing names, under the project lock, which it holds from its first read to its last removal: the state of gone worktrees; each file under <C>/large/ that no reachable build tree and no live job's pin names and that was last written over 24 hours ago, which it moves to <C>/large/.gc-trash/, where a reader still finds it, and deletes a day later unless a root names it again, when it puts it back; the pins whose job's process is gone; the part cache's entries past the newest 5 of each part number and its damaged ones; and the result cache's entries past the newest 5 of each sweep side, interference pair and load case, past 256 MiB over the whole cache, oldest first, and its damaged ones. It reads every root before it deletes anything. A root that can't be read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/, a pending release and a kept build's folder are never touched. Each cleared worktree is a worktree.gone_cleared finding, and the payload counts what was done in each area. A lock that another step holds past its wait is storage.busy, and nothing is deleted. A removal or a sync that fails stops it with an error whose publication is not_published and whose done counts what it removed before. A file whose last root a run removed, such as a gone worktree's ref, goes on the next run, so a second run can remove more.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -349,11 +349,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/store/gc.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/store/gc.schema.json#/$defs/GcCollectResult",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "gc.collect.input.schema.json",
       "output_schema": "gc.collect.output.schema.json"

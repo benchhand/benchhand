@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class GcCollected(ContractModel):
     """
-    What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under <C>/large/ it moved to <C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. A file or folder that was already gone is in no count
+    What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under <C>/large/ it moved to <C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. results_evicted, results_swept and results_failed count the same for the result cache. A file or folder that was already gone is in no count
     """
 
     model_config = ConfigDict(
@@ -25,11 +25,14 @@ class GcCollected(ContractModel):
     cache_evicted: Annotated[int, Field(ge=0)]
     cache_swept: Annotated[int, Field(ge=0)]
     cache_failed: Annotated[int, Field(ge=0)]
+    results_evicted: Annotated[int, Field(ge=0)]
+    results_swept: Annotated[int, Field(ge=0)]
+    results_failed: Annotated[int, Field(ge=0)]
 
 
 class GcStopped(ContractModel):
     """
-    A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache folders it couldn't remove, with the core's finding on the envelope
+    A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache or result-cache folders it couldn't remove, with the core's finding on the envelope
     """
 
     model_config = ConfigDict(
