@@ -32,6 +32,20 @@ def failure_subject(provider: str | None, kind: str | None = None, hook_id: str 
     return qualified_hook(provider or HOST_SUBJECT, kind, hook_id)
 
 
+def stderr_note(failure: ProviderFailure) -> str:
+    """The tail of the provider's standard error that `failure` carries, as a finding's message ends with it, on
+    lines of its own after its label; empty when it carries none."""
+    if not failure.stderr_tail:
+        return ""
+    return f"\n{STDERR_LABEL}:\n{failure.stderr_tail.decode('utf-8', 'replace')}"
+
+
+def stderr_note_of(message: str) -> str:
+    """The :func:`stderr_note` that a finding's ``message`` ends with, else empty."""
+    _, label, tail = message.partition(f"\n{STDERR_LABEL}:\n")
+    return label + tail
+
+
 def failure_finding(
     failure: ProviderFailure, provider: str | None, kind: str | None = None, hook_id: str | None = None
 ) -> Finding:
@@ -40,8 +54,7 @@ def failure_finding(
     message = failure.message
     if failure.schema_path:
         message += f" (schema path {failure.schema_path})"
-    if failure.stderr_tail:
-        message += f"\n{STDERR_LABEL}:\n{failure.stderr_tail.decode('utf-8', 'replace')}"
+    message += stderr_note(failure)
     fields = {
         "code": failure.code,
         "severity": "error",

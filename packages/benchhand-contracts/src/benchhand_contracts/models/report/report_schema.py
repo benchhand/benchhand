@@ -423,7 +423,7 @@ class ReportStep(ContractModel):
     """
     tool_reach: check_result_schema.CheckResult | None = None
     """
-    The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access`
+    The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run`, `reach.timeout` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access`
     """
 
 

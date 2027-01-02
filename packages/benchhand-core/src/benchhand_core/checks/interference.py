@@ -99,6 +99,7 @@ __all__ = [
     "NOT_RUN",
     "REGION_TOLERANCE_MM",
     "REPLY_INCONSISTENT",
+    "TIMEOUT",
     "VOLUME_REL_TOLERANCE",
     "Placed",
     "declared_not_assessed",
@@ -111,6 +112,7 @@ __all__ = [
     "scene_pairs",
     "subject_of",
     "surface_fits",
+    "timed_out",
 ]
 
 CHECK: Final = "no_interference"
@@ -119,6 +121,7 @@ FIT_UNLOCALIZED: Final = "interference.fit_unlocalized"
 FIT_LIMITS_UNORDERED: Final = "interference.fit_limits_unordered"
 REPLY_INCONSISTENT: Final = "interference.reply_inconsistent"
 NOT_RUN: Final = "interference.not_run"
+TIMEOUT: Final = "interference.timeout"
 MAX_PAIRS: Final = next(
     int(each.max_length)
     for each in KernelInterferenceInput.model_fields["pairs"].metadata
@@ -681,14 +684,27 @@ def interference_input(
 
 def not_run(subjects: Sequence[str], why: str) -> list[CheckResult]:
     """One ``unknown`` result with ``interference.not_run`` for each of ``subjects``: the build couldn't ask the
-    kernel, or its reply gave nothing to judge, as ``why`` says."""
+    kernel, or its reply gave nothing to judge, as ``why`` says. A request the host stopped at its hook deadline is
+    :func:`timed_out`'s ``interference.timeout`` instead."""
     return [
         _unknown(subject, NOT_RUN, f"{subject} has no interference measurement, so it isn't judged: {why}.")
         for subject in subjects
     ]
 
 
-def _unknown(subject: str, code: str, message: str) -> CheckResult:
+def timed_out(subjects: Sequence[str], why: str, report: dict[str, Any]) -> list[CheckResult]:
+    """One ``unknown`` result with ``interference.timeout`` for each of ``subjects``, when the host stopped the
+    interference request at its hook deadline: ``why`` names the operation, the deadline and the setting that raises
+    it, and ``report`` holds them (bead bhn-yxku6)."""
+    return [
+        _unknown(
+            subject, TIMEOUT, f"{subject} has no interference measurement, so it isn't judged: {why}", report
+        )
+        for subject in subjects
+    ]
+
+
+def _unknown(subject: str, code: str, message: str, report: dict[str, Any] | None = None) -> CheckResult:
     """The ``unknown`` build result of ``subject``'s ``no_interference``, with the finding ``code`` that says why."""
     return CheckResult(
         milestone=CheckResultMilestone.build,
@@ -697,6 +713,7 @@ def _unknown(subject: str, code: str, message: str) -> CheckResult:
         status=CheckResultStatus.unknown,
         reason=code,
         message=message,
+        report=report,
     )
 
 

@@ -27,7 +27,7 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult, 
 from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceInput, KernelName
 from benchhand_core.kernel import build_job, core_checks
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.kernel.interference_stage import KernelInterference
+from benchhand_core.kernel.interference_stage import KernelInterference, interference_of
 from benchhand_core.project.load import REQUIREMENTS, judge
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
@@ -38,6 +38,7 @@ from kernel.test_build_document import MeasuringKernel, record_of
 from kernel.test_build_job import LAMP_PAIRS, interference_reply, late_lost
 from kernel.test_build_reuse import _build as _build_reuse
 from kernel.test_build_reuse import _edit, _lamp, _save, _states
+from kernel.test_build_sweep import STALLED_NOTE, passed_deadline_advice, passed_deadline_report, timed_out
 
 REQUEST = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceInput"
 BOX = {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}
@@ -600,6 +601,31 @@ def test_a_failed_interference_call_leaves_every_pair_unknown_with_not_run(lamp:
     assert {_outcome(each) for each in found.values()} == {("unknown", "interference.not_run")}
     assert list(found) == LAMP_PAIRS
     assert "no collision model" in found["base+head"]["message"]
+
+
+def test_an_interference_the_host_stopped_at_its_deadline_is_a_timeout_naming_the_operation_and_the_deadline(
+    lamp: tuple[World, str],
+) -> None:
+    """Bead bhn-yxku6: the host's own timeout of the ``interference`` request, at the 300 s default, leaves every pair
+    ``interference.timeout``, never ``interference.not_run``: the message names the operation, the hook, the
+    deadline and the setting to raise, and ends with the tail of the provider's standard error; the report holds the
+    same facts."""
+    stopped = interference_of("kernel-cadquery", timed_out("kernel-cadquery"))
+    kernel = MeasuringKernel(interfered=lambda _request: stopped)
+
+    done = _build(*lamp, kernel)
+
+    found = _results(done, "no_interference")
+    assert list(found) == LAMP_PAIRS
+    assert {_outcome(each) for each in found.values()} == {("unknown", "interference.timeout")}
+    assert found["base+head"]["report"] == passed_deadline_report("kernel-cadquery", "interference")
+    message = found["base+head"]["message"]
+    assert message == (
+        "base+head has no interference measurement, so it isn't judged: "
+        + passed_deadline_advice("kernel-cadquery", "interference")
+        + "kernel-cadquery gave no interference"
+        + STALLED_NOTE
+    )
 
 
 def test_a_build_of_some_parts_has_no_scene_so_each_pair_is_not_run_and_none_is_asked(

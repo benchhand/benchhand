@@ -27,6 +27,7 @@ occurrence of the unit, the unit travelling together.
   geometry can't be assessed (a declared ``path``, an occurrence the scene or the walk doesn't place, a part with no
   verified geometry or bounds, a travel past the kernel's 10,000 mm), ``insertion.clearance_unbounded`` when the
   kernel couldn't certify a stretch, ``insertion.not_run`` when the kernel wasn't asked or gave no usable reply,
+  ``insertion.timeout`` when the host stopped the request at its hook deadline,
   and ``insertion.reply_inconsistent`` for a reply that contradicts the request. Never ``pass`` on what isn't swept.
 
 Not judged: a declared multi-leg ``path``, which is ``unknown``, and a press fit that states its mating surfaces

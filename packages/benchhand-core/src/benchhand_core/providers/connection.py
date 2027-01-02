@@ -114,6 +114,7 @@ from benchhand_core.providers.connection_waiters import (  # noqa: F401 - re-exp
     HookRequest,
     McpLogSink,
     ProgressCallback,
+    SlotWatch,
     _budgeted,
     _checked_budget_ask,
     _closed_failure,
@@ -136,6 +137,7 @@ from benchhand_core.providers.connection_waiters import (  # noqa: F401 - re-exp
     message_kind,
     provider_error_failure,
     snapshot_params,
+    watch_event,
 )
 from benchhand_core.providers.deadlines import EXIT_SECONDS, Deadlines, Timer
 from benchhand_core.providers.delivery import Delivery, run_callback
@@ -332,7 +334,7 @@ class Connection:
     _handshake = connection_requests._handshake
     _handshake_overdue = connection_requests._handshake_overdue
 
-    def call(
+    def call(  # noqa: PLR0913 - the request and its keyword-only options, each read by name
         self,
         request: HookRequest,
         *,
@@ -340,6 +342,7 @@ class Connection:
         on_result: Callable[[Any], Any] | None = None,
         reply_headroom: float | None = None,
         budget_cap: float | None = None,
+        watch: SlotWatch | None = None,
     ) -> Future[Any]:
         """Send a hook request and return its future: the validated result, or a `ProviderFailure`. Raises one,
         before anything is sent, when the connection isn't ready or has ended, the provider didn't declare the
@@ -358,7 +361,14 @@ class Connection:
         deadline, which started at this call, and sends the send budget, those seconds less the headroom and at
         most `budget_cap`, as `input.budget_s`. A request with no more than the headroom left is sent at no point:
         it fails with `provider-timeout` and gives its slot on, whether it waits for a slot, for the write lock or
-        for room in the pipe. No caller code runs as the request is sent."""
+        for room in the pipe. No caller code runs as the request is sent, apart from its `watch`'s `sent()`.
+
+        `watch`, when given, hears `queued()` when the request finds no free slot and waits for one, `admitted()`
+        once a request that waited took a slot, and `sent()` as the first bytes of any request go out, under the
+        lock that registers it, so before its reply can be read. A request that never gets a slot, as one stopped or
+        displaced in the queue, hears no `admitted()`, and one that ends unsent, as one whose deadline passed
+        between its slot and its first byte, hears no `sent()`. The caller tells the wait from the run by them (bead
+        bhn-1zdp5); the wait still counts against the deadline (FR-019)."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
@@ -380,6 +390,7 @@ class Connection:
             on_result=on_result,
             headroom=reply_headroom,
             cap=budget_cap,
+            watch=watch,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
         admitted = self._admit(waiter)
@@ -387,6 +398,7 @@ class Connection:
         if admitted:
             self._send_admitted(waiter)
         else:
+            watch_event(watch, "queued")
             self._check_queued(waiter)
             waiter.future.add_done_callback(lambda done: self._withdraw(waiter, done))
         return waiter.future
@@ -605,6 +617,8 @@ class Connection:
                     self._pending[request_id] = entry
                     if entry.waiter is not None:
                         entry.waiter.pending = entry
+                        # on the wire, and told before its reply can be read: it is registered under this lock
+                        watch_event(entry.waiter.watch, "sent")
                     self._next_id = request_id + 1
                     return view[written:]
             _wait_writable(stream, WRITABLE_POLL_SECONDS)

@@ -1026,9 +1026,10 @@ TOP_ORDER = (
     "attach",
 )
 """The same stages in the order a build runs them, which the timing report lists them in."""
-SUB_STAGES = {"kernel", "part", "provider_start", "request", "sweep", "interference"}
+SUB_STAGES = {"kernel", "part", "provider_start", "request_wait", "request", "sweep", "interference"}
 """The stages the contract's ``BuildStageName`` names within a top-level one: a kernel's request, a part's own time,
-a provider's start, one provider request, one side of a joint's sweep and one batch of interference pairs."""
+a provider's start, one provider request's wait for its slot, one provider request, one side of a joint's sweep and
+one batch of interference pairs."""
 TOP_STAGES = {each.value for each in BuildStageName} - SUB_STAGES
 """The build's top-level stages: the contract's stage names, less those within a stage, never read from the code."""
 
