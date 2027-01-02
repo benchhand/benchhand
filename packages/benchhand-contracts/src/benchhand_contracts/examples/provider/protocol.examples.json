@@ -7722,6 +7722,9 @@
                 ]
               }
             }
+          ],
+          "sweep": [
+            "j-001"
           ]
         }
       ],
@@ -7845,6 +7848,9 @@
                   ]
                 }
               }
+            ],
+            "sweep": [
+              "j-001"
             ]
           }
         },
@@ -7969,6 +7975,9 @@
                 }
               }
             ],
+            "sweep": [
+              "j-001"
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -8092,6 +8101,9 @@
                   ]
                 }
               }
+            ],
+            "sweep": [
+              "j-001"
             ]
           }
         }
@@ -13419,6 +13431,48 @@
           ],
           "status": "pass",
           "measured": 45
+        },
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 46,
+          "left_out": [],
+          "moving": [
+            "moving"
+          ],
+          "engaged": [
+            "fixed"
+          ],
+          "envelope": [
+            {
+              "min": [
+                -15.1,
+                -20.3,
+                -4.6
+              ],
+              "max": [
+                15.1,
+                4.6,
+                12.8
+              ]
+            },
+            {
+              "min": [
+                -15.1,
+                -31.9,
+                -4.6
+              ],
+              "max": [
+                15.1,
+                -14.2,
+                24.7
+              ]
+            }
+          ],
+          "status": "pass",
+          "measured": 45
         }
       ],
       "invalid": [
@@ -13518,6 +13572,147 @@
                     4.5
                   ]
                 }
+              }
+            ],
+            "status": "pass",
+            "measured": 45
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/joint",
+          "instance": {
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [],
+            "moving": [
+              "moving"
+            ],
+            "engaged": [
+              "fixed"
+            ],
+            "envelope": [
+              {
+                "min": [
+                  -15.1,
+                  -20.3,
+                  -4.6
+                ],
+                "max": [
+                  15.1,
+                  4.6,
+                  12.8
+                ]
+              },
+              {
+                "min": [
+                  -15.1,
+                  -31.9,
+                  -4.6
+                ],
+                "max": [
+                  15.1,
+                  -14.2,
+                  24.7
+                ]
+              }
+            ],
+            "status": "pass",
+            "measured": 45
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "joint": "j-001",
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [],
+            "moving": [
+              "moving"
+            ],
+            "engaged": [
+              "fixed"
+            ],
+            "envelope": [
+              {
+                "min": [
+                  -15.1,
+                  -20.3,
+                  -4.6
+                ],
+                "max": [
+                  15.1,
+                  4.6,
+                  12.8
+                ]
+              },
+              {
+                "min": [
+                  -15.1,
+                  -31.9,
+                  -4.6
+                ],
+                "max": [
+                  15.1,
+                  -14.2,
+                  24.7
+                ]
+              }
+            ],
+            "status": "pass",
+            "measured": 45,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/joint",
+          "instance": {
+            "joint": 12345,
+            "side": "low",
+            "unit": "deg",
+            "deflection_mm": 0.05,
+            "samples": 46,
+            "left_out": [],
+            "moving": [
+              "moving"
+            ],
+            "engaged": [
+              "fixed"
+            ],
+            "envelope": [
+              {
+                "min": [
+                  -15.1,
+                  -20.3,
+                  -4.6
+                ],
+                "max": [
+                  15.1,
+                  4.6,
+                  12.8
+                ]
+              },
+              {
+                "min": [
+                  -15.1,
+                  -31.9,
+                  -4.6
+                ],
+                "max": [
+                  15.1,
+                  -14.2,
+                  24.7
+                ]
               }
             ],
             "status": "pass",

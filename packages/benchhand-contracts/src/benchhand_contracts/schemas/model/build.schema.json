@@ -4,7 +4,7 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.5.1",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -32,6 +32,10 @@
     "idempotency_key": {
       "description": "The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)",
       "$ref": "../jobs/job.schema.json#/$defs/IdempotencyKey"
+    },
+    "fresh": {
+      "description": "true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false",
+      "type": "boolean"
     }
   },
   "examples": [
@@ -46,6 +50,10 @@
       ],
       "kernel": "build123d",
       "idempotency_key": "build:2026-12-18:01"
+    },
+    {
+      "version": "0.10.0",
+      "fresh": true
     }
   ],
   "$defs": {
@@ -198,11 +206,49 @@
               "seconds": 63.1
             }
           ]
+        },
+        {
+          "job_id": "01JDQ6A1B2C3D4E5F6G7H8J9K0",
+          "version": "0.10.0",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+          "parts": [
+            {
+              "pn": "SCL-0004",
+              "state": "built"
+            }
+          ],
+          "assembly": "built",
+          "stages": [
+            {
+              "stage": "sweep",
+              "detail": "j-arm/low",
+              "offset_s": 41.2,
+              "seconds": 28.4
+            },
+            {
+              "stage": "interference",
+              "detail": "31 pairs",
+              "offset_s": 69.6,
+              "seconds": 1.1
+            },
+            {
+              "stage": "fea",
+              "detail": "SCL-0003 tilt_left",
+              "offset_s": 70.7,
+              "seconds": 0,
+              "source": "reused",
+              "reused_from": {
+                "version": "0.9.1",
+                "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+                "job": "01JDQ4A1B2C3D4E5F6G7H8J9K0"
+              }
+            }
+          ]
         }
       ]
     },
     "BuildStage": {
-      "description": "One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds",
+      "description": "One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -229,11 +275,50 @@
           "description": "How long the stage took, in seconds",
           "type": "number",
           "minimum": 0
+        },
+        "source": {
+          "description": "reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it",
+          "const": "reused"
+        },
+        "reused_from": {
+          "description": "The version, commit and job that ran a reused row's output; it and source come together",
+          "$ref": "../process/check-result.schema.json#/$defs/CheckResultReusedFrom"
         }
-      }
+      },
+      "dependentRequired": {
+        "source": [
+          "reused_from"
+        ],
+        "reused_from": [
+          "source"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "properties": {
+              "stage": {
+                "enum": [
+                  "sweep",
+                  "interference",
+                  "fea"
+                ]
+              },
+              "seconds": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
     },
     "BuildStageName": {
-      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)",
+      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)",
       "enum": [
         "parts",
         "kernel",
@@ -248,7 +333,9 @@
         "export",
         "drawings",
         "finish",
-        "attach"
+        "attach",
+        "sweep",
+        "interference"
       ]
     },
     "BuildAttach": {

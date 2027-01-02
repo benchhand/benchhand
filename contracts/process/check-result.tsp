@@ -9,6 +9,8 @@
 import "@typespec/json-schema";
 import "../common/finding.tsp";
 import "../common/quantity.tsp";
+import "../jobs/job.tsp";
+import "../store/manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -17,6 +19,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.4.0",
+      note: """
+        `process/check-result.schema.json` moves from 0.3.1 to 0.4.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `CheckResult` gains the optional `source`, `reused` alone, and `reused_from`, a closed `CheckResultReusedFrom`, which come together, so a row that says it was reused can't lose its provenance: the saved `version`, its `version_commit` and the build `job` whose kernel or solver output the result was judged from, when that output came from the result cache (`store/result-cache-entry`) instead of a run in this build. The check still judged it again, with the current record, so its status, reason, measured value and message are what a fresh run's would be; `source` and `reused_from` are a mark, not a finding. A row without them reads as run in its build, so the build receipt's `reused_results` (`store/receipt` 0.5.0) is what a release checks. No build sets it yet. Migration note: none for a reader that ignores it; a result without it was judged from output of its own build.
+        """,
+    },
     #{
       version: "0.3.1",
       note: """
@@ -49,11 +57,14 @@ namespace Process.CheckResult;
 /** Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results) */
 @summary("CheckResult")
 @id("${ID_PREFIX}process/check-result.schema.json")
-@extension("x-version", "0.3.1")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ status: #{ `const`: "not_applicable" } } })
 @extension("then", #{ required: #["reason"] })
-@extension("dependentRequired", #{ limit: #["measured"] })
+@extension(
+  "dependentRequired",
+  #{ limit: #["measured"], source: #["reused_from"], reused_from: #["source"] }
+)
 model CheckResult {
   milestone: CheckResultMilestone;
 
@@ -80,6 +91,24 @@ model CheckResult {
 
   /** The check's own detail for the report section */
   report?: Record<unknown>;
+
+  /** reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads */
+  source?: "reused";
+
+  /** The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record */
+  reused_from?: CheckResultReusedFrom;
+}
+
+/** Where reused output came from: the saved version, its commit and the build job that ran it and stored it in the result cache (store/result-cache-entry). The object is closed */
+model CheckResultReusedFrom {
+  /** The saved version that build read, such as 0.9.1 */
+  version: Store.Manifest.ManifestSemver;
+
+  /** That version's commit, the build's identity */
+  version_commit: Store.Manifest.CommitId;
+
+  /** The build job that ran it */
+  job: Jobs.Job.JobId;
 }
 
 /** The milestone whose checks the result belongs to */
@@ -177,6 +206,32 @@ union CheckResultComparison {
       unit: "g",
     },
     message: "58.2 g, within 10 % of the 60 g target",
+  }
+);
+
+@@example(
+  CheckResult,
+  #{
+    milestone: "build",
+    check: "no_interference",
+    subject: "arm-upper|shelf",
+    status: "pass",
+    message: "arm-upper and shelf don't overlap",
+    source: "reused",
+    reused_from: #{
+      version: "0.9.1",
+      version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      job: "01JFZ8Q4K3V7X2M9N5P6R8S0TA",
+    },
+  }
+);
+
+@@example(
+  CheckResultReusedFrom,
+  #{
+    version: "0.9.1",
+    version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+    job: "01JFZ8Q4K3V7X2M9N5P6R8S0TA",
   }
 );
 

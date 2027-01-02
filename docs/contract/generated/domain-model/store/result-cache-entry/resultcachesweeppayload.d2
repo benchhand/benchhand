@@ -1,0 +1,82 @@
+...@../../classes
+direction: right
+
+"aggregate__store_result_cache_entry__ResultCacheSweepPayload": {
+  class: aggregate
+  label: "ResultCacheSweepPayload"
+  "store_result_cache_entry__ResultCacheSweepPayload": {
+    class: owned
+    label: "ResultCacheSweepPayload  «type»"
+    shape: sql_table
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "subject": "ResultCacheSweepSubject" { constraint: "req" }
+  }
+  "store_result_cache_entry__ResultCacheSweepSubject": {
+    class: union
+    label: "ResultCacheSweepSubject  «abstract»"
+    shape: sql_table
+    "status": "discriminator" { constraint: "req" }
+  }
+}
+"aggregate__store_result_cache_entry__ResultCacheFeaPayload": {
+  class: aggregate
+  label: "ResultCacheFeaPayload"
+  "store_result_cache_entry__ResultCacheFeaPayload": {
+    class: owned
+    label: "ResultCacheFeaPayload  «type»"
+    shape: sql_table
+    "report": "analysis" { constraint: "req" }
+    "image": "ResultCacheFile"
+  }
+  "store_result_cache_entry__ResultCacheFile": {
+    class: owned
+    label: "ResultCacheFile  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+    "size": "integer" { constraint: "req" }
+  }
+}
+"store_result_cache_entry__ResultCacheCommon": {
+  class: owned
+  label: "ResultCacheCommon  «type»"
+  shape: sql_table
+  "format": "const benchhand.result-cache-entry/1" { constraint: "req" }
+  "key": "Sha256" { constraint: "req" }
+  "payload_sha256": "Sha256" { constraint: "req" }
+  "reusable": "boolean" { constraint: "req" }
+  "produced": "ResultCacheProduced" { constraint: "req" }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity\n(provider/protocol)"
+  link: "../../provider/protocol/kernelbuildoutput.svg"
+}
+"stub__provider_protocol__KernelSweepFail": {
+  class: stub
+  label: "KernelSweepFail\n(provider/protocol)"
+  link: "../../provider/protocol/kerneljointsweepoutput.svg"
+}
+"stub__provider_protocol__KernelSweepPass": {
+  class: stub
+  label: "KernelSweepPass\n(provider/protocol)"
+  link: "../../provider/protocol/kerneljointsweepoutput.svg"
+}
+"stub__solver_analysis": {
+  class: stub
+  label: "analysis\n(solver/analysis)"
+  link: "../../solver/analysis/analysis.svg"
+}
+"stub__store_result_cache_entry__ResultCacheProduced": {
+  class: stub
+  label: "ResultCacheProduced"
+  link: "./result-cache-entry.svg"
+}
+
+"stub__provider_protocol__KernelSweepPass" -> "aggregate__store_result_cache_entry__ResultCacheSweepPayload"."store_result_cache_entry__ResultCacheSweepSubject": { class: inheritance }
+"stub__provider_protocol__KernelSweepFail" -> "aggregate__store_result_cache_entry__ResultCacheSweepPayload"."store_result_cache_entry__ResultCacheSweepSubject": { class: inheritance }
+"store_result_cache_entry__ResultCacheCommon"."produced" -> "stub__store_result_cache_entry__ResultCacheProduced": "produced [1]" { class: composition }
+"aggregate__store_result_cache_entry__ResultCacheSweepPayload"."store_result_cache_entry__ResultCacheSweepPayload"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: association }
+"aggregate__store_result_cache_entry__ResultCacheSweepPayload"."store_result_cache_entry__ResultCacheSweepPayload"."subject" -> "aggregate__store_result_cache_entry__ResultCacheSweepPayload"."store_result_cache_entry__ResultCacheSweepSubject": "subject [1]" { class: composition }
+"aggregate__store_result_cache_entry__ResultCacheFeaPayload"."store_result_cache_entry__ResultCacheFeaPayload"."report" -> "stub__solver_analysis": "report [1]" { class: association }
+"aggregate__store_result_cache_entry__ResultCacheFeaPayload"."store_result_cache_entry__ResultCacheFeaPayload"."image" -> "aggregate__store_result_cache_entry__ResultCacheFeaPayload"."store_result_cache_entry__ResultCacheFile": "image [0..1]" { class: composition }

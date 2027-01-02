@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Any
-from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field
+from typing import Annotated, Any, Literal
 from ..common import quantity_schema
 
 
@@ -50,6 +50,34 @@ class CheckResultComparison(Enum):
     at_least = "at_least"
     at_most = "at_most"
     within = "within"
+
+
+class CheckResultReusedFrom(ContractModel):
+    """
+    Where reused output came from: the saved version, its commit and the build job that ran it and stored it in the result cache (store/result-cache-entry). The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    The saved version that build read, such as 0.9.1
+    """
+    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    That version's commit, the build's identity
+    """
+    job: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    """
+    The build job that ran it
+    """
 
 
 class CheckResultMeasured(ContractModel):
@@ -139,4 +167,12 @@ class CheckResult(ContractModel):
     report: dict[str, Any] | None = None
     """
     The check's own detail for the report section
+    """
+    source: Literal["reused"] | None = None
+    """
+    reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads
+    """
+    reused_from: CheckResultReusedFrom | None = None
+    """
+    The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record
     """

@@ -4,7 +4,7 @@
   "title": "CheckResult",
   "description": "Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)",
   "x-status": "provisional",
-  "x-version": "0.3.1",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -52,11 +52,25 @@
     "report": {
       "description": "The check's own detail for the report section",
       "type": "object"
+    },
+    "source": {
+      "description": "reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads",
+      "const": "reused"
+    },
+    "reused_from": {
+      "description": "The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record",
+      "$ref": "#/$defs/CheckResultReusedFrom"
     }
   },
   "dependentRequired": {
     "limit": [
       "measured"
+    ],
+    "source": [
+      "reused_from"
+    ],
+    "reused_from": [
+      "source"
     ]
   },
   "if": {
@@ -93,6 +107,19 @@
     },
     {
       "milestone": "build",
+      "check": "no_interference",
+      "subject": "arm-upper|shelf",
+      "status": "pass",
+      "message": "arm-upper and shelf don't overlap",
+      "source": "reused",
+      "reused_from": {
+        "version": "0.9.1",
+        "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+        "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+      }
+    },
+    {
+      "milestone": "build",
       "check": "fdm.min_feature",
       "subject": "LMP-0004",
       "status": "unknown",
@@ -113,6 +140,37 @@
     }
   ],
   "$defs": {
+    "CheckResultReusedFrom": {
+      "description": "Where reused output came from: the saved version, its commit and the build job that ran it and stored it in the result cache (store/result-cache-entry). The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "version_commit",
+        "job"
+      ],
+      "properties": {
+        "version": {
+          "description": "The saved version that build read, such as 0.9.1",
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "version_commit": {
+          "description": "That version's commit, the build's identity",
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "job": {
+          "description": "The build job that ran it",
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        }
+      },
+      "examples": [
+        {
+          "version": "0.9.1",
+          "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+          "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+        }
+      ]
+    },
     "CheckResultMilestone": {
       "description": "The milestone whose checks the result belongs to",
       "enum": [

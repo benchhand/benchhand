@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.38.0",
+      note: """
+        `provider/protocol.schema.json` 2.38.0 prepares `kernel/inspect` for reusing sweep sides across builds (bead `bhn-2nzqh`; result cache design, bead `bhn-kagsv`). `KernelJointSweepInput` gains the optional `sweep`, the ids of the joints to sweep, each a joint of `joints` and each once: the kernel still poses the scene from the whole joint table and gives the subjects of those joints alone, in `joints`' order. `KernelSweepRun`, which each swept side spreads, gains the optional `moving`, the occurrences that moved on the side, `engaged`, the static occurrences the kernel took an exact distance or overlap with or halved an interval for, and `envelope`, at most 64 world boxes that hold every box a moving occurrence takes at a pose of the side, grown by the motion bound and the clearance slack; `envelope` is absent when more boxes would be needed. The pair of an `interference` result is now the declaration `KernelInterferencePairRow`, written in place as before, so `store/result-cache-entry` can hold one; its shape is unchanged. A kernel provider lists the new feature `sweep-reuse` when it honours `sweep` and gives the three fields. The wire protocol stays 1.\n
+        Migration note: a request that 2.37.0 accepted still validates and means what it did, as an omitted `sweep` is every joint. A provider that predates `sweep` would drop it (section 9) and sweep every joint, so the host sends `sweep` only to a provider that lists `sweep-reuse`, and reuses no side of a provider that doesn't.
+        """,
+    },
+    #{
       version: "2.37.0",
       note: """
         `provider/protocol.schema.json` 2.37.0 lets kernel-build123d's `draw_sheet` draw a part on several sheets (design-v8.8 §M6.4d; bead `bhn-ap1t7`), when the host negotiated the protocol feature `multi-sheet` in `initialize`. A view's `sheet` in the part's `[drawing]` table puts it on that sheet, a detail view goes on its parent's, and the principal view is on sheet 1, with no sheet number skipped. With `multi_sheet = true`, a view that finds no room on its sheet goes to the next one before a larger sheet size is tried. A view off sheet 1 with no letter of its own is named by a reference arrow and its letter, as a rear view out of its place is. The reply's `sheet` holds every sheet, `drawing/sheet.schema.json` 0.5.0's `sheets` after the first, each with its own title block, whose Sheet field reads `n/m`. No shape of this schema changes; the wire protocol stays 1.
@@ -385,7 +392,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.37.0")
+@extension("x-version", "2.38.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

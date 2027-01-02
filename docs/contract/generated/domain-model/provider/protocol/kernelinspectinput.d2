@@ -55,6 +55,7 @@ direction: right
     "joints": "KernelSweepJoint[1..5000]" { constraint: "req" }
     "fits": "KernelSweepFit[0..10000]"
     "features": "KernelFileRef"
+    "sweep": "KernelSlug[1..5000]"
   }
   "provider_protocol__KernelDiffInput": {
     class: owned
@@ -149,7 +150,7 @@ direction: right
 "stub__provider_protocol__KernelSectionInput": {
   class: stub
   label: "KernelSectionInput"
-  link: "./kernelsectioninput.svg"
+  link: "./kernelpartdiagnostics.svg"
 }
 "stub__provider_protocol__KernelStepQueryInput": {
   class: stub
@@ -159,7 +160,7 @@ direction: right
 "stub__provider_protocol__KernelSweepFit": {
   class: stub
   label: "KernelSweepFit"
-  link: "./kernelsweepfit.svg"
+  link: "./kernelsweepboundary.svg"
 }
 "stub__provider_protocol__KernelToolReachInput": {
   class: stub
