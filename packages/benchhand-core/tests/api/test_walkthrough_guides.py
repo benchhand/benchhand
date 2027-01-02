@@ -131,12 +131,14 @@ def _other(fence: re.Match[str]) -> object:
 
 def test_the_part_designer_is_served_a_part_that_saves_with_no_error(server: Server) -> None:
     """bhn-fbxmp: the served part designer's guide holds a `part.toml` and a `model.py`; written into the lamp as a
-    new part, the save reports no error for it."""
+    new part, the save reports no error for it. Its model imports each kernel name by name, never with ``*``
+    (bhn-xsy5u): an agent's editor can't resolve the kernel, so a star import flags every name as undefined."""
     fences = {
         fence["language"]: fence["body"]
         for fence in FENCE.finditer(_steps(server, "parts", "cad-part-designer"))
     }
     assert set(fences) >= {"toml", "python"}
+    assert "from build123d import Box, Part, Pos" in fences["python"] and "import *" not in fences["python"]
     part = server.folder / "parts" / "LMP-0099"
     part.mkdir()
     # The example's model imports the default kernel and the guide tells the designer to name the kernel a part
@@ -262,9 +264,11 @@ def test_the_approve_note_says_which_channel_fits_each_place_the_user_answers(se
 
 def test_the_agent_map_lists_every_stage_tool_and_kernel_within_its_budget(server: Server) -> None:
     """bhn-4nv94 and bhn-ic2be: the map names each stage with the stages it moves to, each tool an agent may call,
-    the default kernel and every kernel, and fits its budget. The part designer's guide names the kernels too."""
+    the default kernel and every kernel, and fits its budget. The part designer's guide names the kernels too. The
+    map names a build's files by the job ``model.build`` returned (bhn-y7jka: an agent read the oldest job's)."""
     overview = str(_guide(server, overview=True)["payload"]["overview"])
     assert len(overview.encode()) <= MAP_BUDGET_BYTES
+    assert "`.benchhand/tmp/job-<job_id>/`" in overview
     assert [tool for tool in v8_tool_names() if f"`{tool}`" not in overview] == []
     for stage in [each["id"] for each in _flow()["stages"]]:
         line = next(each for each in overview.splitlines() if re.match(rf"\d+\. `{stage}`", each))

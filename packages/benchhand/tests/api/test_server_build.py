@@ -25,7 +25,7 @@ import sqlite3
 import sys
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -1117,78 +1117,86 @@ def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follo
 
 
 class _Entered(JobChanges):
-    """The server's job changes, telling ``entered`` once a wait of ``jobs.status`` began."""
+    """The server's job changes, setting ``release``, when there is one, once a wait of ``jobs.status`` began."""
 
     def __init__(self, changes: JobChanges) -> None:
         self._changes = changes
-        self.entered = threading.Event()
+        self.release: threading.Event | None = None
 
     def seen(self, job_id: str) -> JobChange | None:
         return self._changes.seen(job_id)
 
     def wait(self, job_id: str, after: int, timeout: float) -> JobChange | None:
-        self.entered.set()
+        if self.release is not None:
+            self.release.set()
         return self._changes.wait(job_id, after, timeout)
 
 
-def _held_at_assemble(monkeypatch: pytest.MonkeyPatch) -> _Entered:
-    """Hold each build at its assemble stage until a ``jobs.status`` of this server is waiting on a change."""
-    changes = _Entered(job_wait.JOB_CHANGES)
-    monkeypatch.setattr(job_wait, "JOB_CHANGES", changes)
-    assemble = build_job._assemble
-
-    def held(*args: Any) -> None:
-        assert changes.entered.wait(WAIT_S), "no jobs.status waited on the build"
-        assemble(*args)
-
-    monkeypatch.setattr(build_job, "_assemble", held)
-    return changes
+HELD_S = 30.0
+"""How long a held build stage waits to be let go, under the ``wait_s`` of 60 its caller waits: a ``jobs.status`` that
+answered only at its wait's end finds the build failed, not still running."""
 
 
-def test_a_jobs_status_that_waits_answers_as_the_build_s_stage_changes_with_no_poll_between(
+@dataclass
+class _Held:
+    """A build stage held: ``reached`` once the build got there, until ``release``."""
+
+    reached: threading.Event = field(default_factory=threading.Event)
+    release: threading.Event = field(default_factory=threading.Event)
+
+
+def _hold(monkeypatch: pytest.MonkeyPatch, name: str) -> _Held:
+    """Hold each build at ``build_job``'s ``name`` until it is released."""
+    held = _Held()
+    stage = getattr(build_job, name)
+
+    def waiting(*args: Any) -> None:
+        held.reached.set()
+        assert held.release.wait(HELD_S), f"{name} was never released"
+        stage(*args)
+
+    monkeypatch.setattr(build_job, name, waiting)
+    return held
+
+
+def test_a_jobs_status_that_waits_answers_at_the_build_s_next_change_and_with_a_progress_token_sends_them(
     world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bhn-etzaf: the owner's agent learnt of five finished builds 1,724 s late, sleeping between polls. A
     ``jobs.status`` with ``wait_s``, made while the build is held in its assemble stage, answers once the build moved
-    on, with the new stage as its progress, and never at the wait's end; a second one follows the build to its end.
-    On main the contract refused ``wait_s``.
+    on, with the new stage as its progress, while it still runs. One with a ``progressToken`` gets the build's later
+    progress changes as ``notifications/progress`` of its token, each with a higher progress than the one before, and
+    answers once the build ended. A call of the same job that the contract refuses, for an argument it doesn't know,
+    answers at once with no notification (GPT r1 on #1836). On main the contract refused ``wait_s``.
 
     Over 1 s: a server and a provider process. PR-justified: the wait is ``jobs.status``'s contract (``jobs/tools``
     0.3.0), and a regression brings back the minutes the walkthrough lost."""
     _initialised(world, served)
     server = _serve(world, world.lamp, served)
     _ok(server.call("project.open", {}))
-    _held_at_assemble(monkeypatch)
+    changes = _Entered(job_wait.JOB_CHANGES)
+    monkeypatch.setattr(job_wait, "JOB_CHANGES", changes)
+    at_assemble = _hold(monkeypatch, "_assemble")
+    at_hints = _hold(monkeypatch, "_hinted")
+    sheets = build_job._draw_sheets
+
+    def drawn_once_notified(*args: Any) -> None:
+        # the last stage waits for a notification, so the call has at least one change to send before the build ends
+        assert poll(lambda: server.client.notifications, HELD_S), "no progress notification while the build ran"
+        sheets(*args)
+
+    monkeypatch.setattr(build_job, "_draw_sheets", drawn_once_notified)
     job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
 
+    assert at_assemble.reached.wait(WAIT_S), "the build never reached its assemble stage"
+    changes.release = at_assemble.release
     moved = _ok(server.call("jobs.status", {"job_id": job_id, "wait_s": 60}))
-    handles = [moved]
-    while handles[-1]["status"] in RUNNING and len(handles) < 20:
-        handles.append(_ok(server.call("jobs.status", {"job_id": job_id, "wait_s": 60})))
-
-    assert moved["status"] in (*RUNNING, "succeeded"), moved
+    assert moved["status"] == "running", moved
     assert moved["progress"]["message"] not in (None, "assemble running"), moved
-    assert handles[-1]["status"] == "succeeded", handles
-    answers = [(each["status"], each["progress"]["message"]) for each in handles]
-    assert len(answers) == len(set(answers)), answers  # each answer a change, never the wait's end
 
-
-def test_a_jobs_status_that_waits_with_a_progress_token_sends_each_stage_and_answers_at_the_build_s_end(
-    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """bhn-etzaf: a ``jobs.status`` with ``wait_s`` and a ``progressToken`` gets each later stage of the build as a
-    ``notifications/progress`` of its token, each with a higher progress than the one before, and answers once, when
-    the build succeeded. On main the contract refused ``wait_s`` and no notification was sent. A call of the same job
-    that the contract refuses, for an argument it doesn't know, answers at once with no notification (GPT r1 on #1836).
-
-    Over 1 s: a server and a provider process. PR-justified: as the case above."""
-    _initialised(world, served)
-    server = _serve(world, world.lamp, served)
-    _ok(server.call("project.open", {}))
-    _held_at_assemble(monkeypatch)
-    job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
+    assert at_hints.reached.wait(WAIT_S), "the build never reached its load cases"
     server.client.notifications.clear()
-    # GPT r1 on #1836: a call the contract refuses answers at once, with no notification, however live its job
+    changes.release = at_hints.release  # set before the refused call: one that waited would let the build go on
     wrong = {"job_id": job_id, "wait_s": 60, "unknown": 1}
     refused = server.call("jobs.status", wrong, meta={"progressToken": "refused-1"})
     assert refused["status"] != "ok", refused
@@ -1197,7 +1205,6 @@ def test_a_jobs_status_that_waits_with_a_progress_token_sends_each_stage_and_ans
     ended = _ok(
         server.call("jobs.status", {"job_id": job_id, "wait_s": 60}, meta={"progressToken": "build-1"})
     )
-
     sent = [
         each["params"] for each in server.client.notifications if each["method"] == "notifications/progress"
     ]
@@ -1205,7 +1212,6 @@ def test_a_jobs_status_that_waits_with_a_progress_token_sends_each_stage_and_ans
     assert sent and {each["progressToken"] for each in sent} == {"build-1"}, sent
     progress = [each["progress"] for each in sent]
     assert progress == sorted(progress) and len(set(progress)) == len(progress), sent
-    assert "checks running" in {each.get("message") for each in sent}, sent
 
 
 def test_a_build_s_requests_of_one_provider_run_on_one_process_it_started_once(
