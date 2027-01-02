@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from project.save_support import saved, world
+from project.save_support import saved, saving_failed_checks, world
 
 from kernel.test_build_job import FakeKernel, _built, _refused_before_dispatch
 
@@ -48,7 +48,8 @@ def test_a_version_holding_a_value_past_what_a_build_output_holds_is_refused_bef
     file = project.folder / relative
     assert file.read_text().count(old) == 1
     file.write_text(file.read_text().replace(old, new))
-    version = saved(project.save("the lamp, a value past what the build holds")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("the lamp, a value past what the build holds")).version
 
     stopped = _refused_before_dispatch(project, version, FakeKernel())
 
