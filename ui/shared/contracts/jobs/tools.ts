@@ -2,6 +2,119 @@
 // Source: contracts/jobs/tools.tsp
 
 /**
+ * A stage of a job, such as a build's parts or checks
+ */
+export type JobStageName = string;
+/**
+ * The measured value of a finding about a measured quantity; the message still names it
+ */
+export type Quantity = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * The limit the measured value was judged against; the message still names it
+ */
+export type Quantity1 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+
+/**
  * Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread
  */
 export interface JobIdInput {
@@ -27,7 +140,7 @@ export interface JobStartInput {
   idempotency_key?: string;
 }
 /**
- * The arguments of jobs.status, whose payload is the job's handle
+ * The arguments of jobs.status, whose payload is JobStatusPayload: the job's handle and, while a build runs, the findings of its ended stages, provisional
  */
 export interface JobStatusInput {
   job_id: string;
@@ -462,4 +575,154 @@ export interface JobTiming1 {
    * @maxItems 5000
    */
   cache_reused?: CacheReuse[];
+}
+/**
+ * The payload of jobs.status: every field of the job's handle and, while a build that this server runs is queued or running, provisional: what its ended stages found so far. A job that ended, or that another server runs, carries none
+ */
+export interface JobStatusPayload {
+  jobId: string;
+  /**
+   * What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.
+   */
+  kind: string;
+  /**
+   * The key the job runs under, or null.
+   */
+  idempotencyKey: string | null;
+  /**
+   * The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
+   */
+  inputsDigest: string;
+  /**
+   * queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final.
+   */
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+  progress: JobProgress;
+  /**
+   * The job's result file. Set only once the job succeeded and wrote it; null otherwise.
+   */
+  resultPath: string | null;
+  /**
+   * The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
+   */
+  logPath: string;
+  /**
+   * The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
+   */
+  exitCode: number | null;
+  error: string | null;
+  /**
+   * A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
+   */
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  provisional?: JobSoFar;
+}
+/**
+ * What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them
+ */
+export interface JobSoFar {
+  /**
+   * The stages that ended, in the order they ended
+   *
+   * @maxItems 32
+   */
+  stages_done: JobStageName[];
+  /**
+   * The stages still to run, in the order they run
+   *
+   * @maxItems 32
+   */
+  stages_left: JobStageName[];
+  /**
+   * Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one
+   */
+  fails: boolean;
+  /**
+   * The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters
+   *
+   * @maxItems 50
+   */
+  findings: JobStageFinding[];
+  /**
+   * How many more findings the stages found than findings holds
+   */
+  left_out: number;
+}
+/**
+ * One finding of a build stage, provisional
+ */
+export interface JobStageFinding {
+  /**
+   * A stage of a job, such as a build's parts or checks
+   */
+  stage: string;
+  finding: Finding;
+}
+/**
+ * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
+ */
+export interface Finding {
+  /**
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
+   *
+   * This interface was referenced by `Finding`'s JSON-Schema
+   * via the `definition` "FindingCode".
+   */
+  code: string;
+  severity: "error" | "warning" | "info";
+  /**
+   * The project file the finding is about
+   */
+  path?: string;
+  argument?: FindingArgument;
+  /**
+   * A JSON Pointer (RFC 6901) into the document at path; for a CSV file /<row index>/<column>
+   */
+  pointer?: string;
+  /**
+   * The 1-based line in the file at path or at host_path
+   */
+  line?: number;
+  /**
+   * The 1-based column on line
+   */
+  column?: number;
+  /**
+   * A file outside the project, such as one in the user's configuration or a provider's package, shown as read; never with path
+   */
+  host_path?: string;
+  message: string;
+  /**
+   * What fixes it
+   */
+  action?: string;
+  /**
+   * What the finding is about, for grouping: a part number, a document id, or the machine or tool a host diagnostic is about
+   */
+  subject?: string;
+  measured?: Quantity;
+  limit?: Quantity1;
+  /**
+   * The finding stands in for saved items that a part of a cut result doesn't show; only ever true
+   */
+  synthetic?: true;
+  /**
+   * A step of the tool-call chain added the finding after the result was cut, so the saved result doesn't hold it; only ever true
+   */
+  after_cut?: true;
+}
+/**
+ * The tool argument the finding is about
+ */
+export interface FindingArgument {
+  /**
+   * A JSON Pointer (RFC 6901) to the argument in the call's arguments; "" is the whole arguments object
+   */
+  pointer: string;
+  /**
+   * Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
+   */
+  schema_path: string;
 }

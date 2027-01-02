@@ -10,6 +10,8 @@ into the envelope:
 
 - ``jobs.status`` and ``jobs.cancel``: ``ok`` with the job's handle as the payload. An ``interrupted`` job, one whose
   server stopped while it ran, names the call that started it as the next action, so the agent can run it again.
+  A build this server runs that is still queued or running adds, in ``jobs.status``'s payload, ``provisional``: the
+  findings of its ended stages so far (:mod:`benchhand_core.jobs.provisional`, bead bhn-8uino), which credit nothing.
 - ``jobs.result``: ``ok`` with the ``JobResult``, the handle beside the kept, finalised result as kept.
 - ``jobs.start``: ``pending`` with the handle of the job it started, or of the queued or running job the same key
   started; a finished job the key started is ``ok`` with a ``jobs.result`` next action. The kinds are the ones the
@@ -58,6 +60,7 @@ from benchhand_core.jobs import (
     start_kind_job,
 )
 from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE, SHUTTING_DOWN
+from benchhand_core.jobs.provisional import PROVISIONAL
 from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.jobs import PARENT_KIND
 from benchhand_core.middleware import (
@@ -149,7 +152,7 @@ def uncredited_build(
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
-def _handle(outcome: object, call: CallState, jobs: JobServicePort) -> Envelope:
+def _handle(outcome: object, call: CallState, jobs: JobServicePort, *, provisional: bool = False) -> Envelope:
     if not isinstance(outcome, Answered):
         return _not_answered(outcome)
     uncredited = uncredited_build(call, jobs, outcome.handle, None)
@@ -164,7 +167,19 @@ def _handle(outcome: object, call: CallState, jobs: JobServicePort) -> Envelope:
             )
         )
     payload = outcome.handle.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    if provisional:
+        payload.update(_provisional(outcome.handle))
     return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, next_actions=actions))
+
+
+def _provisional(handle: JobHandle) -> dict[str, object]:
+    """The ``provisional`` of ``jobs.status``'s payload: what the ended stages of a build of this server still queued
+    or running found so far, with the progress the build reported with them, both from one snapshot; nothing for a
+    job that ended, whose final result alone counts."""
+    if handle.status not in (JobStatus.queued, JobStatus.running):
+        return {}
+    found = PROVISIONAL.of(handle.job_id)
+    return {} if found is None else {"provisional": found.to_wire(), "progress": found.progress()}
 
 
 def _on_service[T](
@@ -188,7 +203,7 @@ def jobs_status_body(*, jobs: JobServicePort) -> ToolBody:
         outcome = _on_service(
             call, "jobs.status", jobs, lambda service: job_status(service, arguments.job_id)
         )
-        return outcome if isinstance(outcome, Envelope) else _handle(outcome, call, jobs)
+        return outcome if isinstance(outcome, Envelope) else _handle(outcome, call, jobs, provisional=True)
 
     return body
 

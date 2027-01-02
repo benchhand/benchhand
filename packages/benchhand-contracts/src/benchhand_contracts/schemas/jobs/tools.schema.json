@@ -4,7 +4,7 @@
   "title": "benchhand job id input, provisional",
   "description": "Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -56,7 +56,7 @@
       ]
     },
     "JobStatusInput": {
-      "description": "The arguments of jobs.status, whose payload is the job's handle",
+      "description": "The arguments of jobs.status, whose payload is JobStatusPayload: the job's handle and, while a build runs, the findings of its ended stages, provisional",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -262,6 +262,230 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        }
+      }
+    },
+    "JobStatusPayload": {
+      "description": "The payload of jobs.status: every field of the job's handle and, while a build that this server runs is queued or running, provisional: what its ended stages found so far. A job that ended, or that another server runs, carries none",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jobId",
+        "kind",
+        "idempotencyKey",
+        "inputsDigest",
+        "status",
+        "progress",
+        "resultPath",
+        "logPath",
+        "exitCode",
+        "error",
+        "createdAt",
+        "startedAt",
+        "finishedAt"
+      ],
+      "properties": {
+        "jobId": {
+          "$ref": "job.schema.json#/$defs/JobId"
+        },
+        "kind": {
+          "$ref": "job.schema.json#/$defs/JobKind"
+        },
+        "idempotencyKey": {
+          "description": "The key the job runs under, or null.",
+          "oneOf": [
+            {
+              "$ref": "job.schema.json#/$defs/IdempotencyKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputsDigest": {
+          "description": "The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "status": {
+          "$ref": "job.schema.json#/$defs/JobStatus"
+        },
+        "progress": {
+          "$ref": "job.schema.json#/$defs/JobProgress"
+        },
+        "resultPath": {
+          "description": "The job's result file. Set only once the job succeeded and wrote it; null otherwise.",
+          "oneOf": [
+            {
+              "$ref": "job.schema.json#/$defs/JobFilePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logPath": {
+          "$ref": "job.schema.json#/$defs/JobFilePath"
+        },
+        "exitCode": {
+          "description": "The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -255,
+          "maximum": 255
+        },
+        "error": {
+          "oneOf": [
+            {
+              "$ref": "job.schema.json#/$defs/JobText"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "$ref": "job.schema.json#/$defs/UtcTimestamp"
+        },
+        "startedAt": {
+          "$ref": "job.schema.json#/$defs/OptionalUtcTimestamp"
+        },
+        "finishedAt": {
+          "$ref": "job.schema.json#/$defs/OptionalUtcTimestamp"
+        },
+        "provisional": {
+          "$ref": "#/$defs/JobSoFar"
+        }
+      },
+      "examples": [
+        {
+          "jobId": "01MBAFKJJC31W6675DEJ4CRG7Q",
+          "kind": "model/build",
+          "idempotencyKey": null,
+          "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+          "status": "running",
+          "progress": {
+            "fraction": 0.3,
+            "message": "assemble running; so far 1 error, 1 warning (provisional): the build will fail, still to run: checks, fea, export, drawings, finish, attach"
+          },
+          "resultPath": null,
+          "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MBAFKJJC31W6675DEJ4CRG7Q.log",
+          "exitCode": null,
+          "error": null,
+          "createdAt": "2027-01-02T05:57:49Z",
+          "startedAt": "2027-01-02T05:57:49Z",
+          "finishedAt": null,
+          "provisional": {
+            "stages_done": [
+              "parts",
+              "process",
+              "plates"
+            ],
+            "stages_left": [
+              "checks",
+              "fea",
+              "export",
+              "drawings",
+              "finish",
+              "attach"
+            ],
+            "fails": true,
+            "findings": [
+              {
+                "stage": "parts",
+                "finding": {
+                  "code": "fcstd.freecad_missing",
+                  "severity": "warning",
+                  "path": "freecad",
+                  "message": "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: a test machine without FreeCAD",
+                  "subject": "project"
+                }
+              },
+              {
+                "stage": "parts",
+                "finding": {
+                  "code": "kernel.model_failed",
+                  "severity": "error",
+                  "path": "kernel",
+                  "message": "LMP-0001: LMP-0001's model raised",
+                  "subject": "LMP-0001"
+                }
+              }
+            ],
+            "left_out": 0
+          }
+        }
+      ]
+    },
+    "JobStageName": {
+      "description": "A stage of a job, such as a build's parts or checks",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "JobSoFar": {
+      "description": "What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stages_done",
+        "stages_left",
+        "fails",
+        "findings",
+        "left_out"
+      ],
+      "properties": {
+        "stages_done": {
+          "description": "The stages that ended, in the order they ended",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/JobStageName"
+          }
+        },
+        "stages_left": {
+          "description": "The stages still to run, in the order they run",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/JobStageName"
+          }
+        },
+        "fails": {
+          "description": "Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one",
+          "type": "boolean"
+        },
+        "findings": {
+          "description": "The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/JobStageFinding"
+          }
+        },
+        "left_out": {
+          "description": "How many more findings the stages found than findings holds",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "JobStageFinding": {
+      "description": "One finding of a build stage, provisional",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "finding"
+      ],
+      "properties": {
+        "stage": {
+          "description": "The stage that found it",
+          "$ref": "#/$defs/JobStageName"
+        },
+        "finding": {
+          "$ref": "../common/finding.schema.json"
         }
       }
     }

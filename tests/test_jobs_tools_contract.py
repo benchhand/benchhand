@@ -45,6 +45,7 @@ PAYLOAD_IDS = {
     "NoPayload": f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload",
     "JobHandle": f"{JOB_ID}#/$defs/JobHandle",
     "JobResult": f"{TOOLS_ID}#/$defs/JobResult",
+    "JobStatusPayload": f"{TOOLS_ID}#/$defs/JobStatusPayload",
 }
 ANNOTATIONS = ("read_only", "destructive", "idempotent", "open_world")
 
