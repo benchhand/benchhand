@@ -319,7 +319,9 @@ def _error(findings: list[Finding]) -> Envelope:
 
 
 def record_read_body() -> ToolBody:
-    """The body of ``record.read``."""
+    """The body of ``record.read``. Over MCP, the chain notes a reply's ``decision_sha256`` once the reply is final
+    and carries the decision's whole text (``middleware.delivery``), which ``record.approve_decision`` asks for
+    (bead bhn-dkzc5); the body itself credits nothing, since the result bound can still withhold the text."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input

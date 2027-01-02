@@ -6,7 +6,8 @@
 O11; bead ``bhn-06otg``).
 
 Some results bind a later write by a digest they name: ``release.prepare``'s ``view_sha256`` is the digest
-``release.approve`` takes. Over the result bound such a result comes in parts, and the digest is in the first one, so
+``release.approve`` takes, and ``record.read``'s ``decision_sha256`` is the one ``record.approve_decision`` takes,
+credited only once the decision's whole text went with it (bead bhn-dkzc5). Over the result bound such a result comes in parts, and the digest is in the first one, so
 a caller could pass it on before it read the rest, or after a part that held a stand-in (``envelope.part_unshowable``)
 in place of an item. ``Delivered`` keeps, for each project and session, the digests of the results the chain sent
 completely and without loss: sent whole, or as a last part retrieved after every earlier one, none of them lossy. The
@@ -30,7 +31,9 @@ from types import MappingProxyType
 
 from benchhand_core.middleware.step import CallContext
 
-BINDING_FIELDS: Mapping[str, str] = MappingProxyType({"release.prepare": "view_sha256"})
+BINDING_FIELDS: Mapping[str, str] = MappingProxyType(
+    {"release.prepare": "view_sha256", "record.read": "decision_sha256"}
+)
 """The payload field whose digest a later call takes, by the tool whose result names it."""
 
 DIGESTS_MAX = 64

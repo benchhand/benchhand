@@ -173,13 +173,14 @@ def test_the_text_shows_the_same_checks_statuses_and_fixes_as_the_json(
 
     assert "pass uv (required): uv\n  version: 0.9.7\n" in text
     assert (
-        "skip fea.solver (required): FEA solver\n  reason: No project is open, so no profile enables FEA.\n"
+        "skip fea.solver (optional): FEA solver\n  reason: The doctor doesn't assess the FEA solver, and no "
+        "project is open, so no profile enables FEA: a pass doesn't say a strength simulation can run.\n"
         in text
     )
     assert "  fix: Run benchhand setup to download a supported FreeCAD.\n" in text
     by_id = _checks({"checks": checks})
     assert (by_id["uv"]["status"], by_id["uv"]["facts"]) == ("pass", [{"name": "version", "value": "0.9.7"}])
-    assert (by_id["fea.solver"]["status"], by_id["fea.solver"]["required"]) == ("skip", True)
+    assert (by_id["fea.solver"]["status"], by_id["fea.solver"]["required"]) == ("skip", False)
     assert by_id["freecad"]["fix"] == "Run benchhand setup to download a supported FreeCAD."
     assert "Upgrade benchhand" not in text
 
@@ -560,7 +561,8 @@ def test_doctor_stamp_inputs(
     checks = _checks(envelope.payload)
     assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (
         "skip",
-        "The project's files have no FEA setting yet, so no profile enables FEA.",
+        "The doctor doesn't assess the FEA solver: the project's files have no FEA setting yet, so a pass doesn't "
+        "say a strength simulation can run.",
     )
     assert checks["provider.manifest.installed"]["status"] == "pass"
     assert checks["provider.manifest.listed"]["status"] == "pass"

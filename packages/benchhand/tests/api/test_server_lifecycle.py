@@ -45,6 +45,7 @@ import pytest
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand.server.serve import SHUTTING_DOWN
+from confirm_support import confirming
 from test_server_build import H2D, _kernel_tools_on
 from test_server_stdio import LAMP_FDM, Client
 from wait_support import poll, wait_until
@@ -321,6 +322,9 @@ class Server:
         return reply
 
     def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return confirming(self.ask_tool, tool, arguments)
+
+    def ask_tool(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return self.request("tools/call", {"name": tool, "arguments": arguments})["result"][
             "structuredContent"
         ]

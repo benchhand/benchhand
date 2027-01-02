@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import INIT_UNCONFIRMED
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_eval import concurrent_edits
@@ -750,15 +751,26 @@ def test_f08_two_sessions_on_one_project(
 def test_two_stdio_sessions_that_init_one_project_at_once_read_one_project_id(
     tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
+    """Each session's first ``init`` is refused as unconfirmed, as a server's is (bead bhn-4qttp), and both are
+    refused before either confirms, so the two confirmed calls race on a folder that holds no project yet."""
     copies = ProjectCopies.plant(tmp_path, V8_PROJECT)
     lane: Lane = request.getfixturevalue("lane")
     scratch_root: Path = request.getfixturevalue("scratch_root")
     sessions = [stdio_caller(lane, scratch_root), stdio_caller(lane, scratch_root)]
     arguments = json.dumps(TWO_SESSION_SEEDS["project.open"].arguments)
+    refusals: list[dict[str, Any] | None] = [None, None]
     envelopes: list[dict[str, Any] | None] = [None, None]
+    both_refused = threading.Barrier(2, timeout=90.0)
 
     def call(index: int) -> None:
-        envelopes[index] = sessions[index].call_envelope(copies.work, "project.open", arguments, 60.0)[1]
+        refusals[index] = refused = sessions[index].call_envelope(
+            copies.work, "project.open", arguments, 60.0
+        )[1]
+        both_refused.wait()
+        if refused is None or not refused.get("next_actions"):
+            return
+        confirmed = json.dumps(refused["next_actions"][0]["arguments"])
+        envelopes[index] = sessions[index].call_envelope(copies.work, "project.open", confirmed, 60.0)[1]
 
     threads = [threading.Thread(target=call, args=(index,)) for index in range(2)]
     try:
@@ -770,6 +782,13 @@ def test_two_stdio_sessions_that_init_one_project_at_once_read_one_project_id(
         for session in sessions:
             session.close()
 
+    for refused in refusals:
+        assert refused is not None
+        # The audit never waits for a lock (FR-068): two refusals at once may add its warning, never an error.
+        errors = [finding["code"] for finding in refused["findings"] if finding["severity"] == "error"]
+        assert errors == [INIT_UNCONFIRMED], refused
+        [action] = refused["next_actions"]
+        assert (action["tool"], action["needs_user"]) == ("project.open", True), action
     assert [envelope["status"] if envelope else None for envelope in envelopes] == ["ok", "ok"]
     ids = {envelope["payload"]["project_id"] for envelope in envelopes if envelope}
     assert ids == {

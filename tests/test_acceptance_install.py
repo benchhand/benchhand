@@ -23,7 +23,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from _rc_mcp import Served, installed_contracts, v8_view
+from _rc_mcp import Served, init_open, installed_contracts, v8_view
 from _rc_wheels import ROOT, UV, install_wheels
 
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
@@ -83,7 +83,7 @@ def test_the_written_registration_starts_a_server_that_lists_the_tools_and_opens
     served = Served(venv, tmp_path, home, command=[registration["command"], *registration["args"]])
     try:
         tools = served.request("tools/list", {})["tools"]
-        opened = served.call("project.open", {"folder": str(project), "init": True})
+        opened = init_open(served.call, {"folder": str(project), "init": True})
         served.close()
     finally:
         served.kill()

@@ -73,6 +73,7 @@ from benchhand_core.project.versions import (
 )
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
+from benchhand_core.tools.op_ids import op_id_of
 from benchhand_core.tools.version_list_page import list_page
 
 __all__ = [
@@ -154,7 +155,7 @@ def version_save_body(directory: Directory) -> ToolBody:
             return _blank_message()
         request = SaveRequest(
             arguments.message,
-            arguments.op_id,
+            op_id_of(arguments),
             version=arguments.version,
             author=ManifestAuthor.agent,
             library=directory(),
@@ -287,12 +288,12 @@ def version_restore_body() -> ToolBody:
         opened = _opened(call)
         if not isinstance(opened, Opened):
             return opened
-        result = restore_version(opened, arguments.version, arguments.op_id)
+        result = restore_version(opened, arguments.version, op_id_of(arguments))
         if isinstance(result, Finding):
             return _error([result])
         findings = [*result.findings, *result.notes]
         if result.finished and result.to is not None:
-            return _finished(opened, result.direction, result.to, arguments.op_id, findings)
+            return _finished(opened, result.direction, result.to, op_id_of(arguments), findings)
         if not any(each.severity is Severity.error for each in findings):
             findings.insert(0, _stopped(arguments.version))
         return _error(findings)

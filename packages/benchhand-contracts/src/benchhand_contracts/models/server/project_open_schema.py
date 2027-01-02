@@ -43,7 +43,7 @@ class BindingSource(Enum):
 
 class ProjectOpenInput(ContractModel):
     """
-    Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload
+    Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project, or is refused when none is bound; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload
     """
 
     model_config = ConfigDict(
@@ -53,7 +53,7 @@ class ProjectOpenInput(ContractModel):
     )
     folder: Annotated[str | None, Field(pattern="^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")] = None
     """
-    The folder to bind the session to, an absolute path; absent opens the bound project
+    The folder to bind the session to, an absolute path; absent opens the bound project, and is refused when none is bound
     """
     init: bool | None = None
     """
@@ -67,11 +67,15 @@ class ProjectOpenInput(ContractModel):
     """
     The user's confirmation that init may give the folder a new project id although the repository's history holds versions, tags or location refs of another project in that folder, which the new id leaves with no project. Without it, such an init is refused with project.identity_conflict, which names the recorded id to keep, and writes nothing
     """
+    init_confirmation: Annotated[str | None, Field(pattern="^[0-9a-f]{32}$")] = None
+    """
+    The confirmation of an init that creates a project, which a server's session needs: the token that the refusal `project.init_unconfirmed` or `project.not_found` gave for this folder, in its next action's arguments. The user's yes comes before the call that carries it. A run of one command takes none
+    """
 
 
 class ProjectOpenPayload(ContractModel):
     """
-    The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
+    The session's project: its folder, what set it and its id, all present in every payload a 0.5.0 server gives, since a call with no bound project is refused, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
@@ -80,12 +84,12 @@ class ProjectOpenPayload(ContractModel):
     )
     root: Annotated[str | None, Field(pattern="^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$")] = None
     """
-    The bound project's folder, resolved; absent when no project is bound
+    The bound project's folder, resolved; absent only from the payload of a server before 0.5.0 with no project bound
     """
     source: BindingSource | None = None
     project_id: Annotated[str | None, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")] = None
     """
-    The project id from benchhand.toml, a ULID; absent when no project is bound
+    The project id from benchhand.toml, a ULID; absent only from the payload of a server before 0.5.0 with no project bound
     """
     read_only: bool
     """

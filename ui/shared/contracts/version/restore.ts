@@ -10,9 +10,9 @@ export interface VersionRestoreInput {
    */
   version: string;
   /**
-   * A ULID you make now for each new call; a retry with the same op_id returns the first reply
+   * The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write
    */
-  op_id: string;
+  op_id?: string;
 }
 /**
  * What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted

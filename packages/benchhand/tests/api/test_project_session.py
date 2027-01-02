@@ -38,6 +38,7 @@ from benchhand.server.session import RootsDiscovery, file_root
 from benchhand_core.middleware import Surface
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.tools import project_open
+from confirm_support import confirming
 from test_server_stdio import LAMP_FDM, WAIT_S, host
 from wait_support import poll
 
@@ -129,6 +130,11 @@ class RootsClient:
     def call(
         self, tool: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """``ask``, and for an ``init`` the server refuses as unconfirmed, the call its refusal names (the user's yes,
+        ``confirm_support``)."""
+        return confirming(self.ask, tool, arguments, meta)
+
+    def ask(self, tool: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {"name": tool, "arguments": arguments}
         if meta is not None:
             params["_meta"] = meta
@@ -191,8 +197,11 @@ def _start(
 
 def _opened(client: RootsClient) -> tuple[str | None, str | None]:
     """The root and source ``project.open`` with no folder reports, opening the bound lamp copy with ``init``, since
-    it holds no project id yet."""
+    it holds no project id yet; ``(None, None)`` for a session with no project, which refuses it as not bound."""
     envelope = client.call("project.open", {"init": True})
+    if envelope["status"] == "refused":
+        assert [finding["code"] for finding in envelope["findings"]] == ["project.not_bound"], envelope
+        return None, None
     assert envelope["status"] == "ok", envelope
     payload = envelope["payload"]
     return payload.get("root"), payload.get("source")
@@ -665,7 +674,10 @@ def test_a_root_the_client_withdrew_while_an_open_held_the_session_never_binds(
     assert [finding["code"] for finding in refused["findings"]] == ["project.not_found"], refused
     assert client.edge.session.binding() is None
     folderless = client.call("project.open", {})
-    assert (folderless["status"], "root" in folderless["payload"]) == ("ok", False), folderless
+    assert (folderless["status"], [each["code"] for each in folderless["findings"]]) == (
+        "refused",
+        ["project.not_bound"],
+    ), folderless
     assert client.edge.session.binding() is None
     assert _tree(withdrawn) == before
     assert list(withdrawn.glob(".benchhand/tmp/write-*/plan.json"))
@@ -805,7 +817,7 @@ def test_a_folder_that_holds_the_prototypes_layout_never_binds_and_record_read_g
     assert read["status"] != "ok", read
     assert OLD_TEXT.strip() not in json.dumps(read)
     assert v8_file["status"] != "ok", v8_file
-    assert "root" not in (unbound.get("payload") or {}), unbound
+    assert [finding["code"] for finding in unbound["findings"]] == ["project.not_bound"], unbound
     assert [finding["code"] for finding in refused["findings"]] == ["project.old_layout"], refused
     assert "start a new project in another folder" in refused["findings"][0]["message"]
     assert client.call("record.read", {"path": f"{marker}/kept.yaml"})["status"] != "ok"
@@ -1022,7 +1034,7 @@ def test_binding_snapshot_leaves_the_session_unbound_and_open_refused_when_the_l
     unbound = client.call("project.open", {})
 
     assert (refused["status"], _codes(refused)) == ("error", [OUT_OF_RANGE])
-    assert "root" not in unbound["payload"]
+    assert [finding["code"] for finding in unbound["findings"]] == ["project.not_bound"]
 
 
 def test_binding_snapshot_of_a_failed_rebind_leaves_the_earlier_snapshot_in_force(

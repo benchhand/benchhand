@@ -280,6 +280,33 @@ def _as_on(envelope: Any, twin: Path, work: Path) -> Any:
     return json.loads(json.dumps(envelope).replace(json.dumps(str(twin))[1:-1], json.dumps(str(work))[1:-1]))
 
 
+MINTED = "<minted>"
+"""What O6 compares in place of a value each run makes of its own: an ``op_id`` the server made for a call that gave
+none, and the ``init_confirmation`` token a refusal issues, keyed by its server run (beads bhn-9rd01, bhn-4qttp)."""
+
+
+def without_minted(envelope: Any, arguments: Any) -> Any:
+    """``envelope`` with the values its run minted swapped for ``MINTED``: its ``op_id`` when ``arguments``, the
+    call's, gave none, and each next action's ``init_confirmation``. An ``op_id`` the caller gave stays compared."""
+    if not isinstance(envelope, dict):
+        return envelope
+    kept = dict(envelope)
+    given = isinstance(arguments, dict) and "op_id" in arguments
+    if "op_id" in kept and not given:
+        kept["op_id"] = MINTED
+    actions = kept.get("next_actions")
+    if isinstance(actions, list):
+        kept["next_actions"] = [_action_without_token(action) for action in actions]
+    return kept
+
+
+def _action_without_token(action: Any) -> Any:
+    arguments = action.get("arguments") if isinstance(action, dict) else None
+    if not isinstance(arguments, dict) or "init_confirmation" not in arguments:
+        return action
+    return {**action, "arguments": {**arguments, "init_confirmation": MINTED}}
+
+
 @dataclass(frozen=True)
 class CallCell:
     """One F1 cell: a tool, the surface it is called on, its copies and what each call must give. Each call is
@@ -323,8 +350,8 @@ class CallCell:
         results[OracleId.O4] = _intended_result(value, envelope, self.intended, self.refuses(value))
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
-            twin_result = _as_on(envelopes[1], self.copies.twin, self.copies.work)
-            results[OracleId.O6] = deterministic(envelope, twin_result, self.volatile)
+            twin_result = without_minted(_as_on(envelopes[1], self.copies.twin, self.copies.work), value)
+            results[OracleId.O6] = deterministic(without_minted(envelope, value), twin_result, self.volatile)
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
         if record_changed(before, after):
             self.copies.reset()

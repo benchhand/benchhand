@@ -17,6 +17,7 @@ import io
 import json
 import os
 import queue
+import re
 import shutil
 import threading
 from collections.abc import Iterator
@@ -37,6 +38,7 @@ from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import INSTRUCTIONS_BUDGET_BYTES, server_instructions
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FILE
 from benchhand_core.tools import project_open as project_open_tool
+from confirm_support import confirming
 from mcp.server.lowlevel.server import Server
 from repo_support import CHECKOUT
 
@@ -162,6 +164,11 @@ class Client:
         return reply
 
     def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """``ask``, and for an ``init`` the server refuses as unconfirmed, the call its refusal names (the user's yes,
+        ``confirm_support``)."""
+        return confirming(self.ask, tool, arguments)
+
+    def ask(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The result of ``tools/call`` of ``tool``, checked: its text block is the structured envelope as compact
         JSON, the envelope passes its contract, and it is a tool error exactly when its status is ``error``."""
         result = self.request("tools/call", {"name": tool, "arguments": arguments})["result"]
@@ -280,9 +287,13 @@ def test_an_unbound_server_opens_lamp_fdm_and_names_the_next_action(unbound: Cli
     refused = unbound.call("project.open", {"folder": str(lamp)})
     assert refused["status"] == "refused"
     assert [finding["code"] for finding in refused["findings"]] == ["project.not_found"]
-    assert [(a["tool"], a["arguments"], a["needs_user"]) for a in refused["next_actions"]] == [
-        ("project.open", {"folder": str(lamp), "init": True}, True)
-    ]
+    [create] = refused["next_actions"]
+    assert (create["tool"], create["needs_user"]) == ("project.open", True)
+    assert {key: value for key, value in create["arguments"].items() if key != "init_confirmation"} == {
+        "folder": str(lamp),
+        "init": True,
+    }
+    assert re.fullmatch("[0-9a-f]{32}", create["arguments"]["init_confirmation"])
 
     opened = unbound.call("project.open", {"folder": str(lamp), "init": True})
     assert opened["status"] == "ok"

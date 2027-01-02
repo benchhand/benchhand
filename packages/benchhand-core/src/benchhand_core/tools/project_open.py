@@ -4,8 +4,9 @@
 
 """The ``project.open`` tool body (spec 014, FR-027 to FR-029; design-v8.7 §§1, 5 Open; bead bhn-yxm1r.6).
 
-Without ``folder`` it opens the session's bound project, or reports that none is bound. With ``folder`` it opens
-that folder and binds the session to it when none is bound. A session holds one project: a folder other than the
+Without ``folder`` it opens the session's bound project. With none bound it is refused with ``project.not_bound``,
+whose next action asks the user for the folder (bead bhn-2dij7): an ``ok`` that opened nothing reads as an open that
+worked. With ``folder`` it opens that folder and binds the session to it when none is bound. A session holds one project: a folder other than the
 bound one is refused with ``project.session_bound`` before anything is opened, and the session keeps its project.
 The open holds the session's first binding for its folder from before its first write until it has bound
 (``ProjectSession.reserved``): a root the server's discovery binds meanwhile waits for it, and a folder that bound
@@ -38,6 +39,12 @@ run so (``settings_written``, with the folder and the digests of the bytes the w
 a server's provider host that read the file before takes exactly that edit and keeps its providers usable without a
 restart (bead bhn-9v7xw).
 
+A server's session creates a project only on the user's word (bead bhn-4qttp). ``init`` in a folder that holds no
+project is refused with ``project.init_unconfirmed`` unless the call carries ``init_confirmation``, the token
+:class:`~benchhand_core.project.init_gate.InitGate` gives for that folder, which only a refusal of a ``project.open`` returns as part of its next
+action, so an agent that reads the refusal's ``needs_user`` asks before it calls again. ``InitGate`` is the server's:
+a run of one command, ``benchhand init``, is the user's own call and needs none.
+
 ``read_only`` is the calling client's sandbox state, which the run's ``ClientState`` gives: for ``benchhand mcp``
 the profile of the client that made the call (spec 014, FR-029), and false for a run of one command. It is reported,
 never enforced: a write tool isn't refused for it."""
@@ -46,7 +53,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
 
@@ -70,12 +77,40 @@ from benchhand_core.middleware import (
     ToolBody,
     failures,
 )
-from benchhand_core.project.open import Opened, Refused, SettingsWrite, SettingsWritten, open_project
+from benchhand_core.project.init_gate import InitGate
+from benchhand_core.project.open import (
+    NOT_FOUND,
+    Opened,
+    Refused,
+    SettingsWrite,
+    SettingsWritten,
+    inspect_project,
+    open_project,
+)
 
-__all__ = ["SESSION_BOUND", "TOOL", "needs_user", "project_open_body"]
+__all__ = [
+    "INIT_UNCONFIRMED",
+    "NOT_BOUND",
+    "SESSION_BOUND",
+    "TOOL",
+    "NewBinding",
+    "needs_user",
+    "project_open_body",
+]
 
 TOOL = "project.open"
 SESSION_BOUND = "project.session_bound"
+NOT_BOUND = "project.not_bound"
+INIT_UNCONFIRMED = "project.init_unconfirmed"
+_NOT_BOUND_MESSAGE = (
+    "no project is bound to this session, so there is nothing to open without a folder; ask the user for the "
+    "absolute path of the project's folder, then call project.open with it as folder"
+)
+_INIT_MESSAGE = (
+    "this folder holds no project, and creating one needs the user's yes; ask the user whether to create a project "
+    "in it, and only when they say yes call project.open again with the arguments of this next action, whose "
+    "init_confirmation confirms it"
+)
 _BOUND_MESSAGE = (
     "this session works on another project, and keeps it; start a new session in this folder to work on it"
 )
@@ -101,12 +136,29 @@ def _session_bound(message: str) -> Envelope:
     )
 
 
-def _refused(refused: Refused) -> Envelope:
+def _not_bound() -> Envelope:
+    finding = Finding(code=NOT_BOUND, severity=Severity.error, subject="project", message=_NOT_BOUND_MESSAGE)
+    action = _action({}, _NOT_BOUND_MESSAGE, needs_user=True)
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.refused,
+            findings=[finding],
+            reason=_NOT_BOUND_MESSAGE,
+            next_actions=[action],
+        )
+    )
+
+
+def _refused(refused: Refused, gate: InitGate | None = None, folder: Path | None = None) -> Envelope:
     finding = refused.finding
     findings = [finding, *refused.settled]
     if refused.next_arguments is None:
         return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
-    arguments = dict(refused.next_arguments)
+    arguments = dict(
+        refused.next_arguments
+        if gate is None or folder is None
+        else gate.confirmed(refused.next_arguments, folder)
+    )
     action = _action(arguments, finding.message, needs_user=needs_user(arguments))
     return build(
         ResultParts(
@@ -124,43 +176,39 @@ def needs_user(arguments: dict[str, object]) -> bool:
 
 
 def _payload(
-    binding: ProjectBinding | None,
-    opened: Opened | None,
+    binding: ProjectBinding,
+    opened: Opened,
     *,
     read_only: bool,
     builds: Mapping[str, str] | None = None,
 ) -> Envelope:
     """The open's ``ok`` envelope; ``builds`` is the job of each version whose build the open started by itself, or
     follows, so the agent sees them (bead bhn-2folh)."""
-    if binding is None or opened is None:
-        payload = ProjectOpenPayload(read_only=read_only)
-    else:
-        fields: dict[str, object] = {
-            "root": str(binding.root),
-            "source": binding.source,
-            "project_id": opened.project_id,
-            "read_only": read_only,
-        }
-        if builds:
-            fields["builds"] = [{"version": version, "job_id": job_id} for version, job_id in builds.items()]
-        payload = ProjectOpenPayload.model_validate(fields)
-    findings = [] if opened is None else list(opened.findings)
+    fields: dict[str, object] = {
+        "root": str(binding.root),
+        "source": binding.source,
+        "project_id": opened.project_id,
+        "read_only": read_only,
+    }
+    if builds:
+        fields["builds"] = [{"version": version, "job_id": job_id} for version, job_id in builds.items()]
+    payload = ProjectOpenPayload.model_validate(fields)
     return build(
         ResultParts(
             status=EnvelopeStatus.ok,
             payload=payload.model_dump(mode="json", exclude_none=True),
-            findings=findings,
+            findings=list(opened.findings),
         )
     )
 
 
 def _folder(
-    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None, *, read_only: bool
+    arguments: ProjectOpenInput, session: ProjectSession, binding: ProjectBinding | None
 ) -> Path | Envelope:
     """The folder the call opens: the one it names, or the one ``binding``, the session's, binds; or the envelope
-    of a call that opens none."""
+    of a call that opens none: with none bound and no folder named, the refusal ``project.not_bound``."""
     if arguments.folder is None:
-        return _payload(None, None, read_only=read_only) if binding is None else binding.root
+        return _not_bound() if binding is None else binding.root
     folder = Path(os.path.realpath(arguments.folder))
     if binding is not None and folder != binding.root:
         return _session_bound(_BOUND_MESSAGE)
@@ -169,19 +217,39 @@ def _folder(
     return folder
 
 
+def _admitted(
+    call: CallState,
+    arguments: ProjectOpenInput,
+    session: ProjectSession,
+    bound: ProjectBinding | None,
+    gate: InitGate | None,
+) -> Path | Envelope:
+    """The folder the call goes on to open, or the refusal that ends it: a folder the session takes no binding of
+    (``call.refused_folder`` says so when the session is unbound), or an ``init`` that lacks the user's yes."""
+    folder = _folder(arguments, session, bound)
+    if isinstance(folder, Envelope):
+        if bound is None and arguments.folder is not None:  # a session that takes no folder refused it
+            call.refused_folder = Path(os.path.realpath(arguments.folder))
+        return folder
+    unconfirmed = _unconfirmed(call, arguments, folder, gate)
+    return folder if unconfirmed is None else unconfirmed
+
+
 def project_open_body(
     session: ProjectSession,
     builds: QueuedBuilds | None = None,
     client: ClientState | None = None,
     settings_written: SettingsWritten | None = None,
-    settle: Settle | None = None,
+    binding: NewBinding | None = None,
 ) -> ToolBody:
     """The body of ``project.open`` over the session's project binding ``session``, handing the versions an open
     queued to ``builds``, reporting the calling client's sandbox state from ``client`` and the folder and the write of
     an open that wrote ``benchhand.toml`` to ``settings_written``, and reading a new binding's settings with
-    ``settle``: none for a session that binds nothing after start."""
+    the ``binding`` hooks of a session that binds after start: none for one that binds nothing, and then no ``init``
+    needs a token (bead bhn-4qttp)."""
     runner = builds if builds is not None else NoQueuedBuilds()
-    settled = settle if settle is not None else _settled
+    settled = _settled if binding is None or binding.settle is None else binding.settle
+    gate = None if binding is None else binding.init_gate
     caller = client if client is not None else NoClientState()
     written = settings_written if settings_written is not None else _unwatched
 
@@ -189,22 +257,47 @@ def project_open_body(
         arguments = call.input
         if not isinstance(arguments, ProjectOpenInput):
             raise TypeError("project.open runs only on its validated arguments")
-        read_only = caller.read_only()
         bound = session.binding()
-        folder = _folder(arguments, session, bound, read_only=read_only)
+        folder = _admitted(call, arguments, session, bound, gate)
         if isinstance(folder, Envelope):
-            if bound is None and arguments.folder is not None:  # a session that takes no folder refused it
-                call.refused_folder = Path(os.path.realpath(arguments.folder))
             return folder
-        held = _held_open(call, arguments, (session, settled), bound, folder)
+        held = _held_open(call, arguments, (session, settled, gate), bound, folder)
         if isinstance(held, Envelope):
             return held
-        opened, binding = held
+        opened, bound_now = held
         call.refused_folder = None  # the open admitted its folder, a provisional root included
         started = _after_open(call, opened, runner, written)
-        return _payload(binding, opened, read_only=read_only, builds=started)
+        return _payload(bound_now, opened, read_only=caller.read_only(), builds=started)
 
     return body
+
+
+def _unconfirmed(
+    call: CallState, arguments: ProjectOpenInput, folder: Path, gate: InitGate | None
+) -> Envelope | None:
+    """The refusal ``project.init_unconfirmed`` of an ``init`` that would create a project in ``folder`` without the
+    token ``gate`` gives for it, with the call that carries the token as its next action, for the user's yes; None
+    when the call isn't such an init. A folder that holds a project, or that the open would refuse anyway, is left
+    to the open: ``init`` there creates nothing. The check reads and writes nothing
+    (:func:`~benchhand_core.project.open.inspect_project`)."""
+    if gate is None or not arguments.init or gate.accepts(folder, arguments.init_confirmation):
+        return None
+    found = inspect_project(folder)
+    if not isinstance(found, Refused) or found.finding.code != NOT_FOUND:
+        return None
+    call.refused_folder = folder
+    finding = Finding(
+        code=INIT_UNCONFIRMED, severity=Severity.error, subject="project", message=_INIT_MESSAGE
+    )
+    call_arguments = gate.confirmed({"folder": str(folder), "init": True}, folder)
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.refused,
+            findings=[finding],
+            reason=_INIT_MESSAGE,
+            next_actions=[_action(call_arguments, _INIT_MESSAGE, needs_user=True)],
+        )
+    )
 
 
 def _after_open(
@@ -230,6 +323,15 @@ Settle = Callable[[Path], Sequence[Finding]]
 warning, such as a project value the snapshot ignored, doesn't refuse it, and is among the open's findings."""
 
 
+@dataclass(frozen=True)
+class NewBinding:
+    """What a session that binds after start gives ``project.open``: how it reads a new binding's settings, and the
+    gate that confirms an ``init`` (a server's, so a run of one command has neither)."""
+
+    settle: Settle | None = None
+    init_gate: InitGate | None = None
+
+
 def _settled(_folder: Path) -> Sequence[Finding]:
     """A session whose binding publishes no settings of its own: nothing refuses it."""
     return ()
@@ -238,7 +340,7 @@ def _settled(_folder: Path) -> Sequence[Finding]:
 def _held_open(
     call: CallState,
     arguments: ProjectOpenInput,
-    over: tuple[ProjectSession, Settle],
+    over: tuple[ProjectSession, Settle, InitGate | None],
     bound: ProjectBinding | None,
     folder: Path,
 ) -> Envelope | tuple[Opened, ProjectBinding]:
@@ -254,7 +356,7 @@ def _held_open(
         return _session_bound(_BOUND_MESSAGE)
     if isinstance(opened, Refused):
         call.refused_folder = folder
-        return _refused(opened)
+        return _refused(opened, over[2], folder)
     if isinstance(opened, _SettingsRefused):
         call.refused_folder = folder
         return failures.limits_refused(opened.findings)
@@ -273,20 +375,23 @@ class _SettingsRefused:
 
 def _opened(
     arguments: ProjectOpenInput,
-    over: tuple[ProjectSession, Settle],
+    over: tuple[ProjectSession, Settle, InitGate | None],
     bound: ProjectBinding | None,
     folder: Path,
 ) -> Refused | _SettingsRefused | tuple[Opened, ProjectBinding | Envelope]:
     """Open ``folder`` and bind the session to it, while the session holds its first binding for ``folder``: the
     refusal of the open or of the folder's settings, or what it opened and the binding, or the envelope of a session
     that takes no binding. A new binding's settings are read before the open writes anything and again just before
-    it binds (``settle``)."""
-    session, settle = over
+    it binds (``settle``). An ``init`` that ``gate`` doesn't confirm opens without ``init``, whatever the check before
+    the open found: a folder whose project id an editor removed since is then refused as ``project.not_found``, with
+    the token in its next action, rather than made a project without the user's yes."""
+    session, settle, gate = over
     if bound is None and (refusals := _errors(settle(folder))):
         return _SettingsRefused(refusals)
+    confirmed = gate is None or gate.accepts(folder, arguments.init_confirmation)
     opened = open_project(
         folder,
-        init=bool(arguments.init),
+        init=bool(arguments.init) and confirmed,
         adopt_repository=bool(arguments.adopt_repository),
         allow_new_identity=bool(arguments.allow_new_identity),
     )

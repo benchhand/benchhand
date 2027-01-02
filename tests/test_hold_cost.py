@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _rc_mcp import Served
+from _rc_mcp import Served, init_open
 from _rc_wheels import ROOT, UV, install_wheels
 
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
@@ -57,7 +57,7 @@ def run_saves(venv: Path, root: Path, log: Path) -> None:
     home.mkdir()
     served = Served(venv, root, home, {"BENCHHAND_HOLD_LOG": str(log)})
     try:
-        ok(served.call("project.open", {"folder": str(project.resolve()), "init": True}))
+        ok(init_open(served.call, {"folder": str(project.resolve()), "init": True}))
         ok(served.call("version.save", {"message": "The first lamp", "op_id": "01JH0000000000000000000000"}))
         for step in range(SAVES):
             read = ok(served.call("record.read", {"path": PART}))

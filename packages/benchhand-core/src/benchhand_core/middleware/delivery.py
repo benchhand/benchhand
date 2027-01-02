@@ -12,7 +12,9 @@ a refit left out. Each part's handle is issued only by the part before it, so a 
 earlier one. Anything else marks nothing: a cut part, a fallback, a refusal, an error, a part with a stand-in and a
 whole that outbound validation stripped of its payload. The last part of a saved whole that records a refit's dropped
 findings notes its digest as dropped (``Delivered.mark_dropped``), so the tool that takes it can say why it refuses it.
-A job's final result is kept, not sent, so the chain doesn't call it there."""
+A page of a paged read (``record.read`` past the result bound, bead ``bhn-j971k``) carries only part of the text, so it
+notes nothing, though the digest it names is the whole file's: a reader who saw a page hasn't seen what the digest
+binds. A job's final result is kept, not sent, so the chain doesn't call it there."""
 
 from __future__ import annotations
 
@@ -53,12 +55,17 @@ def deliver(call: CallState, store: ResultStore | None = None) -> None:
     if field is None or served.whole.status is not EnvelopeStatus.ok or not isinstance(payload, dict):
         return
     digest = payload.get(field)
-    if not isinstance(digest, str):
+    if not isinstance(digest, str) or _is_page(payload):
         return
     if not served.lossy:
         held.delivered.mark(call.context, served.tool, digest)
     elif served.dropped:
         held.delivered.mark_dropped(call.context, served.tool, digest)
+
+
+def _is_page(payload: dict[str, object]) -> bool:
+    """Whether ``payload`` is one page of a paged read: it starts past the first byte or names a next page."""
+    return "next_offset" in payload or bool(payload.get("offset"))
 
 
 @dataclass(frozen=True)
