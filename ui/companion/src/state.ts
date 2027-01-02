@@ -11,6 +11,8 @@
 
 const LABELS_KEY = "bh.labels";
 const SELECT_KEY = "bh.selectColour";
+const PREVIEW_KEY = "bh.preview";
+const SHADE_KEY = "bh.shade";
 
 function stored(key: string): boolean {
   try {
@@ -24,6 +26,44 @@ function store(key: string, on: boolean): void {
     localStorage.setItem(key, on ? "on" : "off");
   } catch {
     /* private mode: the choice lasts the session */
+  }
+}
+
+/** A choice that lasts the browser session (sessionStorage): on, or off when none is made. */
+function sessionChoice(key: string): boolean {
+  try {
+    return sessionStorage.getItem(key) === "on";
+  } catch {
+    return false;
+  }
+}
+function storeSession(key: string, on: boolean): void {
+  try {
+    if (on) sessionStorage.setItem(key, "on");
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* storage refused: the choice lasts the page */
+  }
+}
+
+/** What the model's surfaces are shaded by: their own materials (`off`), their check status, their change against the
+ * compared version, or their kind (made, bought, stand-in). */
+export const SHADES = ["off", "status", "change", "kind"] as const;
+export type Shade = (typeof SHADES)[number];
+function sessionShade(): Shade {
+  try {
+    const v = sessionStorage.getItem(SHADE_KEY);
+    return SHADES.find((s) => s === v) ?? "off";
+  } catch {
+    return "off";
+  }
+}
+function storeShade(shade: Shade): void {
+  try {
+    if (shade === "off") sessionStorage.removeItem(SHADE_KEY);
+    else sessionStorage.setItem(SHADE_KEY, shade);
+  } catch {
+    /* storage refused: the choice lasts the page */
   }
 }
 
@@ -52,6 +92,8 @@ export interface State {
   hidden: string[]; // part numbers left out of the model
   selectColour: boolean; // paint selected parts in the selection colour
   labels: boolean; // part labels on the model
+  preview: boolean; // draw the fast preview instead of the detailed render, for this browser session
+  shade: Shade; // what the surfaces are shaded by, for this browser session
   pending: { version: string } | null; // while the agent builds
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
@@ -77,6 +119,8 @@ export const state: State = {
   hidden: readHidden(),
   selectColour: stored(SELECT_KEY),
   labels: stored(LABELS_KEY),
+  preview: sessionChoice(PREVIEW_KEY),
+  shade: sessionShade(),
   pending: null,
   ready: null,
   follow: true,
@@ -119,6 +163,8 @@ export function set(patch: Patch): void {
   Object.assign(state, values);
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
+  if (patch.preview !== undefined) storeSession(PREVIEW_KEY, patch.preview);
+  if (patch.shade !== undefined) storeShade(patch.shade);
   if ("hidden" in patch) writeHash();
   if (["version", "base", "noCompare", "mode", "tab", "page"].some((k) => k in patch)) writeQuery();
   for (const fn of listeners) fn(state, patch);

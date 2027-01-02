@@ -1,0 +1,11 @@
+{
+  "version": "0.1.0",
+  "pn": "KNB-0002",
+  "part": {
+    "title": "Shaft",
+    "supply": "make",
+    "material": "aluminium_6061",
+    "process": "cnc"
+  },
+  "entities": []
+}

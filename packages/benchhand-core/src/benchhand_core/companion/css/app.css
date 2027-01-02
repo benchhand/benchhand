@@ -300,6 +300,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .viewer-title { font-size: var(--text-xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 .viewer-title .muted { font-size: var(--text-md); font-weight: var(--weight-regular); }
 .viewer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-left: auto; }
+.viewer-shade { margin-left: auto; }
+.viewer-shade + .viewer-controls { margin-left: 0; }
 div.stage { position: relative; min-height: 0; overflow: hidden; }
 .views { position: absolute; inset: 0; display: grid; }
 .views.side { grid-template-columns: 1fr 1fr; }
@@ -337,6 +339,13 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .callout.change-added { border-color: var(--color-added); }
 .callout.change-removed { border-color: var(--color-removed); }
 .callout.change-same { border-color: var(--color-line-strong); }
+/* A check's mark on a part's label: its border in the colour the model outlines the part in, and the status's shape and
+   word beside the part number, so the result never rests on colour alone. */
+.callout.result-fail { border-color: var(--color-fail); }
+.callout.result-unknown { border-color: var(--color-unverified); }
+.callout.result-warn { border-color: var(--color-warn); }
+.callout.result-pass { border-color: var(--color-pass); }
+.callout-head > .status { padding-inline-end: var(--space-2); white-space: nowrap; }
 .callout.is-selected { outline: var(--kit-rule) solid var(--color-select); outline-offset: 2px; }
 .callout.is-past { visibility: hidden; }
 .callout.right { justify-items: end; }
@@ -375,7 +384,8 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 }
 .legend {
   position: absolute; left: var(--space-4); bottom: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
-  font-size: var(--text-xs); max-width: calc(100% - 7rem); z-index: 3;
+  /* It wraps before the tools at the bottom right: Parts and up to four buttons. */
+  font-size: var(--text-xs); max-width: calc(100% - 17.5rem); z-index: 3;
   padding: var(--space-1) var(--space-2); background: var(--color-surface); border-radius: var(--radius-2); border: var(--line-1) solid var(--color-line);
 }
 .legend:empty { display: none; }
@@ -394,6 +404,22 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .swatch-warn .chip { background: var(--color-warn); }
 .swatch-pass .chip { background: var(--color-pass); }
 .swatch-select .chip { background: var(--color-select); }
+/* Shade by: its legend leads the others, each category with its count. */
+.shade-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+.shade-title { font-weight: var(--weight-medium); }
+.shade-count { font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
+.swatch-shade-fail .chip { background: var(--color-fail); }
+.swatch-shade-unknown .chip { background: var(--color-unverified); }
+.swatch-shade-warn .chip { background: var(--color-warn); }
+.swatch-shade-pass .chip { background: var(--color-pass); }
+.swatch-shade-none .chip { box-sizing: border-box; border: var(--line-1) solid var(--color-ink-muted); }
+.swatch-shade-added .chip { background: var(--shade-added); }
+.swatch-shade-changed .chip { background: var(--shade-changed); }
+.swatch-shade-removed .chip { background: var(--shade-removed); }
+.swatch-shade-same .chip { background: var(--shade-same); }
+.swatch-shade-made .chip { background: var(--shade-made); }
+.swatch-shade-bought .chip { background: var(--shade-bought); }
+.swatch-shade-standIn .chip { background: var(--shade-stand-in); outline: var(--line-1) dashed var(--color-ink); outline-offset: 1px; }
 
 /* The timeline. */
 .timeline {
@@ -466,6 +492,7 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .hidden-note { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .hidden-note:empty { display: none; }
 .hidden-count { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-ink-muted); }
+.hidden-failed { display: inline-flex; }
 .row:focus-visible, .check:focus-visible { outline-offset: -2px; }
 .change-mark { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-1); background: var(--color-changed); flex: none; }
 .change-added .change-mark { background: var(--color-added); }
@@ -672,7 +699,7 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .panel-body { padding: var(--space-3) var(--space-3) var(--space-5); }
 
   .viewer-bar { padding: var(--space-1) var(--space-3); gap: var(--space-1) var(--space-2); }
-  .viewer-title { font-size: var(--text-lg); flex: 1 1 100%; }
+  .viewer-title { font-size: var(--text-lg); flex: 1 1 auto; }
   .viewer-controls { margin-left: 0; flex: 1 1 100%; gap: var(--space-1) var(--space-2); }
   .viewer-bar .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .seg { padding: 0 var(--space-2); }
@@ -681,7 +708,8 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .views.side { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
   .views.side .view + .view { border-left: 0; border-top: var(--kit-rule) solid var(--color-line-strong); }
   .viewer-tools { right: var(--space-2); bottom: var(--space-2); }
-  .legend { left: var(--space-2); bottom: var(--space-2); }
+  /* On a phone the legend sits above the tools, as wide as the pane, so it stays short. */
+  .legend { left: var(--space-2); bottom: calc(var(--space-2) + var(--size-target) + var(--space-1)); max-width: calc(100% - 2 * var(--space-2)); }
   .timeline { padding: var(--space-1) var(--space-3) var(--space-2); }
   .step { flex-basis: 2.75rem; }
 

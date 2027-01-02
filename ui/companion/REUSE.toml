@@ -18,7 +18,7 @@ SPDX-License-Identifier = "ISC"
 
 # The fixture models, written by scripts/make-fixtures.mjs: binary glTF and STL files cannot carry a header.
 [[annotations]]
-path = ["fixtures/data/**/*.glb", "fixtures/data/**/*.stl", "fixtures/lamp/data/**/*.glb"]
+path = ["fixtures/data/**/*.glb", "fixtures/data/**/*.stl", "fixtures/lamp/data/**/*.glb", "fixtures/knob/data/**/*.glb"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"

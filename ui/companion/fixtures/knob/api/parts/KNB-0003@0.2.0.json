@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0",
+  "pn": "KNB-0003",
+  "part": {
+    "title": "Base",
+    "supply": "make",
+    "material": "pla",
+    "process": "fdm"
+  },
+  "entities": []
+}

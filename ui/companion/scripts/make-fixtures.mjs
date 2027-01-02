@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Writes fixtures/: the record the companion's tests read, in the bodies `benchhand serve` answers with
-// (contracts/serve/). There are two projects. The latch (fixtures/) is a small project of six saved versions, three
+// (contracts/serve/). There are three projects. The latch (fixtures/) is a small project of six saved versions, three
 // with a kept build and a model, whose checks cover every status. The lamp (fixtures/lamp/) is lamp-fdm's shape: its
 // part numbers, three saved versions each built, 0.2.0 with only LMP-0004's `cap_wall` changed and 0.3.0 with only the
 // spec's text changed and no STEP kept for LMP-0004 (packages/benchhand-core/tests/preview/test_serve_compare.py builds
-// the same three on the in-process kernel). The data sits here as plain objects, so a change to a fixture is a change
+// the same three on the in-process kernel). The knob (fixtures/knob/) is what the model's look is tested on: turned
+// parts with curved and filleted faces in four materials, in the kernel's own GLB shape (one primitive per B-rep face,
+// positions only, no material), two saved versions each built, 0.2.0 with a larger fillet on the knob. The data sits here as plain objects, so a change to a fixture is a change
 // to this file and a rerun. Every body under fixtures/**/api/ is checked against its published contract schema by
 // packages/benchhand-core/tests/preview/test_companion_fixtures.py; a route's file is `api/<route>.json` (the tests'
 // server answers `/api/<route>` with it), `api/parts/index.json` holds the parts of the newest version,
@@ -648,11 +650,118 @@ const lamp = {
   explorations: lampExplorations,
 };
 
+// ---- The knob ----
+
+/** A turned part's profile, in (r, y) mm from its axis: a disc under it, its side up to `h - f`, a fillet of radius `f`
+ * over the top edge (none when `f` is 0), and a disc on top. */
+const filleted = (r, h, f) => [
+  { kind: "line", from: [0, 0], to: [r, 0] },
+  { kind: "line", from: [r, 0], to: [r, h - f] },
+  ...(f > 0 ? [{ kind: "arc", centre: [r - f, h - f], radius: f, from: 0, to: 90 }] : []),
+  { kind: "line", from: [r - f, h], to: [0, h] },
+];
+
+const KNOB_PARTS = {
+  "KNB-0001": {
+    title: "Knob",
+    supply: "make",
+    material: "petg",
+    process: "fdm",
+    size: [40, 16, 40],
+    at: [0, 10, 0],
+    profile: (n) => filleted(20, 16, n === 1 ? 4 : 6),
+  },
+  "KNB-0002": {
+    title: "Shaft",
+    supply: "make",
+    material: "aluminium_6061",
+    process: "cnc",
+    size: [6, 34.5, 6],
+    at: [0, -20, 0],
+    profile: () => [
+      { kind: "line", from: [0, 0], to: [3, 0] },
+      { kind: "line", from: [3, 0], to: [3, 34] },
+      { kind: "line", from: [3, 34], to: [2.5, 34.5] },
+      { kind: "line", from: [2.5, 34.5], to: [0, 34.5] },
+    ],
+  },
+  "KNB-0003": {
+    title: "Base",
+    supply: "make",
+    material: "pla",
+    process: "fdm",
+    size: [70, 8, 70],
+    at: [0, -28, 0],
+    profile: () => filleted(35, 8, 3),
+  },
+  // Its axis turned from y to x, so it enters the knob from the side.
+  "KNB-0101": {
+    title: "Set screw M3x5",
+    supply: "buy",
+    material: "steel",
+    size: [5, 3, 3],
+    at: [18, 18, 0],
+    rotation: [0, 0, -Math.SQRT1_2, Math.SQRT1_2],
+    profile: () => filleted(1.5, 5, 0),
+  },
+};
+const KNOB_ALL = Object.keys(KNOB_PARTS);
+const knobChecks = (n) => [
+  row("cad.solid_valid", "KNB-0001", "pass", "KNB-0001 is a valid closed solid"),
+  n === 1
+    ? row("fdm.min_feature", "KNB-0001", "fail", "a 0.3 mm rim is under the 0.4 mm limit", { basis: "calibrated" })
+    : row("fdm.min_feature", "KNB-0001", "pass", "no wall is under the 0.4 mm limit", { basis: "calibrated" }),
+  row("cad.solid_valid", "KNB-0002", "pass", "KNB-0002 is a valid closed solid"),
+  // Both versions fail the bought set screw, a see-through stand-in, and 0.1.0 leaves the base unassessed: the status
+  // cues are tested on a part with no mark, a passing part and a failed see-through one.
+  row("cad.solid_valid", "KNB-0101", "fail", "the vendor's KNB-0101 shape is not a closed solid"),
+  ...(n === 1 ? [] : [row("cad.solid_valid", "KNB-0003", "pass", "KNB-0003 is a valid closed solid")]),
+];
+const knob = {
+  PARTS: KNOB_PARTS,
+  VERSIONS: [
+    { n: 1, parts: KNOB_ALL, model: true },
+    { n: 2, parts: KNOB_ALL, model: true },
+  ],
+  PARAMS: { "KNB-0001": { fillet_mm: [4, 6] } },
+  checkRows: (n) => knobChecks(n),
+  messageOf: (n) => ["the knob", "a larger fillet"][n - 1],
+  entityChanges: true,
+  partFiles: true,
+  project: {
+    project_id: "01KDFZ8Q3M6V0R5T2N7XWJ4C9D",
+    root: "/home/dev/volume-knob",
+    units: "mm",
+    identity: { title: "Volume knob" },
+  },
+  flow,
+  requirements: [],
+  decisions: [],
+  explorations: [
+    {
+      folder: "EX-001-grip",
+      file: { id: "EX-001", title: "Grip", question: "How does a finger find the knob's edge?" },
+      rounds: [
+        {
+          round: 1,
+          title: "Edges",
+          date: "2026-12-22",
+          concepts: [
+            { id: "fillet", label: "A rounded top edge", status: "carried" },
+            { id: "knurl", label: "A knurled side", status: "carried" },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
 // ---- Write ----
 
 await rm(path.join(root, "api"), { recursive: true, force: true });
 await rm(path.join(root, "data"), { recursive: true, force: true });
 await rm(path.join(root, "lamp"), { recursive: true, force: true });
+await rm(path.join(root, "knob"), { recursive: true, force: true });
 await generate(
   {
     PARTS,
@@ -670,3 +779,4 @@ await generate(
   root,
 );
 await generate(lamp, path.join(root, "lamp"));
+await generate(knob, path.join(root, "knob"));

@@ -17,13 +17,17 @@
 
 import * as THREE from "three";
 import { copy } from "./copy";
-import { h } from "./dom";
-import { type Change, type PartChange, parameterLabel, valueText } from "./record";
+import { h, status } from "./dom";
+import { type Change, type PartChange, parameterLabel, type ResultMark, valueText } from "./record";
+import { STATUS_KIND } from "./status";
 
 /** A label's kind: the compare's change of its part, or `same` for a part labelled without a compare. */
 export type LabelKind = Change | "same";
-/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title. */
-export type LabelPart = PartChange | { pn: string; change: "same"; title: string; note?: string };
+/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title. On
+ * the Checks tab `results` holds the part's check mark in each pane, which its label names beside its part number. */
+export type LabelPart =
+  | PartChange
+  | { pn: string; change: "same"; title: string; note?: string; results?: readonly (ResultMark | undefined)[] };
 /** What a click on a label asks for: select the part, adding it with `add`, and frame it. */
 export type OnPick = (pn: string, add: boolean) => void;
 import { isHidden, isSelected, state } from "./state";
@@ -54,6 +58,8 @@ interface Anchor {
 interface Entry {
   pn: string;
   change: LabelKind;
+  /** The part's check mark in this pane, named in the label's head, so the result never rests on colour alone. */
+  result?: ResultMark | undefined;
   lines: Line[];
   /** What the label's button names beside the part number: its title and note, for a label that shows neither. */
   about: string[];
@@ -179,10 +185,14 @@ function entryEl(base: Built, paneIndex: number, onPick: OnPick): Entry {
     base.pn,
   );
   // The whole box picks, its part number being the button that holds focus and names what a click does.
+  const result = base.result ? status(STATUS_KIND[base.result]) : null;
   const el = h(
-    `div.callout.change-${base.change}`,
-    { dataset: { pn: base.pn }, onClick: (ev) => onPick(base.pn, adds(ev)) },
-    h("div.callout-head", {}, pick, more),
+    `div.callout.change-${base.change}${base.result ? `.result-${base.result}` : ""}`,
+    {
+      dataset: { pn: base.pn, ...(base.result ? { result: base.result } : {}) },
+      onClick: (ev) => onPick(base.pn, adds(ev)),
+    },
+    h("div.callout-head", {}, pick, result, more),
     h("ul.callout-list", {}, items),
   );
   const e: Entry = { ...base, el, items, more, key, level: -1, w: 0, h: 0, want: 0, rigid: { x: 0, y: 0 } };
@@ -248,12 +258,17 @@ export function setLabels(views: View[], parts: LabelPart[], side: boolean, onPi
       if (!side && p.change === "removed" && state.mode !== "overlay") continue;
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
+      const result = p.change === "same" ? p.results?.[i] : undefined;
       const e = entryEl(
         {
           pn: p.pn,
           change: p.change,
+          result,
           lines: linesFor(p, i, side),
-          about: p.change === "same" && p.title ? [p.title] : [],
+          about: [
+            ...(p.change === "same" && p.title ? [p.title] : []),
+            ...(result ? [copy.status[STATUS_KIND[result]]] : []),
+          ],
           centre: box.getCenter(new THREE.Vector3()),
           meshes,
         },
