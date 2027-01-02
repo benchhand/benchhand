@@ -32,7 +32,15 @@ from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, inspection_of
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome
 
-__all__ = ["INSERTION_OUT", "REACH_HOOK", "REACH_OUT", "KernelReach", "ReachKernel", "reach_of"]
+__all__ = [
+    "INSERTION_OUT",
+    "REACH_HOOK",
+    "REACH_OPERATION",
+    "REACH_OUT",
+    "KernelReach",
+    "ReachKernel",
+    "reach_of",
+]
 
 REACH_HOOK = SWEEP_HOOK
 """``kernel/inspect``, the hook every inspection goes through."""
@@ -40,7 +48,7 @@ REACH_OUT = "reach"
 """The tool reach's output folder in the job directory, fresh for its one request. The kernel writes no file."""
 INSERTION_OUT = "insertion"
 """The insertion paths' output folder, fresh for their one ``tool_reach`` request (``assembly.insertion_access``)."""
-_OPERATION = "tool_reach"
+REACH_OPERATION = "tool_reach"
 
 
 @dataclass(frozen=True)
@@ -51,6 +59,8 @@ class KernelReach:
     provider: str
     output: KernelToolReachOutput | None = None
     finding: Finding | None = None
+    deadline_s: float | None = None
+    """The seconds of the hook's deadline when the call gave no output because it passed it, else None."""
 
 
 class ReachKernel(Protocol):
@@ -63,7 +73,7 @@ class ReachKernel(Protocol):
 
 def reach_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelReach:
     """The tool reach's result from the hook's ``outcome`` on the provider ``name``."""
-    output, finding, _deadline = inspection_of(
-        name, outcome, _OPERATION, KernelToolReachOutput, judges_unknown=True
+    output, finding, deadline = inspection_of(
+        name, outcome, REACH_OPERATION, KernelToolReachOutput, judges_unknown=True
     )
-    return KernelReach(name, output, finding)
+    return KernelReach(name, output, finding, deadline)

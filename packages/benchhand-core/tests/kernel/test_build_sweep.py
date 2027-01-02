@@ -202,6 +202,28 @@ def timed_out(provider: str, seconds: float = 300.0) -> ProviderFailure:
     return failure
 
 
+def passed_deadline_report(provider: str, operation: str) -> dict[str, Any]:
+    """The report a check result holds of a ``kernel/inspect`` ``operation`` of ``provider`` that :func:`timed_out`
+    stopped at the 300 s default."""
+    return {
+        "code": "infra.provider.timeout",
+        "provider": provider,
+        "hook": "kernel/inspect",
+        "operation": operation,
+        "deadline_s": 300.0,
+        "setting": f"{provider}:kernel/inspect",
+    }
+
+
+def passed_deadline_advice(provider: str, operation: str) -> str:
+    """What a check result's message says of a ``kernel/inspect`` ``operation`` of ``provider`` that
+    :func:`timed_out` stopped at the 300 s default, up to what the provider gave no answer of."""
+    return (
+        f"the {operation} request of {provider}:kernel/inspect passed its deadline of 300 s; to allow longer, set "
+        f'[providers.timeouts] "{provider}:kernel/inspect" = <seconds> in benchhand.toml, at most 4800. '
+    )
+
+
 def test_a_sweep_that_passed_its_hook_deadline_is_a_timeout_naming_the_operation_the_deadline_and_the_key_to_raise(
     lamp: tuple[World, str],
 ) -> None:

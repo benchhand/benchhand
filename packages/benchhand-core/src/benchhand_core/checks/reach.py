@@ -25,7 +25,7 @@ reach (REQ-007) stays ``unknown`` until a release waives it.
 Fail closed. A reach the reply holds no subject for, holds twice, or holds with a placement of another base, a pass whose
 travel doesn't end at the requested reach, or a collision with an occurrence that isn't an obstacle of the reach is
 ``unknown`` with ``reach.reply_inconsistent``, and a request that wasn't sent or got no usable reply leaves every
-reach ``unknown`` with ``reach.not_run``.
+reach ``unknown`` with ``reach.not_run``, or ``reach.timeout`` when the host stopped the request at its hook deadline.
 
 This module builds the kernel's request from the plan the project gives (:mod:`benchhand_core.project.checks.
 reach_plan`) and judges its reply. It runs neither."""
@@ -60,11 +60,13 @@ __all__ = [
     "MAX_REACH_MM",
     "NOT_RUN",
     "REPLY_INCONSISTENT",
+    "TIMEOUT",
     "UNPLACED",
     "INSERTION_BLOCKED",
     "INSERTION_CHECK",
     "INSERTION_INCONSISTENT",
     "INSERTION_NOT_RUN",
+    "INSERTION_TIMEOUT",
     "INSERTION_UNASSESSED",
     "INSERTION_UNBOUNDED",
     "Access",
@@ -86,6 +88,7 @@ ENVELOPE_MISSING: Final = "reach.envelope_missing"
 UNPLACED: Final = "reach.unplaced"
 NOT_RUN: Final = "reach.not_run"
 REPLY_INCONSISTENT: Final = "reach.reply_inconsistent"
+TIMEOUT: Final = "reach.timeout"
 MAX_REACH_MM: Final = 10000.0
 """The farthest the contract lets an envelope back out, in mm."""
 _PLACEMENT_TOLERANCE: Final = 1e-6
@@ -102,6 +105,7 @@ INSERTION_UNBOUNDED: Final = "insertion.clearance_unbounded"
 INSERTION_UNASSESSED: Final = "insertion.unassessed"
 INSERTION_NOT_RUN: Final = "insertion.not_run"
 INSERTION_INCONSISTENT: Final = "insertion.reply_inconsistent"
+INSERTION_TIMEOUT: Final = "insertion.timeout"
 
 
 @dataclass(frozen=True)
@@ -347,22 +351,34 @@ def _subjects(output: KernelToolReachOutput) -> dict[str, KernelReachSubject | N
     return found
 
 
-def _not_run(asked: Asked, why: str, insertion: bool) -> dict[str, _Entry]:
-    """Each reach's entry while the kernel gave no reply: ``reach.not_run``, or ``insertion.not_run``."""
+def _not_run(
+    asked: Asked, why: str, insertion: bool, deadline: Mapping[str, Any] | None = None
+) -> dict[str, _Entry]:
+    """Each reach's entry while the kernel gave no reply: ``reach.not_run``, or ``insertion.not_run``; with
+    ``deadline``, what the host's stop of the request at its hook deadline gave, ``reach.timeout`` or
+    ``insertion.timeout``, its report holding those facts (bead bhn-yxku6)."""
+    if deadline is not None:
+        code = INSERTION_TIMEOUT if insertion else TIMEOUT
+        return {
+            ident: _Entry(
+                CheckResultStatus.unknown,
+                code,
+                f"{each.tool}: {why}",
+                {"tool": each.tool, "reason": code, **deadline},
+            )
+            for ident, each in asked.ids.items()
+        }
     code = INSERTION_NOT_RUN if insertion else NOT_RUN
     return {ident: _unknown(each.tool, code, why) for ident, each in asked.ids.items()}
 
 
 def _entries(
     asked: Asked,
-    output: KernelToolReachOutput | None,
-    why: str,
+    output: KernelToolReachOutput,
     placed: Mapping[str, Instance],
     insertion: bool,
 ) -> dict[str, _Entry]:
-    """Each reach's entry by id: from the reply's subject, or ``reach.not_run`` while there is none."""
-    if output is None:
-        return _not_run(asked, why, insertion)
+    """Each reach's entry by id, from the reply's subject."""
     code = INSERTION_INCONSISTENT if insertion else REPLY_INCONSISTENT
     subjects = _subjects(output)
     if not subjects.keys() <= asked.ids.keys():
@@ -419,13 +435,20 @@ def reach_results(
     reply: tuple[KernelToolReachOutput | None, str],
     instances: Sequence[Instance],
     insertion: bool = False,
+    deadline: Mapping[str, Any] | None = None,
 ) -> list[CheckResult]:
     """One result per step of ``asked``, in its order. ``reply`` is the kernel's validated output, or None and why
     there is none (a request that wasn't sent, a cancel, a call that gave no usable reply): each reach asked is then
-    ``reach.not_run``. A doubt keeps its own code either way."""
+    ``reach.not_run``, or ``reach.timeout`` when the host stopped the request at its hook deadline, which
+    ``deadline`` then says: the provider, the hook, the operation, the seconds and the setting that raises them. A
+    doubt keeps its own code either way."""
     output, why = reply
     placed = {each.path: each for each in instances}
-    entries = _entries(asked, output, why, placed, insertion)
+    entries = (
+        _not_run(asked, why, insertion, deadline)
+        if output is None
+        else _entries(asked, output, placed, insertion)
+    )
     return [_step_result(step, entries, insertion) for step in asked.steps]
 
 

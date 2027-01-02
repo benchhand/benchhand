@@ -25,13 +25,14 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.provider.protocol_schema import KernelToolReachInput
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.kernel.reach_stage import KernelReach
+from benchhand_core.kernel.reach_stage import KernelReach, reach_of
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.release.checks import ReleaseFacts, release_checks
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
 from kernel.test_build_job import FakeKernel, reach_reply
+from kernel.test_build_sweep import STALLED_NOTE, passed_deadline_advice, passed_deadline_report, timed_out
 
 FIXTURES = CHECKOUT / "tests" / "fixtures"
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelToolReachInput"
@@ -229,6 +230,36 @@ def test_a_reply_that_gives_nothing_leaves_every_step_not_run(full: tuple[World,
         ("unknown", "insertion.not_run")
     }
     assert "gave no insertion path: no reach-insertion" in results["place_head"]["message"]
+
+
+def test_an_insertion_path_the_host_stopped_at_its_deadline_is_a_timeout_naming_the_operation_and_the_deadline(
+    full: tuple[World, str],
+) -> None:
+    """Bead bhn-yxku6: the host's own timeout of the insertion paths' ``tool_reach`` request, at the 300 s default,
+    leaves each step ``insertion.timeout``, never ``insertion.not_run``: the message names the operation, the hook,
+    the deadline and the setting to raise, and ends with the tail of the provider's standard error; each part's
+    report holds the same facts."""
+    stopped = reach_of("kernel-build123d", timed_out("kernel-build123d"))
+    kernel = FakeKernel(build_records=_record, reached=lambda _request: stopped)
+
+    _, results = _build(full, kernel)
+
+    assert {(each["status"], each["reason"]) for each in results.values()} == {
+        ("unknown", "insertion.timeout")
+    }
+    why = passed_deadline_advice("kernel-build123d", "tool_reach") + "kernel-build123d gave no insertion path"
+    for step, result in results.items():
+        accesses = result["report"]["accesses"]
+        assert accesses == [
+            {
+                "tool": each["tool"],
+                "reason": "insertion.timeout",
+                **passed_deadline_report("kernel-build123d", "tool_reach"),
+            }
+            for each in accesses
+        ]
+        lines = "; ".join(f"{each['tool']}: {why}{STALLED_NOTE}" for each in accesses)
+        assert result["message"] == f"{step}'s tool path isn't shown to be clear: {lines}"
 
 
 _SPLIT = ("place_head", "heat_set_head_bushing")
