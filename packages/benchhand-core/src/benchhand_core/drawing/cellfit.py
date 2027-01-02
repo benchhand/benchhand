@@ -13,7 +13,9 @@ heights to 1.8 mm or wrapped at a space onto two lines is ``drawing.cell_unfit``
 the drawing request and the painted list carry, a stated scale of the sheet or of a view that the sheet doesn't
 draw, past three digits a side or outside 1:100 to 100:1, more than 100 notes on a sheet, the record's and those of
 its clearance-only fits together, or a note past 195 characters, the 200 of its painted line less its number, are
-``drawing.over_budget``. The record checks refuse such a value where it is written (``record.edit``), the save's
+``drawing.over_budget``. A sheet orientation or size the drawing layer doesn't draw, portrait or an ANSI size, is
+``drawing.unsupported``, naming the values it draws, from its own tables (``benchhand_provider.sheet_support``). The
+record checks refuse such a value where it is written (``record.edit``), the save's
 ``schema`` check fails on it, and a build plans no sheet of it, so it is never a drawing failure after a build.
 
 Each walker below reads a document as its file holds it and skips a value of the wrong type, which the contract
@@ -25,6 +27,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_provider.sheet_support import ORIENTATIONS, SHEET_SIZES_MM
 from benchhand_provider.sheet_text import (
     MAX_TEXT_CHARS,
     MAX_VALUE_CHARS,
@@ -40,6 +43,7 @@ from benchhand_provider.sheet_text import (
 CELL_UNFIT = "drawing.cell_unfit"
 OVER_BUDGET = "drawing.over_budget"
 TEXT_UNSUPPORTED = "drawing.text_unsupported"
+UNSUPPORTED = "drawing.unsupported"
 
 
 @dataclass(frozen=True)
@@ -218,6 +222,25 @@ def _scales(drawing: Mapping[str, Any]) -> Iterator[Problem]:
             yield Problem(OVER_BUDGET, at, value, why)
 
 
+def _undrawn(value: str, drawn: Sequence[str]) -> str:
+    return f"is {value}, which the sheet layer doesn't draw: it draws {', '.join(drawn)}"
+
+
+def sheet_table_problems(sheet: object, at: tuple[str | int, ...]) -> Iterator[Problem]:
+    """An orientation or a sheet size of a ``[drawing.sheet]`` or ``default_sheet`` table that the drawing layer
+    doesn't draw, with the values it draws, from its own tables (``benchhand_provider.sheet_support``; bead
+    bhn-tokcz): the record's contract names more than the layer draws yet."""
+    if not isinstance(sheet, Mapping):
+        return
+    orientation = sheet.get("orientation")
+    if isinstance(orientation, str) and orientation not in ORIENTATIONS:
+        yield Problem(UNSUPPORTED, (*at, "orientation"), orientation, _undrawn(orientation, ORIENTATIONS))
+    sizes = sheet.get("sizes")
+    for index, size in enumerate(sizes if isinstance(sizes, list) else []):
+        if isinstance(size, str) and size not in SHEET_SIZES_MM:
+            yield Problem(UNSUPPORTED, (*at, "sizes", index), size, _undrawn(size, tuple(SHEET_SIZES_MM)))
+
+
 def _notes(notes: Sequence[object], added: int) -> Iterator[Problem]:
     why = notes_count_problem(len(notes), added)
     if why is not None:
@@ -239,6 +262,7 @@ def part_problems(document: Mapping[str, Any], added_notes: int = 0) -> list[Pro
     found = [*_cell("title", ("title",), document.get("title"))]
     found += _cell("finish", ("finish",), document.get("finish"))
     found += _scales(drawing)
+    found += sheet_table_problems(drawing.get("sheet"), ("drawing", "sheet"))
     notes = drawing.get("notes")
     found += _notes(notes if isinstance(notes, list) else [], added_notes)
     return found
@@ -276,6 +300,7 @@ def settings_problems(document: Mapping[str, Any]) -> list[Problem]:
         return []
     found: list[Problem] = []
     sheet = drawing.get("default_sheet")
+    found.extend(sheet_table_problems(sheet, ("drawing", "default_sheet")))
     if isinstance(sheet, Mapping) and isinstance(sheet.get("scale"), str):
         why = scale_problem(sheet["scale"])
         if why is not None:
