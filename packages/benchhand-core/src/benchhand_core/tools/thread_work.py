@@ -17,15 +17,20 @@ Work with a commit point, such as a seal's publishing rename, asks ``settle`` im
 own lock it either finds a cancel the service accepted, and the work stops before its commit point, or settles the
 work, whose outcome is then its own. The service's ``accept_cancel`` takes the same lock, so a cancel is accepted
 only before the work settled and the work settles only before a cancel was accepted: a cancel that comes after the
-commit point leaves the job its own result."""
+commit point leaves the job its own result.
+
+A caller that cancels the work for a reason of its own, such as a newer build's supersession, offers it with
+``offering`` around its cancel: the reason is bound in the same step as the acceptance, so ``cancel_reason`` names
+the reason of the cancel the service accepted first, and None when none was offered with it."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from time import monotonic
 
@@ -74,6 +79,8 @@ class ThreadWork:
         self._gate = threading.Lock()
         self._settled = False
         self._accepted = False
+        self._offered: object | None = None
+        self._reason: object | None = None
         self._status = WORK_FAILED
         self._thread: threading.Thread | None = None
         self._progress: JobProgress | None = None
@@ -146,13 +153,33 @@ class ThreadWork:
 
     def accept_cancel(self) -> bool:
         """Accept a cancel unless the work settled or ended (``JobWork.accept_cancel``); an accepted one sets
-        ``cancel``."""
+        ``cancel``. The first accepted cancel binds the reason offered with it, if any (``offering``)."""
         with self._gate:
             if self._settled or self._done.is_set():
                 return False
-            self._accepted = True
+            if not self._accepted:
+                self._accepted = True
+                self._reason = self._offered
             self.cancel.set()
             return True
+
+    @contextlib.contextmanager
+    def offering(self, reason: object) -> Iterator[None]:
+        """Offer ``reason`` for a cancel the service accepts while this holds, the caller's own cancel on the job
+        thread: nothing else cancels in between, as the thread runs one operation at a time."""
+        with self._gate:
+            self._offered = reason
+        try:
+            yield
+        finally:
+            with self._gate:
+                self._offered = None
+
+    @property
+    def cancel_reason(self) -> object | None:
+        """The reason offered with the cancel the service accepted first, else None."""
+        with self._gate:
+            return self._reason
 
     def terminate(self, grace_seconds: float) -> int:
         """Ask the work to stop, wait up to `grace_seconds` plus its stop allowance for it, on the monotonic clock,

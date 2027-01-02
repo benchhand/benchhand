@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `model/build.schema.json` moves from 0.6.0 to 0.7.0 (owner, 2027-01-02: iterate inside any stage; bead `bhn-fv377`). `BuildInput` gains the optional `supersede`, true when absent: a build of the project's newest mainline version cancels each queued or running build this server started of an older mainline version of the same project, and the pending answer carries the info finding `build.superseded` for each, which says whether this cancel stopped it, another cancel came first, or it was past its commit point. A build `project.open` started on its own (its idempotency key starts with `open-attach:`) neither supersedes nor is superseded, and neither is a build started of a version that was not the newest mainline one then, such as a hotfix, whatever is saved after it. `supersede: false` keeps older builds running, for a comparison. `BuildPayload` gains the optional `superseded_by`, a `BuildSupersededBy` that names the job and version of the build that cancelled this one: only a build whose cancel by that build was the one accepted carries it, and a cancelled build is never credited. Migration note: a consumer that reads `BuildPayload` may ignore `superseded_by`; a caller that wants an older build to run on passes `supersede: false`.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `model/build.schema.json` moves from 0.5.1 to 0.6.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildInput` gains the optional `fresh`: `true` runs every sweep side, interference pair and load case of the build and looks none of them up in the result cache (`store/result-cache-entry`), though it stores what it finds, and the part cache is still used; a release takes only a build with none reused. `BuildStageName` gains `sweep`, one side of one joint's sweep, and `interference`, one batch of pairs. `BuildStage` gains the optional `source`, `reused` alone, and `reused_from`, a `process/check-result` `CheckResultReusedFrom`, which come together: on a `sweep`, `interference` or `fea` row whose output the result cache gave, the version, commit and job that ran it, and such a row's `seconds` must be 0. No build sets either yet. Migration note: a client that sends no `fresh` sees no change; a consumer that reads `BuildPayload` may ignore the new stage names and `reused_from`.
@@ -65,7 +71,7 @@ namespace Models.Build;
 const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
   name: "model.build",
   title: "Build the record",
-  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown. A call for a version, parts and kernel that a build of this server already runs, one project.open started included, starts nothing: it answers that job's handle with the info finding build.coalesced. The payload's stages say where the build's time went, and jobs.status reports the stage running as its progress.",
+  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown. A call for a version, parts and kernel that a build of this server already runs, one project.open started included, starts nothing: it answers that job's handle with the info finding build.coalesced. The payload's stages say where the build's time went, and jobs.status reports the stage running as its progress. A build of the newest version cancels this server's running builds of older versions, each named by an info finding build.superseded, and a cancelled one's payload names it in superseded_by; supersede: false keeps them running.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
@@ -84,7 +90,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("${ID_PREFIX}model/build.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
@@ -106,6 +112,9 @@ model BuildInput {
 
   /** true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false */
   fresh?: boolean;
+
+  /** Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison */
+  supersede?: boolean;
 }
 
 /** The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged */
@@ -133,6 +142,15 @@ model BuildPayload {
   /** Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line */
   @maxItems(10000)
   stages?: BuildStage[];
+
+  /** The build of a newer version that cancelled this one (bead bhn-fv377); present only on a build whose cancel was accepted */
+  superseded_by?: BuildSupersededBy;
+}
+
+/** The build that superseded a cancelled one: its job and the newer version it builds */
+model BuildSupersededBy {
+  job_id: Jobs.Job.JobId;
+  version: Store.Manifest.ManifestSemver;
 }
 
 /** One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0 */
@@ -289,6 +307,7 @@ model BuildPartError {
 }
 
 @@example(BuildInput, #{ version: "0.1.0" });
+@@example(BuildInput, #{ version: "0.3.0", supersede: false });
 @@example(
   BuildInput,
   #{
@@ -341,6 +360,21 @@ model BuildPartError {
     assembly: "not_run",
   }
 );
+@@example(
+  BuildPayload,
+  #{
+    job_id: "build-01JDQ6",
+    version: "0.9.0",
+    version_commit: "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+    parts: #[
+      #{ pn: "LMP-0001", state: "built" },
+      #{ pn: "LMP-0003", state: "cancelled" }
+    ],
+    assembly: "not_run",
+    superseded_by: #{ job_id: "build-01JDQ7", version: "0.10.0" },
+  }
+);
+@@example(BuildSupersededBy, #{ job_id: "build-01JDQ7", version: "0.10.0" });
 @@example(
   BuildPayload,
   #{

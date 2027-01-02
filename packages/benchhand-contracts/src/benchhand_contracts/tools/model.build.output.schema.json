@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.output.schema.json",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.10.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1311,6 +1311,10 @@
           "items": {
             "$ref": "#/$defs/model.build.BuildStage"
           }
+        },
+        "superseded_by": {
+          "description": "The build of a newer version that cancelled this one (bead bhn-fv377); present only on a build whose cancel was accepted",
+          "$ref": "#/$defs/model.build.BuildSupersededBy"
         }
       },
       "examples": [
@@ -1364,6 +1368,26 @@
             }
           ],
           "assembly": "not_run"
+        },
+        {
+          "job_id": "build-01JDQ6",
+          "version": "0.9.0",
+          "version_commit": "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "built"
+            },
+            {
+              "pn": "LMP-0003",
+              "state": "cancelled"
+            }
+          ],
+          "assembly": "not_run",
+          "superseded_by": {
+            "job_id": "build-01JDQ7",
+            "version": "0.10.0"
+          }
         },
         {
           "job_id": "01JDQ5A1B2C3D4E5F6G7H8J9K0",
@@ -1542,6 +1566,29 @@
         "attach",
         "sweep",
         "interference"
+      ]
+    },
+    "model.build.BuildSupersededBy": {
+      "description": "The build that superseded a cancelled one: its job and the newer version it builds",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "version"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/jobs.job.JobId"
+        },
+        "version": {
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
+        }
+      },
+      "examples": [
+        {
+          "job_id": "build-01JDQ7",
+          "version": "0.10.0"
+        }
       ]
     },
     "process.check-result.CheckResultReusedFrom": {

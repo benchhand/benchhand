@@ -22,7 +22,7 @@ The lead orchestrates, and only the lead builds versions. One `cad-part-designer
 8. Build the same version with `model.build`, which runs its build checks. Follow its job with `jobs.status` until it ends, check that the payload's `version` is the one `version.save` returned, and read `attach.outcome` in its `jobs.result`: only `attached` means this build is now the version's build, `kept` means the version had a whole build already and this attempt is discarded with its checks, and `failed` or no `attach` means this attempt attached nothing. Read the checks of the version's build with `release.prepare`, as its note says: a covered `unknown` keeps its `reasons` and is no pass. A delivery is accepted only when the version that holds it has a build, attached now or kept, whose checks show no defect in the unit's parts; otherwise fix the cause or dispatch the unit again, and save a new version.
 9. While the build runs, prepare the summary for the user: the part sheets the build planned, the fit decisions, the check results, the open findings and a short summary.
 
-A change to a part, a fit or a tolerance makes its sheet and its checks stale. Save and build a new version, so its checks run again, from the earliest stage that the change affects.
+A change to a part, a fit or a tolerance makes its sheet and its checks stale. Save and build a new version, so its checks run again, from the earliest stage that the change affects. To iterate, stay in this stage: edit, save a new version and build it. That build supersedes the older version's running build, and the stage's conditions read the new version. When the user wants a running build stopped now, call `jobs.cancel` with its `job_id` before you edit. Call `flow.loop_back` only when an earlier stage's work changes.
 
 ```toml https://benchhand.dev/contracts/project/interfaces.schema.json
 ```
@@ -42,6 +42,7 @@ Report the version, each unit with its result, the fits with their decisions, th
 - `record.write_decision`
 - `version.save`
 - `model.build`
+- `jobs.cancel`
 - `jobs.status`
 - `jobs.result`
 - `release.prepare`

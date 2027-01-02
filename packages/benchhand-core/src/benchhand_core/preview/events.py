@@ -12,8 +12,9 @@ into events of ``serve/events``:
   ``build.failed`` with the first finding of its log;
 - ``refs/tags/release/<tag>`` of a version tag: ``release.composed``;
 - the open's recorded flow stage: ``flow.stage_changed``;
-- the ``model/build`` jobs of the jobs journal: ``build.queued``, ``build.started``, ``build.finished`` and
-  ``build.failed`` as a job is first seen in, or moves to, each status.
+- the ``model/build`` jobs of the jobs journal: ``build.queued``, ``build.started``, ``build.finished``,
+  ``build.failed`` and ``build.cancelled`` as a job is first seen in, or moves to, each status (bead bhn-fv377: a
+  cancelled job was told no event, so a client kept showing it as building).
 
 The journal isn't opened in place. SQLite's ``mode=ro`` still writes a WAL database's ``-shm`` index, and creates
 ``-wal`` and ``-shm`` when they are absent (tested on Linux, bead bhn-bn3w.9.3), so serve would change the journal's
@@ -153,7 +154,7 @@ _STEPS: Final = {
     "succeeded": ("queued", "running", "succeeded"),
     "failed": ("queued", "running", "failed"),
     "interrupted": ("queued", "interrupted"),
-    "cancelled": ("queued",),
+    "cancelled": ("queued", "cancelled"),
 }
 """The steps a job in each status took, each told once: an interrupted or cancelled job may never have started."""
 _JOB_EVENTS: Final = {
@@ -162,6 +163,7 @@ _JOB_EVENTS: Final = {
     "succeeded": "build.finished",
     "failed": "build.failed",
     "interrupted": "build.failed",
+    "cancelled": "build.cancelled",
 }
 
 

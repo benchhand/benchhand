@@ -4,7 +4,7 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -36,11 +36,19 @@
     "fresh": {
       "description": "true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false",
       "type": "boolean"
+    },
+    "supersede": {
+      "description": "Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison",
+      "type": "boolean"
     }
   },
   "examples": [
     {
       "version": "0.1.0"
+    },
+    {
+      "version": "0.3.0",
+      "supersede": false
     },
     {
       "version": "0.2.1",
@@ -105,6 +113,10 @@
           "items": {
             "$ref": "#/$defs/BuildStage"
           }
+        },
+        "superseded_by": {
+          "description": "The build of a newer version that cancelled this one (bead bhn-fv377); present only on a build whose cancel was accepted",
+          "$ref": "#/$defs/BuildSupersededBy"
         }
       },
       "examples": [
@@ -158,6 +170,26 @@
             }
           ],
           "assembly": "not_run"
+        },
+        {
+          "job_id": "build-01JDQ6",
+          "version": "0.9.0",
+          "version_commit": "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "built"
+            },
+            {
+              "pn": "LMP-0003",
+              "state": "cancelled"
+            }
+          ],
+          "assembly": "not_run",
+          "superseded_by": {
+            "job_id": "build-01JDQ7",
+            "version": "0.10.0"
+          }
         },
         {
           "job_id": "01JDQ5A1B2C3D4E5F6G7H8J9K0",
@@ -244,6 +276,29 @@
               }
             }
           ]
+        }
+      ]
+    },
+    "BuildSupersededBy": {
+      "description": "The build that superseded a cancelled one: its job and the newer version it builds",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "version"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        }
+      },
+      "examples": [
+        {
+          "job_id": "build-01JDQ7",
+          "version": "0.10.0"
         }
       ]
     },

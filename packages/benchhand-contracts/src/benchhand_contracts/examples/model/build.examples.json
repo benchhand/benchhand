@@ -8,6 +8,10 @@
           "version": "0.1.0"
         },
         {
+          "version": "0.3.0",
+          "supersede": false
+        },
+        {
           "version": "0.2.1",
           "parts": [
             "LMP-0003",
@@ -50,6 +54,33 @@
           "mutation": "remove-property",
           "pointer": "/version",
           "instance": {
+            "supersede": false
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.3.0",
+            "supersede": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "supersede": false
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {
             "parts": [
               "LMP-0003",
               "LMP-0004"
@@ -59,7 +90,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -74,7 +105,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/version",
           "instance": {
@@ -88,7 +119,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "remove-property",
           "pointer": "/version",
           "instance": {
@@ -96,7 +127,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -106,7 +137,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/version",
           "instance": {
@@ -169,6 +200,26 @@
             }
           ],
           "assembly": "not_run"
+        },
+        {
+          "job_id": "build-01JDQ6",
+          "version": "0.9.0",
+          "version_commit": "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "built"
+            },
+            {
+              "pn": "LMP-0003",
+              "state": "cancelled"
+            }
+          ],
+          "assembly": "not_run",
+          "superseded_by": {
+            "job_id": "build-01JDQ7",
+            "version": "0.10.0"
+          }
         },
         {
           "job_id": "01JDQ5A1B2C3D4E5F6G7H8J9K0",
@@ -446,6 +497,81 @@
           "mutation": "remove-property",
           "pointer": "/job_id",
           "instance": {
+            "version": "0.9.0",
+            "version_commit": "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "state": "built"
+              },
+              {
+                "pn": "LMP-0003",
+                "state": "cancelled"
+              }
+            ],
+            "assembly": "not_run",
+            "superseded_by": {
+              "job_id": "build-01JDQ7",
+              "version": "0.10.0"
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "job_id": "build-01JDQ6",
+            "version": "0.9.0",
+            "version_commit": "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "state": "built"
+              },
+              {
+                "pn": "LMP-0003",
+                "state": "cancelled"
+              }
+            ],
+            "assembly": "not_run",
+            "superseded_by": {
+              "job_id": "build-01JDQ7",
+              "version": "0.10.0"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/job_id",
+          "instance": {
+            "job_id": 12345,
+            "version": "0.9.0",
+            "version_commit": "9f8e7d6c5b4a393f2a9c1d8e7b6a5f4e3d2c1b0a",
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "state": "built"
+              },
+              {
+                "pn": "LMP-0003",
+                "state": "cancelled"
+              }
+            ],
+            "assembly": "not_run",
+            "superseded_by": {
+              "job_id": "build-01JDQ7",
+              "version": "0.10.0"
+            }
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/job_id",
+          "instance": {
             "version": "0.4.0",
             "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
             "parts": [
@@ -494,7 +620,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -548,7 +674,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/job_id",
           "instance": {
@@ -601,7 +727,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "remove-property",
           "pointer": "/job_id",
           "instance": {
@@ -643,7 +769,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -687,7 +813,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/job_id",
           "instance": {
@@ -727,6 +853,44 @@
                 }
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildSupersededBy",
+      "valid": [
+        {
+          "job_id": "build-01JDQ7",
+          "version": "0.10.0"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/job_id",
+          "instance": {
+            "version": "0.10.0"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "job_id": "build-01JDQ7",
+            "version": "0.10.0",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/job_id",
+          "instance": {
+            "job_id": 12345,
+            "version": "0.10.0"
           }
         }
       ]
