@@ -44,7 +44,8 @@ and process are gone reads ``interrupted``, judged in memory as a service judges
 at once: its final result is printed and the command exits. The server's waiting ``jobs.status`` answers only its own
 surface, so this process asks the journal between pauses that start at :data:`POLL_MIN_S` and double, while nothing
 changes, up to :data:`POLL_MAX_S`. The wait is bounded as ``debug call``'s is (``debug.wait_limit``). An ask the
-journal answers busy is asked again within that bound, and a wait that ends on one ends with its finding; any other
+journal answers busy, of the job's status or of its final result, is asked again within that one bound, and a wait
+that ends on one ends with its finding; any other
 failed ask ends the watch with its own finding. The asks between pauses write no audit line; the one ``jobs.result``
 call at the end goes through the chain, on the same read-only lookup (``JournalReadPort``), which checks a build's
 evidence and audits it.
@@ -53,11 +54,13 @@ SIGINT and SIGTERM, while the watch follows the job, end it with ``job.ended`` `
 ``jobs.status`` of the job as the next action: the job goes on where it runs, and the watch never cancels it. Both
 handlers are the watch's own while it runs, so a background launch whose shell ignores SIGINT still ends this way.
 
-A project with no journal holds no job, so the watch ends at once with ``jobs.unknown_job`` and makes none. The
+A project with no journal holds no job, so the lookup answers ``jobs.unknown_job`` and makes none, and a journal
+mid-reset answers busy, as every read of it does. The
 job's log is read only from its place, ``<job id>.log`` under ``.benchhand/logs/jobs/``: each folder below the
 project folder is opened from the one above it, and the log from the last, with no link followed, as a regular
 file. A pause reads at most :data:`LOG_CHUNK_BYTES`, and a line is kept only up to :data:`LINE_MAX_BYTES`; a longer
-one, whole or split over reads, and a line that isn't a stage line are skipped. Once the job ended, the rest of the
+one, whole or split over reads, and a line that isn't a stage line are skipped. A stage the build skipped prints no
+``job.stage`` line, but counts as done for the progress, as the build's own clock counts it. Once the job ended, the rest of the
 log is read up to the size it had then, and at most ``jobs.log_max_bytes``."""
 
 from __future__ import annotations
@@ -90,7 +93,7 @@ from benchhand_core.envelope.verdict import weakest
 from benchhand_core.jobs import Answered, job_status
 from benchhand_core.jobs.errors import NotFinalised
 from benchhand_core.jobs.lookup import JournalLookup
-from benchhand_core.jobs.operations import JOURNAL_BUSY, UNKNOWN_JOB, JobOutcome, Refused
+from benchhand_core.jobs.operations import JOURNAL_BUSY, JobOutcome, Refused
 from benchhand_core.jobs.paths import JOB_LOGS, JOBS_DATABASE
 from benchhand_core.kernel.build_evidence import credited_checks
 from benchhand_core.kernel.jobs import PARENT_KIND
@@ -144,7 +147,7 @@ _STOPS = (signal.SIGINT, signal.SIGTERM)
 """The signals that stop a watch with its ``job.ended``."""
 _STAGE_LINE = re.compile(
     r"(?P<at>\S+) stage (?P<stage>[a-z][a-z0-9_]{0,63})(?: (?P<detail>.*?))?"
-    r" (?:(?P<start>start)|end (?P<seconds>[0-9]+(?:\.[0-9]+)?) s)"
+    r" (?:(?P<start>start)|(?P<skipped>skipped)|end (?P<seconds>[0-9]+(?:\.[0-9]+)?) s)"
 )
 
 
@@ -310,6 +313,10 @@ class StageTail:
         if found is None:
             return False
         stage = found["stage"]
+        if found["skipped"] is not None:
+            if stage in BUILD_STAGES:
+                self.done.add(stage)  # done for the progress, as the build's own clock counts it (bhn-tgeyr)
+            return False
         started = found["start"] is not None
         line = {
             "type": "job.stage",
@@ -334,14 +341,6 @@ class StageTail:
             return
         progress = {"fraction": build_fraction(len(self.done)), "message": f"{stage} running"}
         _emit({"type": "job.progress", "job_id": self.job_id, "progress": progress})
-
-
-def _no_journal(job_id: str) -> Envelope:
-    """The end of a watch in a project with no jobs journal: no job was ever journaled there, so ``job_id`` is
-    unknown. The watch doesn't open a journal to say so, which would make one."""
-    message = f"no job {job_id!r}: the project has no jobs journal, {JOBS_DATABASE}, so no job ran in it"
-    finding = error(UNKNOWN_JOB, JOBS_DATABASE, message, subject=JOBS_STATUS)
-    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
 def _stopped(job_id: str) -> Envelope:
@@ -414,6 +413,7 @@ class Watch:
         self._edge = edge
         self._job_id = job_id
         self._status: JobStatus | None = None
+        self._over = False
 
     def run(self) -> int:
         """Follow the job to its end and print ``job.ended``; the exit code."""
@@ -422,8 +422,6 @@ class Watch:
             where = "the folder given" if self._edge.project_given is not None else "the working directory"
             message = f"{where} is not a project: it has no {self._edge.project_marker}"
             return self._end(_Ending(project_refusal(message, JOBS_STATUS)))
-        if not (root / JOBS_DATABASE).is_file():
-            return self._end(_Ending(_no_journal(self._job_id)))
         try:
             with _stoppable():
                 ending = self._follow(StageTail(root, self._job_id), JournalLookup(root))
@@ -445,7 +443,17 @@ class Watch:
             _pause(pause)
 
     def _step(self, tail: StageTail, lookup: JournalLookup) -> _Ending | Envelope | bool:
-        """One ask: the end of the watch, the busy answer to ask again, or whether anything new was printed."""
+        """One ask: the end of the watch, the busy answer to ask again, or whether anything new was printed. Once
+        the job ended, each ask is of its final result, until one isn't busy (bead bhn-ot6pc)."""
+        if not self._over:
+            asked = self._ask(tail, lookup)
+            if not self._over:
+                return asked
+        ending = self._ended()
+        return ending.envelope if _busy(ending.envelope) else ending
+
+    def _ask(self, tail: StageTail, lookup: JournalLookup) -> _Ending | Envelope | bool:
+        """The job's status and the log's new stage lines; once the job ended, the rest of its log."""
         asked = self._handle(lookup)
         if isinstance(asked, Envelope):
             return asked if _busy(asked) else _Ending(asked)
@@ -453,7 +461,7 @@ class Watch:
         changed = tail.read() or changed
         if asked.status in ENDED:
             tail.drain(self._log_budget())
-            return self._ended()
+            self._over = True
         return changed
 
     def _handle(self, lookup: JournalLookup) -> JobHandle | Envelope:

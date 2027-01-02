@@ -33,10 +33,12 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_contracts.models.jobs.watch_schema import JobWatchLine
 from benchhand_core.envelope import ResultParts, build
+from benchhand_core.jobs import lookup
 from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.journal import JobJournal
-from benchhand_core.kernel.stage_times import BUILD_STAGES
+from benchhand_core.jobs.journal import JobJournal, JournalBusy
+from benchhand_core.jobs.lookup import JournalLookup
+from benchhand_core.kernel.stage_times import BUILD_STAGES, StageClock
 from benchhand_core.record.finding import error
 from benchhand_core.tools import jobs_tools
 from test_cli_debug_call import machine  # noqa: F401 - a fixture
@@ -490,3 +492,191 @@ def test_an_ended_jobs_log_is_drained_past_one_reads_bound_up_to_its_budget(
 
     jobs_watch.StageTail(tmp_path, JOB).drain(len(stages[0]) * 3)
     assert [row[2] for row in _printed(capsys)] == ["P-0", "P-1", "P-2"]
+
+
+_OWNER = """
+import json, sys
+from pathlib import Path
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
+from benchhand_core.jobs.database import JobsDatabaseFile
+from benchhand_core.jobs.journal import JobJournal
+final = json.loads(sys.stdin.readline())
+journal = JobJournal(JobsDatabaseFile(Path(sys.argv[1])))
+try:
+    journal.write(JobJournalEntry.model_validate(final))
+finally:
+    journal.close()
+"""
+"""A job's owner held at its gate, its stdin: given the final row, it commits it and exits."""
+
+
+def _fake_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The watch's clock, which only its pauses advance; the pauses it took, in order."""
+    now = [0.0]
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(jobs_watch, "_now", lambda: now[0])
+    monkeypatch.setattr(jobs_watch, "_pause", pause)
+    return pauses
+
+
+def test_a_terminal_row_the_owner_commits_just_before_it_exits_stands_never_interrupted(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-v0dfw (P1): the watch reads the row ``running``, and before it checks the owner, the owner commits
+    ``succeeded`` and exits. The owner is then gone, but the row is read again before the job is judged interrupted,
+    so the watch ends by the job's real end: ``succeeded``, exit 3. Before the fix it ended ``interrupted``, exit 5.
+    The owner is a real process held at a gate, released between the watch's row read and its owner check."""
+    owner = subprocess.Popen(  # noqa: S603 - this interpreter
+        [sys.executable, "-c", _OWNER, str(project)], stdin=subprocess.PIPE, text=True
+    )
+    try:
+        identity = {"pid": owner.pid, "identity": process_identity(owner.pid)}
+        _seed(project, "running", kind="topopt/run", owner=identity)
+        logs = project / ".benchhand" / "logs" / "jobs"
+        data = json.dumps(_kept(EnvelopeStatus.ok)).encode()
+        (logs / f"{JOB}.result.json").write_bytes(data)
+        with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as connection:
+            (entry,) = connection.execute("SELECT entry FROM jobs WHERE job_id = ?", (JOB,)).fetchone()
+        final = json.loads(entry) | {
+            "status": "succeeded",
+            "exitCode": 0,
+            "finishedAt": _now(),
+            "resultPath": str(logs / f"{JOB}.result.json"),
+            "resultSha256": hashlib.sha256(data).hexdigest(),
+        }
+        judge = lookup.judge_owner
+
+        def released(found: JobJournalEntry) -> Any:
+            if owner.poll() is None:
+                owner.communicate(json.dumps(final) + "\n", timeout=30)
+            return judge(found)
+
+        monkeypatch.setattr(lookup, "judge_owner", released)
+        _fake_clock(monkeypatch)
+
+        code, lines = _watch([JOB], capsys)
+    finally:
+        owner.kill()
+        owner.wait()
+
+    assert owner.returncode == 0
+    assert (code, *_ended(lines)) == (3, "unknown", 3, "succeeded", None), lines
+    assert [line["status"] for line in lines if line["type"] == "job.status"] == ["succeeded"]
+
+
+def _busy_first(monkeypatch: pytest.MonkeyPatch, name: str, times: int) -> None:
+    """``JournalLookup.<name>`` answers busy ``times`` times, then as it does."""
+    real = getattr(JournalLookup, name)
+    left = [times]
+
+    def busy(self: JournalLookup, job_id: str) -> Any:
+        if left[0]:
+            left[0] -= 1
+            raise JournalBusy
+        return real(self, job_id)
+
+    monkeypatch.setattr(JournalLookup, name, busy)
+
+
+@pytest.mark.parametrize("read", ["status_answer", "kept_result"])
+def test_a_busy_read_of_the_status_or_the_final_result_is_asked_again_until_it_answers(
+    project: Path, read: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-ot6pc: the journal answers busy twice, to the ask of the job's status or of its final result, then
+    answers. Each busy ask is asked again after a pause, within the one wait bound, and the watch ends by the job's
+    end: ``succeeded``, exit 3, with no busy finding. Before the fix a busy final-result read ended the watch at
+    once, exit 5."""
+    _seed(project, "succeeded", kind="topopt/run")
+    _busy_first(monkeypatch, read, 2)
+    pauses = _fake_clock(monkeypatch)
+
+    code, lines = _watch([JOB], capsys)
+
+    assert (code, *_ended(lines)) == (3, "unknown", 3, "succeeded", None), lines
+    assert len(pauses) == 2
+    assert "job.finding" not in _types(lines)
+
+
+def test_a_final_result_busy_past_the_wait_bound_ends_with_its_finding_at_that_bound(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The final-result read shares the status reads' one bound: a journal busy past it ends the watch with
+    ``jobs.journal_busy``, exit 5, once the bound is reached, and not sooner."""
+    _seed(project, "succeeded", kind="topopt/run")
+    _busy_first(monkeypatch, "kept_result", 1 << 30)
+    monkeypatch.setattr(jobs_watch, "wait_limit", lambda _edge: 10.0)
+    pauses = _fake_clock(monkeypatch)
+
+    code, lines = _watch([JOB], capsys)
+
+    assert (code, *_ended(lines)[:3]) == (5, "error", 5, "succeeded"), lines
+    assert [line["finding"]["code"] for line in lines if line["type"] == "job.finding"] == [
+        "jobs.journal_busy"
+    ]
+    assert sum(pauses[:-1]) < 10.0 <= sum(pauses), pauses
+
+
+def test_a_journal_mid_reset_with_no_database_is_busy_never_an_unknown_job(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-ot6pc: with no ``jobs.sqlite`` but a reset under way, the journal is busy, as the lookup answers
+    it, and the watch asks again to its bound. Before the fix a preflight of the database file alone answered
+    ``jobs.unknown_job`` at once."""
+    folder = project / ".benchhand"
+    folder.mkdir(exist_ok=True)
+    (folder / "jobs.reset").mkdir()
+    pauses = _fake_clock(monkeypatch)
+
+    code, lines = _watch([JOB], capsys)
+
+    assert (code, *_ended(lines)[:3]) == (5, "error", 5, None), lines
+    assert [line["finding"]["code"] for line in lines if line["type"] == "job.finding"] == [
+        "jobs.journal_busy"
+    ]
+    assert pauses
+
+
+def test_a_stage_the_build_skipped_counts_as_done_as_the_builds_own_clock_counts_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-tgeyr: a real stage clock runs three top-level stages, the middle one skipped, into the job's log,
+    and reports its progress. The watch, reading that log, reports the same fraction as each stage starts; a
+    skipped stage prints no ``job.stage`` end. Before the fix the skipped stage wasn't counted, so the last
+    fraction was 0.1 short."""
+    reported: list[tuple[float | None, str | None]] = []
+    log = _log(tmp_path, b"")
+    fd = os.open(log, os.O_WRONLY | os.O_APPEND)
+    clock = StageClock(
+        fd, max_bytes=1 << 16, progress=lambda fraction, message: reported.append((fraction, message))
+    )
+    try:
+        with clock.stage("parts"):
+            pass
+        with clock.stage("process") as timed:
+            timed.skip()
+        with clock.stage("plates"):
+            pass
+    finally:
+        clock.close()
+
+    jobs_watch.StageTail(tmp_path, JOB).read()
+
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    watched = [
+        (line["progress"]["fraction"], line["progress"]["message"])
+        for line in lines
+        if line["type"] == "job.progress"
+    ]
+    assert watched == reported == [(0.0, "parts running"), (0.1, "process running"), (0.2, "plates running")]
+    assert [(line["stage"], line["state"]) for line in lines if line["type"] == "job.stage"] == [
+        ("parts", "started"),
+        ("parts", "ended"),
+        ("process", "started"),
+        ("plates", "started"),
+        ("plates", "ended"),
+    ]

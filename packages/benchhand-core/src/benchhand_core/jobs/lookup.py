@@ -21,7 +21,10 @@ A project with no journal file holds no job, so every id is unknown. A journal t
 mid-reset, is ``JournalUnavailable`` or ``JournalBusy``, never an unknown job. A status answer judges an unfinished
 row's owner as a service judges it (FR-011), in memory only: a job whose owner and process are gone answers
 ``interrupted``, with the call that started it next (FR-012), and its row stays as written for the next service to
-judge and finalise, and its result is refused with that call, as a service refuses it. A row of another host, or an owner that can't be
+judge and finalise, and its result is refused with that call, as a service refuses it. The row is read again once its
+owner is judged gone, so a terminal status the owner committed just before it exited stands. ``benchhand jobs
+timing`` and ``benchhand jobs watch`` both read through this judgement, so neither calls a job whose owner died
+running. A row of another host, or an owner that can't be
 checked from here, is unverifiable, as the service answers it (FR-016)."""
 
 from __future__ import annotations
@@ -108,7 +111,17 @@ class JournalLookup:
         state = judge_owner(found)
         if state is OwnerState.unverifiable:
             raise JobUnverifiable(f"job {job_id} cannot be checked from this host")
-        return interrupted(found, _now()) if state in INTERRUPTS else found
+        return self._settled(job_id, found) if state in INTERRUPTS else found
+
+    def _settled(self, job_id: str, found: JobJournalEntry) -> JobJournalEntry:
+        """The row of ``job_id`` once its owner was judged gone, read again: an owner that committed a terminal
+        status and exited between the first read and the judgement left that status, which stands; a row still
+        unfinished is ``interrupted``, in memory (bead bhn-v0dfw). The owner was gone before this read began, so
+        it commits nothing after it."""
+        again = self._read(job_id)
+        if isinstance(again, JobJournalEntry) and again.status in TERMINAL:
+            return again
+        return interrupted(again if isinstance(again, JobJournalEntry) else found, _now())
 
     def _read(self, job_id: str) -> JobJournalEntry | UnverifiableEntry | None:
         """The row of ``job_id``, verified, or None when there is no journal or no such row."""
