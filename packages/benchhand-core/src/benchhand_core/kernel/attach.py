@@ -92,7 +92,15 @@ from benchhand_core.project.build_queue import BUILD_FAILED, BUILDS
 from benchhand_core.project.job import Job, open_job_folder, saved_commit
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.pause import pause
-from benchhand_core.project.refs import REF_ROOT, RefSyncError, create_ref, sync_objects, sync_ref
+from benchhand_core.project.refs import (
+    REF_ROOT,
+    RefMovedError,
+    RefSyncError,
+    create_ref,
+    sync_objects,
+    sync_ref,
+    update_ref,
+)
 from benchhand_core.project.store import Store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.versions import object_header
@@ -104,8 +112,10 @@ from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 __all__ = [
     "ATTACH_FAILED",
     "ATTACH_KEPT",
+    "ATTACH_PROMOTED",
     "ATTACH_STOPPED",
     "ATTACHED",
+    "BUILD_SUPERSEDED",
     "EVIDENCE_MISSING",
     "FAILED",
     "FAILED_LOG",
@@ -136,6 +146,9 @@ deletes it a day later (:mod:`~benchhand_core.project.gc`); a reader finds a fil
 FAILED_LOG: Final = "build-failed.json"
 WRONG_VERSION: Final = "build.wrong_version"
 ATTACH_KEPT: Final = "build.attach_kept"
+ATTACH_PROMOTED: Final = "build.attach_promoted"
+BUILD_SUPERSEDED: Final = "build-superseded"
+"""The folder of refs below ``<P>/`` that keeps each whole build a fresh build replaced, ``<V>/<build-commit>``."""
 ATTACH_FAILED: Final = "build.attach_failed"
 ATTACH_STOPPED: Final = "build.attach_stopped"
 SYNC_FAILED: Final = "store.sync_failed"
@@ -295,10 +308,13 @@ def _attach_locked(
         return moved
     if isinstance(checked, str):
         name = build_ref(opened.project_id, job.version_commit)
+        replacing = None
         if _ref_there(store.repo, name):  # judged before any file of this build is installed
-            return _compare(store, opened, job, name, done.planned)
+            replacing = _reused_kept(store, opened, job, done.planned)
+            if replacing is None:
+                return _compare(store, opened, job, name, done.planned)
         try:
-            return _attach_whole(store, opened, job, (checked, done.planned))
+            return _attach_whole(store, opened, job, (checked, done.planned), replacing)
         except _Occupied as occupied:
             return error(LARGE_OCCUPIED, RECEIPT_FILE, str(occupied), subject=job.version)
         except _Changed as changed:
@@ -330,28 +346,77 @@ def _version_moved(opened: Opened, job: Job) -> Finding | None:
 # A whole build
 
 
+def _reused_kept(store: Store, opened: Opened, job: Job, planned: Collection[str]) -> AttachedBuild | None:
+    """The whole build ``builds/<V>`` already names when its receipt lists results it reused from the result cache,
+    which a release never takes (result cache design §5.3), so a fresh build may replace it; else None."""
+    found = attached_build(store, opened.project_id, job.version_commit, planned=planned)
+    return None if isinstance(found, Finding) or not found.receipt.get("reused_results") else found
+
+
 def _attach_whole(
-    store: Store, opened: Opened, job: Job, held: tuple[str, Collection[str]]
+    store: Store,
+    opened: Opened,
+    job: Job,
+    held: tuple[str, Collection[str]],
+    replacing: AttachedBuild | None = None,
 ) -> Attached | Finding:
     """Attach the job's build: ``held`` is the sha256 of the receipt bytes its credit check read and the role of
-    each output it planned."""
+    each output it planned. With ``replacing``, the kept build that reused results, this build replaces it only when
+    it reused none itself (:func:`_promote`); else it is judged against it as any build of a kept version is."""
     repo = store.repo
     tree = _Tree()
     receipt_sha256, planned = held
+    name = build_ref(opened.project_id, job.version_commit)
     with _job_folder(job) as folder:
         receipt = _held_receipt(repo, folder, job, tree, (receipt_sha256, planned))
+        if replacing is not None and receipt.get("reused_results"):
+            return _compare(store, opened, job, name, planned)
         with _large_folder(store, opened.project_id) as large:
             assert large is not None  # made when missing
             for row in receipt["outputs"]:
                 tree.add(repo, row["role"], _output(folder, large, row))
             sync_fd(large)
     commit = _commit(repo, tree, job.version_commit, f"benchhand: build {job.version}\n")
-    name = build_ref(opened.project_id, job.version_commit)
+    if replacing is not None:
+        return _promote(store, opened, job, (name, commit, tree.written, planned), replacing)
     try:
         _publish(store, name, commit, tree.written)
     except pygit2.AlreadyExistsError:
         return _compare(store, opened, job, name, planned)
     return Attached(ATTACHED, name, commit)
+
+
+def _promote(
+    store: Store,
+    opened: Opened,
+    job: Job,
+    built: tuple[str, pygit2.Oid, Sequence[pygit2.Oid], Collection[str]],
+    replacing: AttachedBuild,
+) -> Attached | Finding:
+    """Replace the kept build ``replacing``, which reused results, by this fresh build's commit, so a release can
+    take the version (result cache design §5.3): the prior build is kept first under
+    ``<P>/build-superseded/<V>/<its commit>``, create-only, so nothing that named it loses its objects, then
+    ``builds/<V>`` moves from it to this commit by matching update. No release or approval names the prior
+    build, as neither takes one that reused results. A ref that moved meanwhile is judged as a kept build is; a
+    crash between the two writes leaves the prior build kept under both, and the next fresh build moves on."""
+    name, commit, written, planned = built
+    superseded = f"{REF_ROOT}{opened.project_id}/{BUILD_SUPERSEDED}/{job.version_commit}/{replacing.commit}"
+    try:
+        create_ref(store, superseded, replacing.commit)
+    except pygit2.AlreadyExistsError:
+        if store.repo.references[superseded].target != replacing.commit:
+            return _compare(store, opened, job, name, planned)
+    try:
+        update_ref(store, name, replacing.commit, commit, written=written)
+    except RefMovedError:
+        return _compare(store, opened, job, name, planned)
+    message = (
+        f"{job.version}'s kept build {replacing.commit} reused results from the result cache, so this fresh build "
+        f"replaced it; the prior build is kept as {superseded}"
+    )
+    return Attached(
+        ATTACHED, name, commit, (info(ATTACH_PROMOTED, RECEIPT_FILE, message, subject=job.version),)
+    )
 
 
 @contextlib.contextmanager

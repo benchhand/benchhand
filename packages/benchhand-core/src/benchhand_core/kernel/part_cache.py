@@ -72,7 +72,6 @@ from pathlib import Path
 from typing import Final
 
 from benchhand_contracts import Finding, violations
-from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry, PartCacheOutput
 from benchhand_contracts.models.store.part_cache_process_schema import PartCacheProcess
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
@@ -237,8 +236,6 @@ class KernelResult:
     version_commit: str
     job: str
     findings: Sequence[Finding] = ()
-    analyses: Sequence[AnalysisReport] = ()
-    """The solver report of each load case, for a part whose key document holds the solver's key."""
     process: PartCacheProcess | None = None
     """The measurements the build ran for the part's process plugin, for a part a plugin served, stored as
     ``process.json``."""
@@ -504,8 +501,6 @@ def _entry(key: str, result: KernelResult) -> PartCacheEntry:
         "made_by": {"version_commit": result.version_commit, "job": result.job},
         "at": _now(),
     }
-    if result.analyses:
-        value["analyses"] = [each.model_dump(mode="json", exclude_none=True) for each in result.analyses]
     if result.process is not None:
         value["process_sha256"] = hashlib.sha256(_process_bytes(result.process)).hexdigest()
     try:

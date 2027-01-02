@@ -522,7 +522,6 @@ def test_enabling_drawing_features_cannot_hit_a_features_disabled_entry(tmp_path
         benchhand_version="0.9.0",
         plugin=None,
         planned=(),
-        solver=None,
         sheet=None,
         exporter=None,
     )
@@ -574,7 +573,6 @@ def test_the_same_part_with_80_and_80_point_0_has_two_keys_and_neither_hits_the_
         benchhand_version="0.9.0",
         plugin=None,
         planned=(),
-        solver=None,
         sheet=None,
         exporter=None,
     )

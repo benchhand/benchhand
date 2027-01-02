@@ -40,11 +40,10 @@ file it planned for it (:func:`plugin_roles`), and a hit publishes them at their
 naming the entry as its producer. The entry also holds the measurements the plugin's run made of the part
 (``process.json``, ``StoredWith.process``), and a hit gives them back (``Reused.process``), so the build runs the
 plugin's checks again over a reused part with no kernel (:func:`~benchhand_core.kernel.process_stage.rerun_stage`). A part of the ``sheet`` process has no key, as the build keys no
-``sheet-flatmat`` environment, so its unfolds run in every build. A part with a
-``[[load_case]]`` has a key only when the build has the solver's key (``PartReuse.solver``, M3.17), and its entry
-then holds its solves too: the build stores it once every case has run, with its reports (:func:`stored`), and a hit
-gives them back, so no solver runs for it. Its solves are made from the record the build pinned, so a key whose load
-cases or material aren't that record's gives the part no key (:func:`analysis_unpinned`). So does a key whose part
+``sheet-flatmat`` environment, so its unfolds run in every build. A part's load cases are not in its key
+(``benchhand.part-key/2``): its solves are cached per load case in the result cache
+(:mod:`~benchhand_core.kernel.fea_cache`), never in its entry, so a part with load cases is stored and reused as any
+other. A key whose part
 fields, hints among them, material entry or, with a plugin, machine aren't the ones the build pinned and passes to
 its kernel and plugin (:func:`process_unpinned`): its entry would hold print files of one orientation under the key
 of another.
@@ -82,9 +81,8 @@ from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelName, KernelPartRequest
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
-from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_cache_process_schema import PartCacheProcess
-from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument, PartKeyDocumentV1
 from benchhand_contracts.schema_ids import contract_id
 from pydantic import BaseModel
 
@@ -114,11 +112,14 @@ from benchhand_core.kernel.part_cache import (
 )
 from benchhand_core.kernel.part_key import (
     MANUFACTURE_ROLE,
+    KeptDocument,
     KeyInputs,
+    LegacyKey,
     ModelUnselected,
     ProviderUnkeyed,
     consumed_part,
-    key_document,
+    kept_document,
+    kept_key_document,
     material_entry,
     part_key,
     selected_key_document,
@@ -151,12 +152,11 @@ __all__ = [
     "Reused",
     "Staged",
     "StoredWith",
-    "analysis_unpinned",
     "bound_key",
     "discard_staged",
     "evicted",
     "header_refusal",
-    "image_roles",
+    "legacy_image_roles",
     "launch_mismatch",
     "model_unselected",
     "part_reuse",
@@ -211,11 +211,6 @@ class PartReuse:
     runtimes: Mapping[KernelName, Runtime]
     benchhand_version: str
     environments: Mapping[KernelName, Preflight] = field(default_factory=dict)
-    solver: str | None = None
-    """The environment key of the solver provider and its tools, for a part with load cases, or None."""
-    images: bool = False
-    """Whether the build draws a picture of each load case (M6.8b), so the key of a part with load cases holds their
-    roles and its entry holds the pictures."""
     plugins: Mapping[str, ProcessPlugin] = field(default_factory=dict)
     """The process plugin the build runs for each made part it serves, by part number, from the record it pinned."""
     planned: Sequence[PlannedOutput] = ()
@@ -268,9 +263,9 @@ class PartReuse:
         given = _inputs(
             found,
             self.benchhand_version,
-            (self.solver, self.exporter),
+            self.exporter,
             (self.plugins.get(request.pn), self.planned),
-            (self.images, self.launches),
+            self.launches,
         )
         try:
             keyed = selected_key_document(source, request, given)
@@ -281,11 +276,9 @@ class PartReuse:
 
 @dataclass(frozen=True)
 class StoredWith:
-    """What a part's entry holds besides its kernel outputs: the solver report of each of its load cases, for a part
-    whose key holds the solver's key, and the measurements its process plugin's run made of it, for a part a plugin
-    served."""
+    """What a part's entry holds besides its kernel outputs: the measurements its process plugin's run made of it,
+    for a part a plugin served."""
 
-    analyses: Sequence[AnalysisReport] = ()
     process: PartCacheProcess | None = None
 
 
@@ -306,23 +299,19 @@ class Reused:
 def _inputs(
     found: Runtime,
     benchhand_version: str,
-    providers: tuple[str | None, Runtime | None],
+    exporter: Runtime | None,
     process: tuple[ProcessPlugin | None, Sequence[PlannedOutput]] = (None, ()),
-    drawn: tuple[bool, Mapping[str, str]] = (False, {}),
+    launches: Mapping[str, str] | None = None,
 ) -> KeyInputs:
-    solver, exporter = providers
     plugin, planned = process
-    images, launches = drawn
     return KeyInputs(
         runtime=found,
         benchhand_version=benchhand_version,
         plugin=plugin,
         planned=planned if plugin is not None else (),
-        solver=solver,
         sheet=None,
         exporter=exporter,
-        images=images,
-        launches=launches,
+        launches=launches or {},
     )
 
 
@@ -331,7 +320,6 @@ def part_reuse(
     job: Job,
     keys: EnvironmentKeys | None,
     kernels: Collection[KernelName],
-    solver: str | None = None,
 ) -> tuple[PartReuse | None, list[Finding]]:
     """The build's reuse over the kernels it sends stages to, and ``kernel.reuse_unkeyed`` for each provider whose
     runtime has no key; None when the build reuses nothing at all: no repository store, no accessor or no core
@@ -364,7 +352,6 @@ def part_reuse(
         runtimes,
         version,
         environments,
-        solver,
         inputs=inputs,
         locks=locks,
         launches=launches,
@@ -416,31 +403,6 @@ def model_unselected(found: ModelUnselected) -> Finding:
         "no part-cache key: it is built again and its result isn't stored"
     )
     return info(REUSE_UNKEYED, f"parts/{found.pn}", message, subject=found.pn)
-
-
-def analysis_unpinned(
-    document: PartKeyDocument, part: PartFile | None, material: ProjectMaterial | None
-) -> Finding | None:
-    """The ``kernel.reuse_unkeyed`` of a part with load cases whose key, read from the staged source, holds other
-    load cases or another material than the record the build pinned, ``part`` and its ``materials.toml`` entry
-    ``material``, which its solves are made from: its entry would hold one load's solve under another's key, so
-    nothing is reused or stored for it. None when they agree, or for a part the solver doesn't serve."""
-    if document.solver is None:
-        return None
-    pinned = None if part is None else part.model_dump(mode="json", by_alias=True, exclude_none=True)
-    entry = None if material is None else material.model_dump(mode="json", by_alias=True, exclude_none=True)
-    keyed = document.model_dump(mode="json", by_alias=True, exclude_none=True)
-    if (
-        pinned is not None
-        and all(keyed["part"].get(name) == pinned.get(name) for name in ("load_case", "material"))
-        and keyed.get("material") == entry
-    ):
-        return None
-    message = (
-        f"{document.pn}: its staged part.toml or materials.toml no longer holds the load cases and the material the "
-        "build pinned and solves, so it has no part-cache key: it is built again and its result isn't stored"
-    )
-    return info(REUSE_UNKEYED, f"parts/{document.pn}", message, subject=document.pn)
 
 
 def process_unpinned(
@@ -532,28 +494,32 @@ def _model_bytes(path: Path) -> bytes:
     return data
 
 
-def plugin_roles(document: PartKeyDocument) -> tuple[str, ...]:
+def plugin_roles(document: KeptDocument) -> tuple[str, ...]:
     """The roles of ``document``'s outputs the build's plan gives the part's process plugin, such as
     ``print/<PN>.3mf``: each a path in the build tree, where a reused part's file of it is published."""
     return tuple(role for role in document.outputs if role not in _DESTINATIONS and not is_image_role(role))
 
 
-def image_roles(document: PartKeyDocument) -> tuple[str, ...]:
-    """The roles of ``document``'s outputs that are pictures of the part's load cases, ``analysis/<PN>/<case>.png``:
-    paths in the build tree too, where a reused part's pictures are published."""
+def legacy_image_roles(document: KeptDocument) -> tuple[str, ...]:
+    """The roles of a ``benchhand.part-key/1`` ``document``'s outputs that are pictures of the part's load cases,
+    ``analysis/<PN>/<case>.png``, which its entry gave: paths in the build tree too. None for a ``/2`` document, whose
+    pictures are each load case's result-cache entry's."""
+    if not isinstance(document, PartKeyDocumentV1):
+        return ()
     return tuple(role for role in document.outputs if is_image_role(role))
 
 
-def reused_paths(document: PartKeyDocument) -> dict[str, str] | None:
+def reused_paths(document: KeptDocument) -> dict[str, str] | None:
     """Where a build publishes each file of the reused part of ``document`` below its job directory, by role: each
     kernel role of the document and its build record, in the part's folder of its kernel's stage,
-    ``kernel/<kernel>/parts/<pn>/``, at the file name its request keys, and each of its plugin's roles at that
-    role. None when the document names no such file for a kernel role."""
+    ``kernel/<kernel>/parts/<pn>/``, at the file name its request keys, and each of its plugin's roles, and of a
+    ``benchhand.part-key/1`` document each load case's picture, at that role. None when the document names no such
+    file for a kernel role."""
     outputs = document.request.get("outputs")
     kernel = document.request.get("kernel")
     if not isinstance(outputs, Mapping) or not isinstance(kernel, str):
         return None
-    found: dict[str, str] = {role: role for role in (*plugin_roles(document), *image_roles(document))}
+    found: dict[str, str] = {role: role for role in (*plugin_roles(document), *legacy_image_roles(document))}
     for role in (*document.outputs, RECORD_ROLE):
         if role in found:
             continue
@@ -691,8 +657,7 @@ def stored(  # noqa: PLR0913 - the cache, the entry's four parts and the commit 
     commit: Callable[[], bool] | None = None,
 ) -> Finding | None:
     """Store a built part's verified kernel outputs ``files``, by role, as the entry of ``document``'s key, made by
-    the version commit and job ``made_by``, with what ``also`` holds: the solver report of each of its load cases
-    and the measurements its process plugin's run made of it. Nothing is stored for a part whose files lack a role of its key
+    the version commit and job ``made_by``, with what ``also`` holds: the measurements its process plugin's run made of it. Nothing is stored for a part whose files lack a role of its key
     document or its build record, or whose record doesn't hold for them (:func:`_record_holds`), as no lookup
     would credit it. ``cache.store_failed`` when the store fails."""
     record = files.get(RECORD_ROLE)
@@ -702,9 +667,7 @@ def stored(  # noqa: PLR0913 - the cache, the entry's four parts and the commit 
         return None
     outputs = [CachedOutput(role, Path(files[role].name).name, files[role].data) for role in document.outputs]
     also = also or StoredWith()
-    result = KernelResult(
-        document, outputs, record.data, True, True, *made_by, analyses=also.analyses, process=also.process
-    )
+    result = KernelResult(document, outputs, record.data, True, True, *made_by, process=also.process)
     try:
         outcome = store(cache, result, commit=commit).outcome
     except (OSError, StorageBusyError, ValueError) as failure:
@@ -791,7 +754,7 @@ def _record_holds(data: bytes, document: PartKeyDocument, files: Mapping[str, Ve
     return listed == wanted and len(record.outputs) == len(wanted)
 
 
-def _bound_plugin(recorded: PartKeyDocument) -> tuple[bool, ProcessPlugin | None]:
+def _bound_plugin(recorded: KeptDocument) -> tuple[bool, ProcessPlugin | None]:
     """Whether the process plugin ``recorded`` names is known, and that plugin: none for a document that names
     none, else the one of :data:`BOUND_PLUGINS` with its id and the version it records. Another id or version is
     unknown, so the row binds nothing."""
@@ -806,7 +769,7 @@ def _bound_plugin(recorded: PartKeyDocument) -> tuple[bool, ProcessPlugin | None
     return True, plugin
 
 
-def _bound_exporter(recorded: PartKeyDocument) -> tuple[bool, Runtime | None]:
+def _bound_exporter(recorded: KeptDocument) -> tuple[bool, Runtime | None]:
     """Whether the print exporter ``recorded`` holds is known, and its runtime: none for a document that holds
     none. One that names another provider than :data:`PRINT_KERNEL`'s, which no build exports with, is unknown, so
     the row binds nothing."""
@@ -822,14 +785,15 @@ def bound_key(
     row: Mapping[str, Any],
     inputs: Mapping[str, StagedFile],
     digests: dict[Path, str] | None = None,
-) -> PartKeyDocument | None:
+) -> KeptDocument | None:
     """The key document the receipt part ``row`` is bound to the version's staged ``source`` by, or None when it
-    isn't: its key must be its key document's, and the key document :func:`key_document` gives the part over
-    ``source``, with the bound ``inputs`` and the environment keys the row's document holds, must have that key
-    too. ``digests`` keeps each staged file's sha256 for the next row of one binding pass. No entry, no accessor
-    and no provider is read."""
+    isn't: its key must be its key document's, and the key document :func:`kept_key_document` gives the part over
+    ``source``, of the row's schema, with the bound ``inputs`` and the environment keys the row's document holds,
+    must have that key too. A ``benchhand.part-key/1`` row, which a build made before wrote, binds as 0.3.0 keyed
+    it: its load cases, its solver's key and its pictures included (:class:`LegacyKey`). ``digests`` keeps each
+    staged file's sha256 for the next row of one binding pass. No entry, no accessor and no provider is read."""
     try:
-        recorded = PartKeyDocument.model_validate(row["key_document"])
+        recorded = kept_document(row["key_document"])
         if part_key(recorded) != row["key"]:
             return None
     except (KeyError, TypeError, ValueError):
@@ -857,14 +821,17 @@ def bound_key(
         benchhand_version=recorded.benchhand_version,
         plugin=plugin,
         planned=planned,
-        solver=recorded.solver,
         sheet=recorded.sheet,
         exporter=exporter,
-        images=bool(image_roles(recorded)),
         launches=dict(recorded.launches or {}),
     )
+    legacy = (
+        LegacyKey(recorded.solver, bool(legacy_image_roles(recorded)))
+        if isinstance(recorded, PartKeyDocumentV1)
+        else None
+    )
     try:
-        document = key_document(source, request, given, digests=digests)
+        document = kept_key_document(source, request, given, legacy, digests=digests)
     except ValueError:
         return None
     return document if document is not None and part_key(document) == row["key"] else None

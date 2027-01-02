@@ -1,45 +1,70 @@
 ...@../../classes
 direction: right
 
-"aggregate__store_part_key": {
-  class: aggregate
-  label: "part-key"
-  "store_part_key": {
-    class: document
-    label: "part-key  «document»"
-    shape: sql_table
-    "schema": "const benchhand.part-key/1" { constraint: "req" }
-    "pn": "ProjectPartNumber" { constraint: "req" }
-    "request": "object" { constraint: "req" }
-    "files": "Sha256 by key" { constraint: "req" }
-    "part": "object" { constraint: "req" }
-    "inputs": "PartKeyInput by key" { constraint: "req" }
-    "outputs": "OutputRole[2..32]" { constraint: "req" }
-    "material": "object"
-    "machine": "object"
-    "runtime_key": "Sha256" { constraint: "req" }
-    "solver": "Sha256"
-    "sheet": "Sha256"
-    "exporter": "PartKeyExporter"
-    "launches": "Sha256 by key"
-    "processes": "PluginVersion by key" { constraint: "req" }
-    "benchhand_version": "PluginVersion" { constraint: "req" }
-  }
-  "store_part_key__PartKeyInput": {
-    class: owned
-    label: "PartKeyInput  «type»"
-    shape: sql_table
-    "name": "string" { constraint: "req" }
-    "sha256": "Sha256" { constraint: "req" }
-  }
-  "store_part_key__PartKeyExporter": {
-    class: owned
-    label: "PartKeyExporter  «type»"
-    shape: sql_table
-    "provider": "ProviderName" { constraint: "req" }
-    "key": "Sha256" { constraint: "req" }
-  }
+"store_part_key": {
+  class: document
+  label: "part-key  «document»"
+  shape: sql_table
+  "schema": "const benchhand.part-key/2" { constraint: "req" }
+  "pn": "ProjectPartNumber" { constraint: "req" }
+  "request": "object" { constraint: "req" }
+  "files": "Sha256 by key" { constraint: "req" }
+  "part": "object" { constraint: "req" }
+  "inputs": "PartKeyInput by key" { constraint: "req" }
+  "outputs": "OutputRole[2..32]" { constraint: "req" }
+  "material": "object"
+  "machine": "object"
+  "runtime_key": "Sha256" { constraint: "req" }
+  "sheet": "Sha256"
+  "exporter": "PartKeyExporter"
+  "launches": "Sha256 by key"
+  "processes": "PluginVersion by key" { constraint: "req" }
+  "benchhand_version": "PluginVersion" { constraint: "req" }
+}
+"store_part_key__PartKeyDocumentV1": {
+  class: owned
+  label: "PartKeyDocumentV1  «type»"
+  shape: sql_table
+  "schema": "const benchhand.part-key/1" { constraint: "req" }
+  "pn": "ProjectPartNumber" { constraint: "req" }
+  "request": "object" { constraint: "req" }
+  "files": "Sha256 by key" { constraint: "req" }
+  "part": "object" { constraint: "req" }
+  "inputs": "PartKeyInput by key" { constraint: "req" }
+  "outputs": "OutputRole[2..32]" { constraint: "req" }
+  "material": "object"
+  "machine": "object"
+  "runtime_key": "Sha256" { constraint: "req" }
+  "sheet": "Sha256"
+  "exporter": "PartKeyExporter"
+  "launches": "Sha256 by key"
+  "processes": "PluginVersion by key" { constraint: "req" }
+  "benchhand_version": "PluginVersion" { constraint: "req" }
+  "solver": "Sha256"
+}
+"store_part_key__PartKeyInput": {
+  class: owned
+  label: "PartKeyInput  «type»"
+  shape: sql_table
+  "name": "string" { constraint: "req" }
+  "sha256": "Sha256" { constraint: "req" }
+}
+"store_part_key__PartKeyExporter": {
+  class: owned
+  label: "PartKeyExporter  «type»"
+  shape: sql_table
+  "provider": "ProviderName" { constraint: "req" }
+  "key": "Sha256" { constraint: "req" }
+}
+"stub__store_receipt__KeptPartKeyDocument": {
+  class: stub
+  label: "KeptPartKeyDocument\n(store/receipt)"
+  link: "../receipt/receipt.svg"
 }
 
-"aggregate__store_part_key"."store_part_key"."inputs" -> "aggregate__store_part_key"."store_part_key__PartKeyInput": "inputs [0..1000]" { class: composition }
-"aggregate__store_part_key"."store_part_key"."exporter" -> "aggregate__store_part_key"."store_part_key__PartKeyExporter": "exporter [0..1]" { class: composition }
+"store_part_key" -> "stub__store_receipt__KeptPartKeyDocument": { class: inheritance }
+"store_part_key__PartKeyDocumentV1" -> "stub__store_receipt__KeptPartKeyDocument": { class: inheritance }
+"store_part_key"."inputs" -> "store_part_key__PartKeyInput": "inputs [0..1000]" { class: composition }
+"store_part_key"."exporter" -> "store_part_key__PartKeyExporter": "exporter [0..1]" { class: composition }
+"store_part_key__PartKeyDocumentV1"."inputs" -> "store_part_key__PartKeyInput": "inputs [0..1000]" { class: composition }
+"store_part_key__PartKeyDocumentV1"."exporter" -> "store_part_key__PartKeyExporter": "exporter [0..1]" { class: composition }

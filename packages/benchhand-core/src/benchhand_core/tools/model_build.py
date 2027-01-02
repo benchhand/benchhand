@@ -222,6 +222,7 @@ class _Building:
             sheets=Sheets(kernel),
             plates=Plates(kernel),
             stages=clock,
+            fresh=bool(arguments.fresh),
         )
         try:
             return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
@@ -259,7 +260,7 @@ def _builds_of(opened: Opened, arguments: BuildInput) -> Builds | None:
         return None
     parts = tuple(arguments.parts) if arguments.parts else None
     kernel = None if arguments.kernel is None else arguments.kernel.value
-    return Builds(opened.folder, commit, parts, kernel)
+    return Builds(opened.folder, commit, parts, kernel, bool(arguments.fresh))
 
 
 def _coalesced(arguments: BuildInput, handle: JobHandle) -> Envelope:

@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        `store/receipt.schema.json` moves from 0.5.0 to 0.6.0 (result cache design §8, slice 4; bead `bhn-cxy7r`). The `key_document` of `ReceiptBuiltPart` and `ReceiptReusedPart` is the new `KeptPartKeyDocument` (`store/part-key` 0.4.0): a `benchhand.part-key/2` document, which a build writes from now on, or the `benchhand.part-key/1` document a build made before wrote. The change is additive: the schema refuses nothing 0.5.0 accepted. Migration note: none: a 0.5.0 receipt still validates, and its part rows still bind to the version's source.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `store/receipt.schema.json` moves from 0.4.0 to 0.5.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildReceipt` gains the optional `reused_results`, one `ReceiptReusedResult` for each sweep side, interference pair and load case whose output came from the result cache: its `kind`, `key` and whole `key_document` (`store/result-key`), the `entry` it came from, `result-cache/<kind>/<key>`, the `payload_sha256` the lookup verified and `reused_from`, the version, commit and job that ran it, so the key recomputes from the version's source after the entry is evicted. A release refuses a build whose receipt lists one. `ReceiptOutput`'s `producer` may name a load case's entry, `result-cache/fea/<key>`, for the picture it gave, and its most length grows from 75 to 81; a receipt with such an output requires `reused_results`, holding at least one load case, so a receipt that dropped its list can't read as fresh. No build writes either yet. Migration note: none: a 0.4.0 receipt still validates, and it reused no result.
@@ -66,7 +72,7 @@ namespace Store.Receipt;
 /** Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree) */
 @summary("BuildReceipt")
 @id("${ID_PREFIX}store/receipt.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -200,7 +206,7 @@ model ReceiptBuiltPart {
   key?: Provider.Protocol.Sha256;
 
   /** The part's whole key document, present exactly when key is */
-  key_document?: Store.PartKey.PartKeyDocument;
+  key_document?: KeptPartKeyDocument;
 
   /** The sha256 of the part's build record, the measurements the build consumed */
   measurements_sha256?: Provider.Protocol.Sha256;
@@ -217,7 +223,7 @@ model ReceiptReusedPart {
   key: Provider.Protocol.Sha256;
 
   /** The part's whole key document */
-  key_document: Store.PartKey.PartKeyDocument;
+  key_document: KeptPartKeyDocument;
 
   /** The part-cache entry the part's outputs came from, part-cache/<key> */
   @pattern("^part-cache/[0-9a-f]{64}$")
@@ -228,6 +234,13 @@ model ReceiptReusedPart {
 
   /** The sha256 of the entry's process.json (store/part-cache-process), which the lookup verified: the measurements the part's process plugin's checks ran again over. Absent for a part no plugin serves, and from an entry that holds none */
   process_sha256?: Provider.Protocol.Sha256;
+}
+
+/** A part row's key document in a kept build's receipt: a benchhand.part-key/2 document, or the benchhand.part-key/1 document of a build made before store/part-key 0.4.0, told apart by schema. A receipt keeps either, so a kept build stays readable and its rows bind to the version's source; a part-cache entry holds only the /2 schema, so no lookup matches a /1 key */
+@oneOf
+union KeptPartKeyDocument {
+  Store.PartKey.PartKeyDocument,
+  Store.PartKey.PartKeyDocumentV1,
 }
 
 /** One (check, subject) pair the build expects exactly one result for. The object is closed */
@@ -320,7 +333,7 @@ model BuildRecipe {
     source: "reused",
     key: "8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
     key_document: #{
-      schema: "benchhand.part-key/1",
+      schema: "benchhand.part-key/2",
       pn: "LMP-0004",
       request: #{
         pn: "LMP-0004",
