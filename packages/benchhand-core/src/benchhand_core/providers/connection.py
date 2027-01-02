@@ -393,6 +393,10 @@ class Connection:
             watch=watch,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
+        waiter.queued_at = time.monotonic()
+        waiter.future.add_done_callback(
+            lambda _done: connection_requests.measured(self._manifest.name, waiter)
+        )
         admitted = self._admit(waiter)
         self._arm(waiter)
         if admitted:
@@ -611,6 +615,7 @@ class Connection:
                 stop = self._stopped(entry.waiter) if entry.waiter is not None else None
                 if stop is not None:
                     raise stop  # its deadline passed or its caller cancelled: nothing is sent
+                tried_at = time.monotonic()
                 written = _write_nonblocking(stream, view)
                 if written:
                     entry.request_id = request_id
@@ -618,7 +623,7 @@ class Connection:
                     if entry.waiter is not None:
                         entry.waiter.pending = entry
                         # on the wire, and told before its reply can be read: it is registered under this lock
-                        watch_event(entry.waiter.watch, "sent")
+                        entry.waiter.went_out(tried_at)
                     self._next_id = request_id + 1
                     return view[written:]
             _wait_writable(stream, WRITABLE_POLL_SECONDS)

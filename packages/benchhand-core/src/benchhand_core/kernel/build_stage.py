@@ -425,17 +425,17 @@ def _timed(
     name, hook = asked
     leased, sent, watch = at
     if any(use.name == name and use.started for use in uses):
-        clock.add("provider_start", name, leased, sent - leased)
+        clock.add("provider_start", name, leased, sent - leased, provider=name)
     ended = clock.since_start()
     detail = f"{name} {hook}"
     if watch is None or not watch.waited:
         if watch is None or watch.sent_at is not None:  # one that never went out never ran (bead bhn-uoykc)
-            clock.add("request", detail, sent, ended - sent)
+            clock.add("request", detail, sent, ended - sent, provider=name)
         return
     ran = watch.sent_at
-    clock.add("request_wait", detail, sent, (ended if ran is None else ran) - sent)
+    clock.add("request_wait", detail, sent, (ended if ran is None else ran) - sent, provider=name)
     if ran is not None:
-        clock.add("request", detail, ran, ended - ran)
+        clock.add("request", detail, ran, ended - ran, provider=name)
 
 
 def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:

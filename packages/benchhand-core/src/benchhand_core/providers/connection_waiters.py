@@ -123,6 +123,14 @@ class _Waiter:
     headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
     cap: float | None = None  # the most the send budget may be
     watch: SlotWatch | None = None  # told when the request waits for a slot, and when it takes one
+    queued_at: float = 0.0  # when the call was made, on the monotonic clock, for its metrics
+    sent_at: float | None = None  # when its first byte went out, on the monotonic clock; None while unsent
+
+    def went_out(self, at: float) -> None:
+        """Its first bytes went out at ``at``, on the monotonic clock: the one point it counts as sent, for its
+        metrics (``sent_at``) and for its watch (``SlotWatch.sent``). Runs under the connection's lock."""
+        self.sent_at = at
+        watch_event(self.watch, "sent")
 
 
 @dataclass

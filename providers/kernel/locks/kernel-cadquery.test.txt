@@ -356,6 +356,10 @@ numpy==2.5.5 \
     #   nlopt
     #   numba
     #   scipy
+opentelemetry-api==1.46.2 \
+    --hash=sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16 \
+    --hash=sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e
+    # via benchhand-core
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
     --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
@@ -632,6 +636,7 @@ typing-extensions==4.16.0 \
     #   aiohttp
     #   aiosignal
     #   ezdxf
+    #   opentelemetry-api
     #   pydantic
     #   pydantic-core
     #   referencing

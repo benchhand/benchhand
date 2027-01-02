@@ -8,6 +8,8 @@ __pycache__/
 coverage.xml
 # a shard's JUnit file (`task test-shard`)
 junit-shard-*.xml
+# `task profile`'s runs (tools/profile/profile_workload.py)
+/profile/
 .ruff_cache/
 # mutmut's copy of the core's source and tests (packages/benchhand-core/pyproject.toml, [tool.mutmut])
 packages/benchhand-core/mutants/

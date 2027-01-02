@@ -95,6 +95,7 @@ from benchhand_contracts.models.store.result_key_schema import (
 from benchhand_contracts.schema_ids import contract_id
 from pydantic import BaseModel, ValidationError
 
+from benchhand_core import telemetry
 from benchhand_core.kernel.cache_folder import (
     ENTRY_FILE,
     EVICT_PREFIX,
@@ -185,6 +186,7 @@ _PAYLOADS: Final[Mapping[Kind, type[BaseModel]]] = {
 _REUSABLE_SWEEP: Final = frozenset({"pass", "fail"})
 _WRITE_NEW: Final = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _STORE_FAILURES: Final = (OSError, StorageBusyError)
+telemetry.bound(telemetry.CACHE_KIND, KINDS)
 
 
 @dataclass(frozen=True)
@@ -397,7 +399,18 @@ def _sweep_bound(document: SweepSideKeyDocument, subject: Any) -> bool:
 
 
 def _lookup(cache: ResultCache, document: KeyDocument, admits: Callable[[Hit], bool] | None) -> Hit | Miss:
-    kind, subject = _kind_of(document), _subject(document)
+    """The entry :func:`_found` gives, counted as a hit or a miss of its kind
+    (:func:`~benchhand_core.telemetry.cache_lookup`)."""
+    kind = _kind_of(document)
+    found = _found(cache, document, admits, kind)
+    telemetry.cache_lookup(kind, hit=isinstance(found, Hit))
+    return found
+
+
+def _found(
+    cache: ResultCache, document: KeyDocument, admits: Callable[[Hit], bool] | None, kind: Kind
+) -> Hit | Miss:
+    subject = _subject(document)
     try:
         key = result_key(document)
     except ValueError:

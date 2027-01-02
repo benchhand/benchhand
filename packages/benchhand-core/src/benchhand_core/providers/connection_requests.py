@@ -9,12 +9,14 @@
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from benchhand_provider import contract, framing
 
+from benchhand_core import telemetry
 from benchhand_core.providers import deadlines as timers
 from benchhand_core.providers import negotiation, wire
 from benchhand_core.providers.admission import busy_out_dir
@@ -355,6 +357,20 @@ def _send_request(
     )
     self._transmit(
         lambda request_id: self._request_message(request_id, waiter, self._seconds_left(waiter)), entry
+    )
+
+
+def measured(provider: str, waiter: _Waiter) -> None:
+    """Record the metrics of ``provider``'s hook request ``waiter``, which ended: its wait for a slot and the write
+    lock and for room in the pipe, and its time from its first byte to its end; neither for a request whose first
+    byte never went out (:func:`~benchhand_core.telemetry.provider_request`). ``sent_at`` is set only once
+    ``Connection._start_frame`` wrote that byte."""
+    sent = waiter.sent_at
+    if sent is None:
+        return
+    hook = f"{waiter.request.kind}/{waiter.request.hook_id}"
+    telemetry.provider_request(
+        provider, hook, wait_s=sent - waiter.queued_at, duration_s=time.monotonic() - sent
     )
 
 

@@ -51,7 +51,7 @@ from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import anyio
 import anyio.to_thread
@@ -95,6 +95,9 @@ from benchhand.server.lifecycle import Lifecycle
 from benchhand.server.session import ClientProfile, RootsDiscovery
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
 from benchhand.server.warm import warm_host
+
+if TYPE_CHECKING:
+    from benchhand.metrics import Metrics
 
 __all__ = ["listed_tools", "serve"]
 
@@ -306,10 +309,28 @@ def admitted(edge: Edge) -> Iterator[CallSnapshot]:
             yield CallSnapshot(binding, settings, edge.registry, edge.chain)
 
 
-def _lifecycle(edge: Edge, autosave: ServerAutosave, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002
+def _lifecycle(
+    edge: Edge,
+    autosave: ServerAutosave,
+    exit: Callable[[int], None] | None,  # noqa: A002
+    metering: Metrics | None = None,
+) -> Lifecycle:
     """The shutdown of ``edge``'s server: at the first end signal the job queue closes; at the end of the grace the
-    job service, the autosaver and the provider hosts close, each on a thread of its own (research R11)."""
+    job service, the autosaver and the provider hosts close, each on a thread of its own (research R11). The metrics
+    of ``metering`` are flushed once the job service closed, so the jobs it ended are counted, within what is left of
+    the exit deadline: a last export that doesn't fit it is dropped."""
     runtime = edge.runtime
+
+    def close_metrics() -> None:
+        if metering is not None:
+            metering.shutdown(lifecycle.seconds_left())  # the last export takes no more than the exit leaves
+
+    def close_jobs() -> None:
+        try:
+            if runtime is not None:
+                runtime.jobs.close()
+        finally:
+            close_metrics()
 
     def close_providers() -> None:
         try:
@@ -324,17 +345,18 @@ def _lifecycle(edge: Edge, autosave: ServerAutosave, exit: Callable[[int], None]
         ("autosave", autosave.stop),
         ("provider", close_providers),
     ]
-    if runtime is not None:
-        cleanup.insert(0, ("job service", runtime.jobs.close))
-    return Lifecycle(
+    cleanup.insert(0, ("job service" if runtime is not None else "metrics", close_jobs))
+    lifecycle = Lifecycle(
         bound_value(edge, SHUTDOWN_GRACE),
         cleanup,
         stop_intake=None if runtime is None else runtime.jobs.stop_intake,
         exit=exit,
     )
+    return lifecycle
 
 
-def _bound_root(edge: Edge) -> Path | None:
+def bound_root(edge: Edge) -> Path | None:
+    """The root of the project ``edge``'s session is bound to, or None while none is: where its metrics go."""
     binding = edge.session.binding()
     return None if binding is None else binding.root
 
@@ -347,7 +369,7 @@ def bound_value(edge: Edge, name: str) -> Callable[[], int]:
         if edge.bound_limits is None:
             return edge.limits.values[name].value
         try:
-            return edge.bound_limits.bound(_bound_root(edge)).limits.values[name].value
+            return edge.bound_limits.bound(bound_root(edge)).limits.values[name].value
         except LimitsRefused:
             return edge.limits.values[name].value
 
@@ -361,7 +383,7 @@ def _request_bound(edge: Edge) -> Callable[[], int]:
     limits = edge.bound_limits
     if limits is None:
         return lambda: start
-    return lambda: limits.request_bound(_bound_root(edge))
+    return lambda: limits.request_bound(bound_root(edge))
 
 
 def _warm(edge: Edge) -> None:
@@ -390,7 +412,7 @@ def _new_server(handlers: _Handlers, enabled_flags: Collection[str]) -> Server[A
     return server
 
 
-def serve(  # noqa: PLR0913 - the transport, the process exit and the two switches of benchhand mcp
+def serve(  # noqa: PLR0913 - the transport, the process exit and the two switches and the metrics of benchhand mcp
     edge: Edge,
     *,
     stdin: BinaryIO | None = None,
@@ -398,13 +420,15 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
     exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
     signals: bool = False,
     serve_alongside: bool = False,
+    metering: Metrics | None = None,
 ) -> int:
     """Serve MCP over ``edge`` until the first end signal, shut down as ``benchhand.server.lifecycle`` says, and give
     the exit status, 0 (FR-001, FR-006): on descriptors 0 and 1, which the transport claims, or on ``stdin`` and
     ``stdout`` when given. With ``signals``, SIGTERM, SIGINT and SIGHUP are end signals too (main thread only). With
     ``exit``, ``os._exit`` for ``benchhand mcp``, shutdown ends the process through it and this never returns.
     Diagnostics go to stderr, never stdout (FR-005). With ``serve_alongside``, ``benchhand mcp --serve``, the bound
-    project's serve runs beside the server (:mod:`benchhand.server.alongside`); every serve ends at shutdown."""
+    project's serve runs beside the server (:mod:`benchhand.server.alongside`); every serve ends at shutdown.
+    ``metering`` is the metrics SDK ``benchhand mcp`` set up (:mod:`benchhand.metrics`), flushed at shutdown."""
     bound = _request_bound(edge)
     alongside_bound = alongside(edge, serve=serve_alongside)
     autosave = ServerAutosave(edge.session)
@@ -414,7 +438,7 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
         autosave.sync()  # the drafts of the project the session is bound to (M5.1)
 
     timeout = edge.limits.values[DISCOVERY_TIMEOUT].value  # discovery runs before any project binds
-    lifecycle = _lifecycle(edge, autosave, exit)
+    lifecycle = _lifecycle(edge, autosave, exit, metering)
     lifecycle.start()
     # before the warm-up starts, so no end signal finds the default disposition; the handlers end with the serve
     with lifecycle.signal_handlers() if signals else contextlib.nullcontext():

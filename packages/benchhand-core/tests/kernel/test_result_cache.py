@@ -60,6 +60,7 @@ from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, provider_failure
+from metrics_support import collected, drained, reader
 from pause_support import wait_until_ready
 
 from kernel.field_image_support import caption, field_png
@@ -385,6 +386,8 @@ def test_a_stored_pair_is_found_by_its_sorted_occurrences_and_misses_once_either
     cache: ResultCache,
 ) -> None:
     row = _row(a="shelf", b="arm-upper")  # the kernel may name them in either order
+    reader()
+    drained()
 
     (stored,) = store_pairs(cache, _pair_reply(row), _pairs(), PRODUCED)
     found = lookup_pair(cache, _pair_document())
@@ -394,6 +397,11 @@ def test_a_stored_pair_is_found_by_its_sorted_occurrences_and_misses_once_either
     assert found.payload.model_dump(mode="json", exclude_none=True)["pair"] == row
     moved = _pair_document(b=_placed(EXAMPLES["pair"]["key_document"]["b"], -21.0))
     assert lookup_pair(cache, moved) == Miss()
+    # Each lookup is counted once, by its kind (ADR-0035).
+    assert sorted((point.metric, point.attributes, point.amount) for point in collected()) == [
+        ("benchhand.cache.hits", {"kind": "pair"}, 1),
+        ("benchhand.cache.misses", {"kind": "pair"}, 1),
+    ]
 
 
 def test_a_pair_the_caller_didnt_key_is_never_stored(cache: ResultCache) -> None:

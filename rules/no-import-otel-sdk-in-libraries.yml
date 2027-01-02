@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The libraries record metrics on the OpenTelemetry API only (ADR-0035, bead bhn-rtqgr). The SDK and its exporters
+# belong to the app package, benchhand.metrics, which sets them up for `benchhand mcp`: a library user of the core
+# never gets an exporter it didn't choose, and nothing leaves the machine by default. import-linter sees an external
+# package whole, so this rule holds the line below `opentelemetry`; the import contract keeps every other core module
+# off OpenTelemetry altogether.
+id: no-import-otel-sdk-in-libraries
+language: python
+severity: error
+message: Don't import the OpenTelemetry SDK or an exporter in a library package; record on the API (benchhand_core.telemetry).
+note: benchhand.metrics, in the app package, sets up the SDK and its exporters (ADR-0035).
+files:
+  - packages/benchhand-core/src/**/*.py
+  - packages/benchhand-provider/src/**/*.py
+  - packages/benchhand-contracts/src/**/*.py
+  - packages/benchhand-sdk/src/**/*.py
+  - providers/*/src/**/*.py
+rule:
+  any:
+    - kind: dotted_name
+      regex: ^opentelemetry\.(sdk|exporter)(\.\w+)*$
+      inside:
+        any:
+          - kind: import_statement
+          - kind: aliased_import
+    - kind: dotted_name
+      regex: ^opentelemetry\.(sdk|exporter)(\.\w+)*$
+      inside:
+        kind: import_from_statement
+        field: module_name
+    # `from opentelemetry import sdk`, aliased or grouped:
+    # the module is the root, and the SDK is a name it imports.
+    - kind: import_from_statement
+      all:
+        - has:
+            field: module_name
+            regex: ^opentelemetry$
+        - has:
+            field: name
+            regex: ^(sdk|exporter)\b
+    - kind: call
+      all:
+        - has:
+            field: function
+            regex: ^(importlib\.import_module|import_module|__import__)$
+        - has:
+            field: arguments
+            has:
+              kind: string
+              regex: ^["']opentelemetry\.(sdk|exporter)(\.\w+)*["']$

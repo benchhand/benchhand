@@ -78,6 +78,7 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
+from benchhand_core import telemetry
 from benchhand_core.kernel.cache_folder import (
     DISPLACED_PREFIX,
     ENTRY_FILE,
@@ -158,6 +159,7 @@ _read = read_file
 _abandoned = abandoned
 _published = published
 _remove_at = remove_at
+telemetry.bound(telemetry.CACHE_KIND, ("part",))
 
 
 def _read_as(folder: int, relative: str, sha256: str, size: int | None, cap: int = OUTPUT_CAP) -> bytes:
@@ -296,7 +298,14 @@ def _cross(point: str) -> None:
 
 
 def lookup(cache: PartCache, document: PartKeyDocument) -> Hit | Miss:
-    """The verified entry of ``document``'s key, or a miss. Takes no lock, and raises nothing for what it finds."""
+    """The verified entry of ``document``'s key, or a miss. Takes no lock, and raises nothing for what it finds. Each
+    lookup counts as a ``part`` hit or miss (:func:`~benchhand_core.telemetry.cache_lookup`)."""
+    found = _lookup(cache, document)
+    telemetry.cache_lookup("part", hit=isinstance(found, Hit))
+    return found
+
+
+def _lookup(cache: PartCache, document: PartKeyDocument) -> Hit | Miss:
     try:
         key = part_key(document)
     except ValueError:

@@ -82,6 +82,16 @@ def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     return home
 
 
+@pytest.fixture(autouse=True)
+def no_process_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep ``benchhand mcp``, run in the test's process, from setting the SDK up as the process's meter provider
+    (ADR-0035): the API takes a provider once, so the first test that did would leave every later test of the same
+    worker, such as the core's metric tests, with a reader that records nothing. The metrics tests pass their own
+    environment to :func:`benchhand.metrics.readers_for` and :func:`benchhand.metrics.start`."""
+    monkeypatch.setenv("BENCHHAND_METRICS", "off")
+    monkeypatch.delenv("BENCHHAND_METRICS_OTLP", raising=False)
+
+
 TERMINAL_COLUMNS = 200
 """The width of the help and error panels the tests read."""
 TERMINAL_LINES = 50
