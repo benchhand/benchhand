@@ -62,6 +62,7 @@ from benchhand_provider import (
 from benchhand_flatmat.cancel import cancellable
 from benchhand_flatmat.check import checked_spec, rounded, run_check
 from benchhand_flatmat.kmodel import k_model
+from benchhand_flatmat.probe import probe
 from benchhand_flatmat.readback import OVER_BUDGET, read_back
 from benchhand_flatmat.refusals import invalid
 
@@ -325,3 +326,6 @@ def unfold(params: HookParamsBase, ctx: Context) -> HookResultBase:
     # A new O_EXCL file beside the destination, renamed onto it; described from these bytes, never reopened.
     artifacts = [] if body is None else [ctx.write_artifact(dxf, body, DXF_MEDIA_TYPE, "dxf")]
     return HookResultBase(coverage=coverage_of(output), artifacts=artifacts, output=output)
+
+
+provider.cli("probe")(probe)

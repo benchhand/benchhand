@@ -71,7 +71,12 @@ def inputs_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "slow": _input(steps["zigzag"], check={"material": STEEL, "tooling": TOOLING, "sequence": True}),
     }
     path = folder / "conformance-inputs.json"
-    path.write_text(json.dumps({METHOD: entry}), encoding="utf-8")
+    probe = {
+        "call": {"command": "probe", "args": []},
+        "expect": {"coverage": "pass"},
+        "outside": {"command": "probe", "args": ["--words"]},
+    }
+    path.write_text(json.dumps({METHOD: entry, "cli/run": probe}), encoding="utf-8")
     return path
 
 

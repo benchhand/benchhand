@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/provider.list.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/provider/listing.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand providers arguments, provisional",
+  "description": "Provisional: the arguments of provider.list, which benchhand providers runs. all lists every provider found, those the project doesn't select included; false, the default, lists the selected ones. The payload is ProviderListing",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "all": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "examples": [
+    {},
+    {
+      "all": true
+    }
+  ]
+}

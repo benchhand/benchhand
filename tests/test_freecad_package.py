@@ -144,6 +144,7 @@ def test_the_package_is_mpl_2_0_with_pypi_metadata_python_3_11_and_the_document_
         "document_joints.py",
         "document_readback_job.py",
         "document_scene.py",
+        "probe_job.py",
     ]
     assert (PACKAGE / "LICENSE").read_bytes() == (REPO / "LICENSE").read_bytes()
 
@@ -216,7 +217,8 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
     assert done.stdout.strip() == (
         '{"providers": ["dynamics-mujoco", "freecad", "sheet-flatmat", "solver-calculix", "topopt-scikit", '
         '"kernel-build123d", "kernel-cadquery"], "findings": [], '
-        '"kinds": ["dynamics", "cli", "cad-app", "cad-app", "solver", "cli", "solver", "kernel", "kernel"], '
+        '"kinds": ["dynamics", "cli", "cli", "cad-app", "cad-app", "cli", "solver", "cli", "solver", "cli", '
+        '"kernel", "cli", "kernel", "cli"], '
         '"imported": []}'
     )
 
@@ -410,12 +412,20 @@ def _cli_run(command: str, tmp_path: Path) -> object:
     return run(params, context)
 
 
-def test_the_manifests_probe_entry_dispatches_to_the_stub_which_answers_unknown(tmp_path: Path) -> None:
+def test_the_manifests_probe_entry_dispatches_to_the_probe_which_passes_nothing_it_was_not_handed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-3ed7c: the entry is a probe, not the stub that answered ``isn't built yet`` whatever FreeCAD was there.
+    The host hands it the FreeCAD it selected; called with none, it answers ``unknown`` and names what is missing,
+    never a pass, and it runs no FreeCAD job."""
+    for name in ("FREECADCMD", "BENCHHAND_FREECAD_PLACE", "BENCHHAND_FREECAD_STATUS"):
+        monkeypatch.delenv(name, raising=False)
     (entry,) = load_manifest(MANIFEST).cli or []
     result = _cli_run(entry.name, tmp_path)
     assert result.coverage.status == Status.unknown  # type: ignore[attr-defined]
-    assert result.coverage.reason == "the FreeCAD probe isn't built yet, so nothing was checked"  # type: ignore[attr-defined]
-    assert result.artifacts == []  # type: ignore[attr-defined]
+    assert "didn't hand over the FreeCAD it selected" in result.coverage.reason  # type: ignore[attr-defined]
+    assert "isn't built yet" not in result.coverage.reason  # type: ignore[attr-defined]
+    assert (result.artifacts, result.output) == ([], None)  # type: ignore[attr-defined]
     from benchhand_provider.errors import ProtocolError
 
     with pytest.raises(ProtocolError, match=f"no cli command {entry.name}x"):

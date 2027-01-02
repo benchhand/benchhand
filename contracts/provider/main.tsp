@@ -8,7 +8,9 @@
 import "./cli.tsp";
 import "./environment-record.tsp";
 import "./freecad-job.tsp";
+import "./listing.tsp";
 import "./manifest.tsp";
+import "./probe.tsp";
 import "./protocol.tsp";
 import "./settings.tsp";
 import "./warm-state.tsp";

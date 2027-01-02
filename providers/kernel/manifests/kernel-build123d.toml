@@ -11,7 +11,7 @@
 name = "kernel-build123d"
 version = "0.0.0"
 summary = "Builds, exports and inspects build123d parts on OCP 8.0."
-kinds = ["kernel"]
+kinds = ["kernel", "cli"]
 command = ["python", "-m", "benchhand_kernel"]
 
 [protocol]
@@ -29,6 +29,10 @@ id = "export"
 [[hooks]]
 kind = "kernel"
 id = "inspect"
+
+[[hooks]]
+kind = "cli"
+id = "run"
 
 [environment]
 kind = "uv"
@@ -54,3 +58,8 @@ sha256 = "a49bc114c58be6e6cbae1ca0a9b7b31c1c87a2e669be9c025ab01baf1f30c1b6"
 freecad = false
 chromium = false
 network = false
+
+[[cli]]
+name = "probe"
+summary = "Check build123d, OCP and what the collision, kinematics and print readback need, and that a box builds, exports as STEP and reads back."
+access = "read"

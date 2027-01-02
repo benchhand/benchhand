@@ -20,8 +20,9 @@ module keeps no list of codes.
 
 A provider whose name is a core command's is not mounted (spec 009's rule, FR-053, owns the finding): every name
 ``CORE_COMMANDS`` reserves, registered yet or not, as well as every command and group the app holds. Words after the
-command go to the provider, unknown options included; ``--project``, ``--limit`` and ``--json`` are the CLI's own, and
-``--`` ends them."""
+command go to the provider, unknown options included; ``--project``, ``--limit``, ``--json`` and ``--allow-unsupported``
+are the CLI's own, and ``--`` ends them. ``--allow-unsupported`` lets the host select a FreeCAD the supported list
+doesn't hold, whose results are UNKNOWN (spec 015, FR-009, FR-057)."""
 
 from __future__ import annotations
 
@@ -43,6 +44,18 @@ READ_TOOL = "provider.cli"
 ADMIN_TOOL = "provider.cli_admin"
 TOOLS = {"read": READ_TOOL, "admin": ADMIN_TOOL}
 """The tool each declared access runs under (spec 010, FR-053; spec 011, A-15)."""
+AllowUnsupportedOption = Annotated[
+    bool,
+    typer.Option(
+        "--allow-unsupported",
+        help=(
+            "Run a provider that needs FreeCAD under a FreeCAD the supported list doesn't hold. Its results are "
+            "UNKNOWN, never PASS (spec 015, FR-009)."
+        ),
+    ),
+]
+"""The CLI's own option of every provider command, as ``doctor`` has it: the host's locator may then select an
+``unlisted`` FreeCAD, under which the host makes every verdict UNKNOWN (FR-057)."""
 _SETTINGS: dict[str, Any] = {"ignore_unknown_options": True, "allow_extra_args": True}
 """A provider's words reach it as they are: an option the CLI doesn't know is one of them."""
 
@@ -134,7 +147,7 @@ def command_function(provider: str, entry: MountedCommand) -> Callable[..., None
     """The command function of ``entry`` of ``provider``: it calls the tool of the entry through the chain and prints
     the envelope, whose exit code is the shared table's."""
 
-    def run(
+    def run(  # noqa: PLR0913 - the CLI's own options of a provider command, each a Typer parameter
         ctx: typer.Context,
         args: Annotated[
             list[str] | None,
@@ -143,12 +156,15 @@ def command_function(provider: str, entry: MountedCommand) -> Callable[..., None
         project: ProjectOption = None,
         limit: LimitOption = None,
         json_output: JsonOption = False,
+        allow_unsupported: AllowUnsupportedOption = False,
     ) -> None:
         del limit  # in force through Edge.limits, which main() read before this command ran
         edge = ctx.find_object(Edge)
         if edge is None:
             raise typer.Exit(2)
         edge.check_project_given(project)
+        if allow_unsupported and edge.providers is not None:
+            edge.providers.allow_unsupported_freecad()
         arguments = {"provider": provider, "command": entry.name, "args": list(args or [])}
         envelope = edge.call(entry.tool, json.dumps(arguments).encode())
         raise typer.Exit(

@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 16 | 13 | 49 | 12 | 10 | 72 | 28 |
 
-MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 45 (15 built, 17 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 52 (24 built, 15 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -86,7 +86,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 45 (15 built
 | Capability | Title | Layer | Container | Status | Scope | Owner | Tools | CLI |
 |---|---|---|---|---|---|---|---|---|
 | [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 3 |
-| [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 8 |
+| [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 10 |
 | [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 1 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | built | baseline | `packages/benchhand` | 0 | 1 |
@@ -106,7 +106,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 45 (15 built
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | built | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 1 | 2 |
 | [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | built | baseline | `packages/benchhand-core`, `providers/freecad` | 0 | 1 |
-| [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 0 |
+| [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 2 |
 | [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 0 |
 | [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 5 | 2 |
 | [model-diff](#model-diff) | Version diff | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 1 |
@@ -115,8 +115,8 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 45 (15 built
 | [process-checks](#process-checks) | Process and form checks | providers | `containers.md:checks` | planned | baseline | `providers/checks-process` | 1 | 0 |
 | [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [fits-calculators](#fits-calculators) | Fits and stack-ups | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
-| [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 4 | 1 |
-| [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/kernel`, `providers/freecad` | 9 | 0 |
+| [fea-analysis](#fea-analysis) | Structural analysis | providers | `containers.md:solver` | planned | baseline | `providers/solver-calculix`, `providers/freecad` | 4 | 2 |
+| [motion-analysis](#motion-analysis) | Motion, sweeps and access | providers | `containers.md:collision` | planned | baseline | `packages/benchhand-core`, `providers/kernel`, `providers/freecad` | 9 | 1 |
 | [render-output](#render-output) | Product renders | providers | `containers.md:renderer` | planned | baseline | `providers/render-chromium` | 2 | 0 |
 | [drawings](#drawings) | Part and assembly drawings | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 5 | 0 |
 | [bom](#bom) | Engineering BOM | core | `containers.md:domain` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
@@ -124,7 +124,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 45 (15 built
 | [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | partial | baseline | `providers/freecad`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
-| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | partial | baseline | `providers/flatmat` | 0 | 0 |
+| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | partial | baseline | `providers/flatmat` | 0 | 1 |
 | [standards-parts-data](#standards-parts-data) | Standards and parts data | core | `containers.md:domain` | proposed | deferred | `packages/benchhand-core` | 5 | 2 |
 | [step-import](#step-import) | Supplier STEP import | core | `containers.md:recordOps` | proposed | deferred | `packages/benchhand-core` | 1 | 0 |
 | [product-docs](#product-docs) | Product documents (Typst) | providers | `containers.md:providers` | proposed | deferred | `packages/benchhand-core`, `providers/docs-typst` | 4 | 4 |
@@ -686,6 +686,8 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand recovered list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_list` |
 | `benchhand recovered clear` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear` |
 | `benchhand gc` | [cli-app](#cli-app) | built | P5 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/gc.py#gc` |
+| `benchhand providers` | [cli-app](#cli-app) | built | P4 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/providers.py#providers` |
+| `benchhand completion` | [cli-app](#cli-app) | built | P4 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/completion.py#completion` |
 | `benchhand replay` | [cli-app](#cli-app) | built | P3 | `write.replay` | write | admin | code: `packages/benchhand/src/benchhand/cli/replay.py#replay` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
@@ -693,8 +695,13 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand debug call` | [mcp-server](#mcp-server) | built | P3 | – | write | dev | code: `packages/benchhand/src/benchhand/cli/debug.py#debug_call` |
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
-| `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md#7-cli-d1` |
-| `benchhand solver-calculix probe` | [fea-analysis](#fea-analysis) | planned | P4 | – | read | provider | code: `providers/solver-calculix/src/benchhand_solver_calculix/provider.py#probe` |
+| `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | built | P4 | – | read | provider | code: `providers/freecad/src/benchhand_cad_app_freecad/probe.py#probe` |
+| `benchhand solver-calculix probe` | [fea-analysis](#fea-analysis) | built | P4 | – | read | provider | code: `providers/solver-calculix/src/benchhand_solver_calculix/provider.py#probe` |
+| `benchhand dynamics-mujoco probe` | [motion-analysis](#motion-analysis) | built | P4 | – | read | provider | code: `providers/dynamics-mujoco/src/benchhand_dynamics_mujoco/probe.py#probe` |
+| `benchhand sheet-flatmat probe` | [sheet-metal-unfold](#sheet-metal-unfold) | built | P4 | – | read | provider | code: `providers/flatmat/src/benchhand_flatmat/probe.py#probe` |
+| `benchhand topopt-scikit probe` | [fea-analysis](#fea-analysis) | built | P4 | – | read | provider | code: `providers/topopt-scikit/src/benchhand_topopt_scikit/probe.py#probe` |
+| `benchhand kernel-build123d probe` | [model-build](#model-build) | built | P4 | – | read | provider | code: `providers/kernel/src/benchhand_kernel/probe.py#probe` |
+| `benchhand kernel-cadquery probe` | [model-build](#model-build) | built | P4 | – | read | provider | code: `providers/kernel/src/benchhand_kernel/probe.py#probe` |
 | `benchhand inspect` | [model-inspect](#model-inspect) | proposed | P3 | `model.inspect` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand measure` | [model-inspect](#model-inspect) | proposed | P3 | `model.measure` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
 | `benchhand parts list` | [version-snapshots](#version-snapshots) | proposed | P3 | `version.parts` | read | read-only-adapter | study: `lane8-agentcad.md section 3` |
@@ -1733,7 +1740,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: –
-- CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`, `benchhand recovered list`, `benchhand recovered clear`, `benchhand gc`, `benchhand replay`
+- CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`, `benchhand recovered list`, `benchhand recovered clear`, `benchhand gc`, `benchhand providers`, `benchhand completion`, `benchhand replay`
 - Depends on: –
 - ADRs: ADR-0001
 - Evidence: `packages/benchhand/src/benchhand/cli/app.py`
@@ -1936,7 +1943,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `providers/kernel`
 - Contracts: `provider/protocol.schema.json#/$defs/KernelBuildParams`, `provider/protocol.schema.json#/$defs/KernelBuildResult`
 - MCP tools: `model.build`
-- CLI: –
+- CLI: `benchhand kernel-build123d probe`, `benchhand kernel-cadquery probe`
 - Depends on: [provider-host](#provider-host), [provider-environments](#provider-environments), [version-snapshots](#version-snapshots), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0007, ADR-0013
 - Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest). Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4) that model.build writes its verified outputs into spec 003's staging folder and spec 003's seal moves them, which resolves artifact-placement.
@@ -2076,7 +2083,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `providers/solver-calculix`, `providers/freecad`
 - Contracts: `provider/protocol.schema.json#/$defs/SolverSolveParams`, `provider/protocol.schema.json#/$defs/CadAppFemParams`
 - MCP tools: `fea.case_from_requirement`, `fea.static`, `fea.stop_reaction`, `analysis.topopt`
-- CLI: `benchhand solver-calculix probe`
+- CLI: `benchhand solver-calculix probe`, `benchhand topopt-scikit probe`
 - Depends on: [freecad-runtime](#freecad-runtime), [job-service](#job-service), [model-build](#model-build)
 - ADRs: ADR-0006, ADR-0007
 - Note: CAD-libraries decision D-18: solver-calculix runs gmsh and CalculiX directly as subprocesses, with its own deck writer and result parser, not through FreeCAD FEM. Whether cad-app/fem stays in the protocol is a later contract decision.
@@ -2092,7 +2099,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`, `providers/kernel`, `providers/freecad`
 - Contracts: `provider/protocol.schema.json#/$defs/CollisionSweepParams`, `provider/protocol.schema.json#/$defs/CadAppAssemblyParams`, `record/assembly.schema.json`
 - MCP tools: `motion.pose`, `motion.render`, `motion.plan`, `motion.check`, `motion.sweep`, `motion.spot_check`, `motion.access`, `motion.play`, `motion.simulate`
-- CLI: –
+- CLI: `benchhand dynamics-mujoco probe`
 - Depends on: [model-build](#model-build), [job-service](#job-service), [provider-host](#provider-host)
 - ADRs: ADR-0006, ADR-0007
 - Source: plan: `docs/design-plan.md#steps-phased`
@@ -2416,7 +2423,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `providers/flatmat`
 - Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`, `provider/protocol.schema.json#/$defs/CadAppUnfoldInput`, `provider/protocol.schema.json#/$defs/CadAppUnfoldOutput`
 - MCP tools: –
-- CLI: –
+- CLI: `benchhand sheet-flatmat probe`
 - Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
 - Evidence: `providers/flatmat/src/benchhand_flatmat/provider.py`, `packages/benchhand-core/src/benchhand_core/providers/unfold.py`, `providers/flatmat/tests/test_check.py`

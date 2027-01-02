@@ -60,6 +60,8 @@ def solved() -> dict[str, Any]:
         "prefix": sys.prefix,
         "files": os.environ.get("BENCHHAND_PROVIDER_FILES"),
         "freecadcmd": os.environ.get("FREECADCMD"),
+        "freecad_place": os.environ.get("BENCHHAND_FREECAD_PLACE"),
+        "freecad_status": os.environ.get("BENCHHAND_FREECAD_STATUS"),
         "env_key": os.environ.get("BENCHHAND_ENV_KEY"),
     }
     return {"coverage": {"status": "pass"}, "artifacts": [], "output": output}

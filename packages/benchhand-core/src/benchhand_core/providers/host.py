@@ -130,9 +130,13 @@ from benchhand_core.providers.environments.entry import (
 )
 from benchhand_core.providers.environments.freecad import (
     FREECAD_ENVIRONMENT_VARIABLE,
+    FREECAD_PLACE_VARIABLE,
+    FREECAD_STATUS_VARIABLE,
     FREECAD_VARIABLE,
+    FREECAD_VERSION_VARIABLE,
     FreeCADInterpreter,
     FreeCADNotFound,
+    FreeCADPresence,
     FreeCADPython,
     is_listed,
 )
@@ -778,6 +782,23 @@ class ProviderHost:
             return f"the FreeCAD found, {version}, is {selected.status or 'unlisted'}, not a supported one"
         return None
 
+    def allow_unsupported_freecad(self) -> None:
+        """Let a launch from now on select a FreeCAD the supported list doesn't hold (spec 015, FR-009, FR-057), as
+        ``--allow-unsupported`` asks: the locator then selects an ``unlisted`` one, and every verdict of a process
+        under it is UNKNOWN (``calls.under_selection``), never PASS. It changes only the host's own locator; a locator a
+        caller handed in is left as it is."""
+        from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
+
+        with self._lock:
+            if isinstance(self._freecad, FreeCADLocator):
+                self._freecad.allow_unsupported = True
+
+    def freecad_present(self) -> bool | None:
+        """Whether a FreeCAD executable is there at all, asked without running one (``FreeCADPresence``): False
+        when a launch's lookup would find none, True when it would find a candidate whose version only a launch
+        reads, and None when the locator can't say without running it. Starts, runs and downloads nothing."""
+        return self._freecad.present() if isinstance(self._freecad, FreeCADPresence) else None
+
     def record_uses(self, call_id: str, uses: Sequence[ProviderUse]) -> None:
         """Keep the providers the call ``call_id`` used, for the provenance step to stamp (FR-066)."""
         self._uses.record(call_id, uses)
@@ -1293,6 +1314,12 @@ def _freecad_launch(provider: DiscoveredProvider, preparation: _Preparation) -> 
         return provider_failure(EXTERNAL_MISSING, found.reason, detail={"fix": found.fix})
     interpreter = str(found.path)
     variables = {FREECAD_VARIABLE: interpreter}
+    if found.place is not None:
+        variables[FREECAD_PLACE_VARIABLE] = found.place
+    if found.status is not None:
+        variables[FREECAD_STATUS_VARIABLE] = found.status
+    if found.version is not None:
+        variables[FREECAD_VERSION_VARIABLE] = found.version
     built = _freecad_built(provider, preparation, found)
     if isinstance(built, ProviderFailure):
         return built

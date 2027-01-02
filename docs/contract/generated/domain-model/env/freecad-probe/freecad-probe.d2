@@ -10,7 +10,9 @@ direction: right
   "found_via": "FreecadLookupSource = environment|managed|path|macos-app|ap…" { constraint: "req" }
   "version": "FreecadVersionNumber"
   "version_status": "FreecadListedStatus = supported|deprecated|unlisted" { constraint: "req" }
+  "python": "string"
   "modules": "boolean by key"
+  "round_trip": "boolean"
   "facts": "DoctorFact[]" { constraint: "req" }
   "fix": "string"
 }
