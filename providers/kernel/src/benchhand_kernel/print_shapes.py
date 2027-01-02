@@ -32,6 +32,13 @@ each triangle of the file goes with the face of the reference triangle whose cen
 point of the file, and a triangle of another face's would stand for none, so the shell can't be judged, unless a point
 surely beyond reach fails it.
 
+The reach allows the reference its own deflection, ``d / 2``, and no more. Where it may lie farther from its surface,
+as a free-form face's interior meshed at ``d`` does (``readback.excess_mm``), a shell that needs no face measured on the
+B-rep still compares to the reference, but a point credits only when it lies within reach by that excess too. A point
+of the file within reach, but not by that much more, is credited only by OCCT's distance to the trimmed B-rep face of
+its nearest triangle, and a sample of the reference there is moved onto its trimmed face and measured again. Without
+it, a coarse reference that sags toward a dented file could pass what a finer one fails.
+
 The export's own mesh of the STEP misses its deflection on such a fillet too, by up to four times it. A file is that
 mesh to the files' precision, so ``print_readback.vouched`` holds the mesh, unrounded, to the bare reach at the same
 points, and ``print_bound`` holds it to the shell at every point, both ways (bhn-iradr): a shell where it fails, or
@@ -87,13 +94,16 @@ class Reference:
     distances are taken to the face itself. Where there is one, ``faces`` holds every B-rep face, trimmed, by its
     group, and ``errors`` how far each group of the mesh lies from its face's surface as measured
     (``readback.face_deviations``): 0 for a face in ``exact``, infinite for one that couldn't be measured. The errors
-    only bound how near the shell a point may lie; how far it may lie is measured on ``faces``."""
+    only bound how near the shell a point may lie; how far it may lie is measured on ``faces``. ``excess_mm`` is how
+    far the mesh may lie from its surface past its own deflection (``readback.excess_mm``); where it is more than 0,
+    ``faces`` is held too, and a point within reach of the mesh by less than it is measured on them."""
 
     mesh: glb.FaceMesh | None
     doubt: str | None
     exact: tuple[tuple[int, Any], ...] = ()
     errors: tuple[float, ...] = ()
     faces: tuple[Any, ...] = ()
+    excess_mm: float = 0.0
 
 
 def _errors(measured: Sequence[tuple[float, int, str]], groups: int, far: Sequence[int]) -> tuple[float, ...]:
@@ -126,8 +136,10 @@ def _reference(shell: Any, deflection_mm: float) -> Reference:
             f"the reference mesh lies beyond its {budget:.4f} mm budget from {len(far)} faces, past the "
             f"{MAX_EXACT_FACES} the readback measures on the B-rep",
         )
+    excess = readback.excess_mm(copy, measured, readback.REFERENCE_FACTOR * deflection_mm)
     if not far:
-        return Reference(found, None)
+        shapes = tuple(glb.sub_shapes(copy, "Face")) if excess > 0 else ()
+        return Reference(found, None, faces=shapes, excess_mm=excess)
     faces = sum(1 for start, end in found.groups if end > start)
     if faces > MAX_POINTS:
         return Reference(
@@ -142,6 +154,7 @@ def _reference(shell: Any, deflection_mm: float) -> Reference:
         tuple((number, shapes[number]) for number in far),
         _errors(measured, len(found.groups), far),
         tuple(shapes),
+        excess,
     )
 
 
@@ -183,16 +196,6 @@ def _spread(points: Any, triangles: Any, groups: Sequence[tuple[int, int]]) -> A
     return points[triangles[_chosen(groups)]].mean(axis=1)
 
 
-def _owners(groups: Sequence[tuple[int, int]], count: int) -> Any:
-    """The group of each of ``count`` triangles."""
-    import numpy as np  # noqa: PLC0415
-
-    owner = np.full(count, -1, dtype=np.int64)
-    for number, (start, end) in enumerate(groups):
-        owner[start:end] = number
-    return owner
-
-
 def _by_face(reference: glb.FaceMesh, piece: glb.FaceMesh) -> tuple[Any, str | None]:
     """The piece's triangles sampled at each face of the reference. Each triangle of the piece goes with the face of
     the reference triangle whose centre is nearest its own, and ``_chosen`` spreads ``MAX_POINTS / CORNERED`` over
@@ -201,7 +204,7 @@ def _by_face(reference: glb.FaceMesh, piece: glb.FaceMesh) -> tuple[Any, str | N
     import numpy as np  # noqa: PLC0415
     from scipy.spatial import cKDTree  # noqa: PLC0415
 
-    owner = _owners(reference.groups, len(reference.triangles))
+    owner = readback.owners(reference.groups, len(reference.triangles))
     centres = reference.points[reference.triangles].mean(axis=1)
     own = piece.points[piece.triangles].mean(axis=1)
     face = owner[cKDTree(centres).query(own)[1]]
@@ -230,19 +233,11 @@ def _cornered(piece: glb.FaceMesh, chosen: Any) -> Any:
     return np.concatenate([corners.mean(axis=1), corners.reshape(-1, 3)])
 
 
-def _vertex(point: Any) -> Any:
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex  # noqa: PLC0415
-    from OCP.gp import gp_Pnt  # noqa: PLC0415
-
-    return BRepBuilderAPI_MakeVertex(gp_Pnt(*[float(each) for each in point])).Vertex()
-
-
-def _extrema(point: Any, face: Any) -> Any:
-    """OCCT's distance from ``point`` to the B-rep ``face``; ``NotCompared`` when it finds none."""
-    from OCP.BRepExtrema import BRepExtrema_DistShapeShape  # noqa: PLC0415
-
-    found = BRepExtrema_DistShapeShape(_vertex(point), face)
-    if not found.IsDone() or found.NbSolution() < 1:
+def _extrema(point: Any, face: Any) -> tuple[float, Any]:
+    """OCCT's distance from ``point`` to the B-rep ``face``, and the point of the face nearest it
+    (``readback.on_face``); ``NotCompared`` when it finds none."""
+    found = readback.on_face(point, face)
+    if found is None:
         raise NotCompared("the distance to a face of the STEP's shell can't be measured")
     return found
 
@@ -251,15 +246,7 @@ def _to_faces(points: Any, faces: Sequence[Any]) -> Any:
     """The distance from each of ``points``, in the part's frame, to each of the B-rep ``faces``: a row a point."""
     import numpy as np  # noqa: PLC0415
 
-    return np.array([[_extrema(point, face).Value() for face in faces] for point in points], dtype=float)
-
-
-def _onto(point: Any, face: Any) -> Any:
-    """The point of the B-rep ``face`` nearest ``point``, both in the part's frame."""
-    import numpy as np  # noqa: PLC0415
-
-    found = _extrema(point, face).PointOnShape2(1)
-    return np.array([found.X(), found.Y(), found.Z()])
+    return np.array([[_extrema(point, face)[0] for face in faces] for point in points], dtype=float)
 
 
 @dataclass(frozen=True)
@@ -286,13 +273,21 @@ class _Measured:
 def _work(pair: Pair) -> int:
     """The point-by-triangle distances the pair's comparison takes at most, each OCCT distance as ``OCCT_WORK``, and
     one for each triangle sorted to a face. On a shell measured on the B-rep, each point of the piece takes one OCCT
-    distance to the face it is nearest and one to each face in ``exact``, and each of the reference's one."""
+    distance to the face it is nearest and one to each face in ``exact``, and each of the reference's one. On one
+    whose reference may lie past its deflection (``excess_mm``), each sample may take one OCCT distance, and each of
+    the reference's a second distance to the piece."""
     if pair.reference.mesh is None:
         return 0
     triangles = len(pair.reference.mesh.triangles)
     corners = len(pair.corners)
     if not pair.reference.exact:
-        return min(MAX_POINTS, triangles) * corners + min(MAX_POINTS, corners) * triangles
+        plain = min(MAX_POINTS, triangles) * corners + min(MAX_POINTS, corners) * triangles
+        if not pair.reference.excess_mm > 0:
+            return plain
+        # each sample within reach only by the reference's error: one OCCT distance, and a side's moved again
+        return (
+            plain + OCCT_WORK * (min(MAX_POINTS, corners) + min(MAX_POINTS, triangles)) + MAX_POINTS * corners
+        )
     points = (1 + CORNERED) * min(MAX_POINTS, corners)
     queries = points * (1 + len(pair.reference.exact)) + min(MAX_POINTS, triangles)
     return (
@@ -322,7 +317,7 @@ def _held(points: Any, pair: Pair, reference: glb.FaceMesh) -> tuple[Any, Any]:
     import numpy as np  # noqa: PLC0415
 
     errors = np.array(pair.reference.errors, dtype=float)
-    owner = _owners(reference.groups, len(reference.triangles))
+    owner = readback.owners(reference.groups, len(reference.triangles))
     kept = np.flatnonzero(~np.isin(owner, [number for number, _ in pair.reference.exact]))
     found, which = readback.closest(
         points, glb.FaceMesh(reference.points, reference.triangles[kept], [], 0.0)
@@ -332,6 +327,22 @@ def _held(points: Any, pair: Pair, reference: glb.FaceMesh) -> tuple[Any, Any]:
     face[near] = owner[kept][which[near]]
     worst = float(errors[np.unique(owner[kept])].max()) if len(kept) else math.inf
     return face, np.where(np.isfinite(found), found - worst, found)
+
+
+def _forward_mesh(pair: Pair, reference: glb.FaceMesh, spread: Any, reach: float) -> _Measured:
+    """The ``spread`` points against a reference that stands for its shell: the distance to its triangles bounds how
+    near a point lies, and that distance plus the reference's ``excess_mm`` how far. A point within ``reach`` by the
+    first but not the second is credited only by OCCT's distance to the trimmed B-rep face of its nearest triangle."""
+    import numpy as np  # noqa: PLC0415
+
+    found, which = readback.closest(spread, reference)
+    upper = found + pair.reference.excess_mm
+    owner = readback.owners(reference.groups, len(reference.triangles))
+    shifted = spread + np.array(pair.shell.low)
+    for index in np.flatnonzero((found <= reach) & ~(upper <= reach)):
+        away = _extrema(shifted[index], pair.reference.faces[owner[which[index]]])[0]
+        upper[index] = min(float(upper[index]), away)
+    return _Measured(float(upper.max()), float(found.max()))
 
 
 def _forward(pair: Pair, reference: glb.FaceMesh, piece: glb.FaceMesh, reach: float) -> _Measured:
@@ -346,15 +357,14 @@ def _forward(pair: Pair, reference: glb.FaceMesh, piece: glb.FaceMesh, reach: fl
 
     spread = _spread(piece.points, piece.triangles, piece.groups)
     if not pair.reference.exact:
-        away = readback.farthest(spread, reference)
-        return _Measured(away, away)
+        return _forward_mesh(pair, reference, spread, reach)
     chosen, unsampled = _by_face(reference, piece)
     points = np.concatenate([spread, _cornered(piece, chosen)])
     face, lower = _held(points, pair, reference)
     shifted = points + np.array(pair.shell.low)
     upper = np.full(len(points), np.inf)
     for index in np.flatnonzero(face >= 0):
-        upper[index] = _extrema(shifted[index], pair.reference.faces[face[index]]).Value()
+        upper[index] = _extrema(shifted[index], pair.reference.faces[face[index]])[0]
     far = ~(upper <= reach)
     if far.any():
         nearest = _to_faces(shifted[far], [each for _, each in pair.reference.exact]).min(axis=1)
@@ -363,21 +373,27 @@ def _forward(pair: Pair, reference: glb.FaceMesh, piece: glb.FaceMesh, reach: fl
     return _Measured(float(upper.max()), float(np.minimum(lower, upper).max()), unsampled)
 
 
-def _reverse(pair: Pair, reference: glb.FaceMesh, piece: glb.FaceMesh) -> _Measured:
+def _reverse(pair: Pair, reference: glb.FaceMesh, piece: glb.FaceMesh, reach: float) -> _Measured:
     """The shell's sample points against the piece: the centres of the reference's triangles ``_chosen`` picks, one
     a face at least. On a shell measured on the B-rep, each point is moved onto its trimmed B-rep face first, so
-    each is a point of the shell, and its distance is the bound both ways."""
+    each is a point of the shell, and its distance is the bound both ways. Elsewhere a point within ``reach`` of the
+    piece by less than the reference's ``excess_mm`` is moved so and measured again; the others are bounded by their
+    distance plus that error."""
     import numpy as np  # noqa: PLC0415
 
     chosen = _chosen(reference.groups)
     points = reference.points[reference.triangles[chosen]].mean(axis=1)
-    if not pair.reference.exact:
-        away = readback.farthest(points, piece)
-        return _Measured(away, away)
-    group = _owners(reference.groups, len(reference.triangles))[chosen]
+    group = readback.owners(reference.groups, len(reference.triangles))[chosen]
     low = np.array(pair.shell.low)
+    if not pair.reference.exact:
+        found = readback.nearest(points, piece)
+        upper = found + pair.reference.excess_mm
+        for index in np.flatnonzero((found <= reach) & ~(upper <= reach)):
+            moved = _extrema(points[index] + low, pair.reference.faces[group[index]])[1] - low
+            found[index] = upper[index] = readback.nearest(moved[None, :], piece)[0]
+        return _Measured(float(upper.max()), float(found.max()))
     for index, number in enumerate(group.tolist()):
-        points[index] = _onto(points[index] + low, pair.reference.faces[number]) - low
+        points[index] = _extrema(points[index] + low, pair.reference.faces[number])[1] - low
     away = readback.farthest(points, piece)
     return _Measured(away, away)
 
@@ -392,7 +408,7 @@ def _apart(pair: Pair, deflection_mm: float, slack: bool) -> str | None:
     forward = _forward(pair, reference, piece, reach)
     if not forward.lower <= reach:  # a NaN is never within it
         return f"a point of it lies {forward.lower:.3f} mm from the STEP's shell of {shell}, beyond {reach:.3f} mm"
-    reverse = _reverse(pair, reference, piece)
+    reverse = _reverse(pair, reference, piece, reach)
     if not reverse.lower <= reach:
         return f"a point of the STEP's shell of {shell} lies {reverse.lower:.3f} mm from it, beyond {reach:.3f} mm"
     if forward.unsampled is not None:

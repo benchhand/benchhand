@@ -32,7 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_kernel import glb
+from benchhand_kernel import glb, measure
 
 Vertex = tuple[float, float, float]
 
@@ -42,9 +42,6 @@ QUANTUM_FLOOR_MM = 2e-6
 """Two roundings to six decimals: the export's corners and the 3MF's numbers."""
 FLOAT32_SHARE = 2.0**-23
 """One unit in the last place of a 32-bit float, as a share of its value: the STL's and lib3mf's corners."""
-VOLUME_EPS = 1e-6
-"""The relative error OCCT's adaptive integration holds a shell's volume and centre to. Its default, a fixed Gauss
-rule per face, misses a long helical face's volume: a 68 mm tap's by 250 mm3 of 59,200 (bead bhn-36kjh)."""
 
 
 @dataclass(frozen=True)
@@ -88,7 +85,7 @@ def _step_body(shell: Any) -> Body:
     from OCP.GProp import GProp_GProps  # noqa: PLC0415
 
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shell, props, VOLUME_EPS)
+    BRepGProp.VolumeProperties_s(shell, props, measure.VOLUME_EPS)
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(
         shell, box, False, False

@@ -165,6 +165,22 @@ def shape_map() -> Any:
         return IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher()
 
 
+def shape_list(shapes: Sequence[Any]) -> Any:
+    """A new list of ``shapes``, for a Boolean's arguments or tools: OCP 7.9 names it in ``TopTools``, OCP 8 in
+    ``collections``."""
+    try:
+        from OCP.TopTools import TopTools_ListOfShape  # type: ignore[attr-defined]  # noqa: PLC0415
+
+        found = TopTools_ListOfShape()
+    except ImportError:
+        from OCP.collections import List_TopoDS_Shape  # type: ignore[attr-defined]  # noqa: PLC0415
+
+        found = List_TopoDS_Shape()
+    for shape in shapes:
+        found.Append(shape)
+    return found
+
+
 def _sub_shapes(shape: Any, kind: Any) -> Any:
     from OCP.TopExp import TopExp  # noqa: PLC0415
 
@@ -249,14 +265,21 @@ def solid_measures(shape: Any) -> tuple[SolidMeasure, ...]:
     return tuple(SolidMeasure(geometry_bounds_of(solid), pose_of(solid)) for solid in solids)
 
 
+VOLUME_EPS = 1e-6
+"""The relative error OCCT's adaptive integration holds a shape's volume, centre and inertia to. Its default, a fixed
+Gauss rule per face, misses a long helical face's volume: a 68 mm tap's by 250 mm3 of 59,200, 0.4 % (beads bhn-36kjh,
+bhn-skv2p)."""
+
+
 def mass_of(shape: Any) -> Mass:
     """The volume of ``shape``, its centre of mass and its inertia about that centre at unit density, from one OCCT
-    pass (``GProp_GProps.MatrixOfInertia``, about the centre of mass along the shape's axes)."""
+    pass (``GProp_GProps.MatrixOfInertia``, about the centre of mass along the shape's axes), integrated to
+    ``VOLUME_EPS``."""
     from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
     from OCP.GProp import GProp_GProps  # noqa: PLC0415
 
     properties = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, properties)
+    BRepGProp.VolumeProperties_s(shape, properties, VOLUME_EPS)
     centre = properties.CentreOfMass()
     matrix = properties.MatrixOfInertia()
     xx, yy, zz, xy, xz, yz = (
@@ -434,14 +457,27 @@ class Overlap:
         return found
 
 
+OVERLAP_FUZZY_MM = 1e-4
+"""The fuzzy value of the Boolean ``overlap`` takes: faces of the two shapes within it of each other are one. A
+modelled thread's helical face that lies on its tap's, as a rod's in its tapped block, took OCCT's exact Boolean 443 s
+to find they only touch, and 24 s with this (bead bhn-7i2ds); 1e-5 mm didn't speed it. An overlap thinner than 0.1 um
+is no interference a part can have."""
+
+
 def overlap(one: Any, other: Any) -> Overlap:
-    """The overlap of two shapes, as :func:`overlap_components` gives it, with the Boolean's history."""
+    """The overlap of two shapes, as :func:`overlap_components` gives it, with the Boolean's history. The Boolean is
+    fuzzy by ``OVERLAP_FUZZY_MM``, and leaves both shapes as they were: a shape is overlapped with the next."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
 
     if box(one).IsOut(box(other)):
         return Overlap([])
-    common = BRepAlgoAPI_Common(one, other)
+    common = BRepAlgoAPI_Common()
+    common.SetArguments(shape_list([one]))
+    common.SetTools(shape_list([other]))
+    common.SetFuzzyValue(OVERLAP_FUZZY_MM)
+    common.SetNonDestructive(True)  # a fuzzy Boolean grows its arguments' tolerances in place otherwise
+    common.Build()
     if not common.IsDone():
         raise MeasureError("OCCT couldn't intersect the two shapes")
     solids = _sub_shapes(common.Shape(), TopAbs_SOLID)

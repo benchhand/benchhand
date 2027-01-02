@@ -619,7 +619,7 @@ def _readings(
 class _Scene:
     """The occurrences of an interference request, each placed once with its bounding box, and the collision model
     that orders the pairs whose boxes meet, nearest first (design-v8.7 §6, C-02). The order never decides a result:
-    a pair whose boxes are apart has no overlap, and every other pair gets the exact Boolean."""
+    a pair whose boxes are apart has no overlap, and every other pair gets the Boolean (``measure.overlap``)."""
 
     def __init__(self, request: KernelInterferenceInput, work: Work) -> None:
         self.parts = Parts(request.geometry, work)

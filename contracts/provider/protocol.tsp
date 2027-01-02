@@ -49,10 +49,10 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
-      version: "2.38.0",
+      version: "2.39.0",
       note: """
-        `provider/protocol.schema.json` 2.38.0 gives `KernelInspectPartsInput` the optional `strict_boolean` (bead `bhn-zoiar`): `false` skips OCCT's strict Boolean argument check, so each part's `strict_boolean` is `not_run` and the coverage reason says the request didn't ask for it. The host's FDM process checks and plate layout read only the bounds of `inspect`, and send `false`: the check's self-intersection mode takes many minutes on a part with a modelled thread. `KernelStrictBooleanStatus` says `not_run` also means a check that wasn't asked for. No other shape changes; the wire protocol stays 1.
-        Migration note: a request that 2.37.0 accepted still validates and means what it did, as an omitted `strict_boolean` is `true`. A kernel provider that predates it would drop the field, as a receiver drops a field its schema doesn't define (section 9), and run the check: the reply is the same shape, only slower.
+        `provider/protocol.schema.json` 2.39.0 gives `KernelInspectPartsInput` the optional `strict_boolean` (bead `bhn-zoiar`): `false` skips OCCT's strict Boolean argument check, so each part's `strict_boolean` is `not_run` and the coverage reason says the request didn't ask for it. The host's FDM process checks and plate layout read only the bounds of `inspect`, and send `false`: the check's self-intersection mode takes many minutes on a part with a modelled thread. `KernelStrictBooleanStatus` says `not_run` also means a check that wasn't asked for. No other shape changes; the wire protocol stays 1.
+        Migration note: a request that 2.38.0 accepted still validates and means what it did, as an omitted `strict_boolean` is `true`. A kernel provider that predates it would drop the field, as a receiver drops a field its schema doesn't define (section 9), and run the check: the reply is the same shape, only slower.
         """,
     },
     #{
@@ -392,7 +392,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.38.0")
+@extension("x-version", "2.39.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
