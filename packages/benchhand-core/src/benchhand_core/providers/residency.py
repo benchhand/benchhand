@@ -180,6 +180,7 @@ class ProviderLease:
         reply_headroom: float | None = None,
         budget_cap: float | None = None,
         watch: SlotWatch | None = None,
+        stopped: Callable[[], bool] | None = None,
     ) -> LeasedCall:
         """Send the hook `method` (`<kind>/<id>`) with `params`. The call is complete already, UNKNOWN with its
         failure, when the lease was released or holds none, the hook isn't declared or the request is refused
@@ -190,7 +191,8 @@ class ProviderLease:
         host writes the seconds left on its deadline, which started at this call, so a slot wait has taken its
         share, less the headroom and at most `budget_cap`, into it as `input.budget_s`. A request with no more than
         the headroom left isn't sent: the call ends UNKNOWN with `provider-timeout` and its slot goes on. `watch`
-        hears the request's wait for a slot (`Connection.call`)."""
+        hears the request's wait for a slot, and `stopped`, the caller's stop flag, keeps it from going out once it
+        reads true (`Connection.call`)."""
         kind, _, hook_id = method.partition("/")
         request = HookRequest(kind, hook_id, params)
         with self._lock:
@@ -211,6 +213,7 @@ class ProviderLease:
                 reply_headroom=reply_headroom,
                 budget_cap=budget_cap,
                 watch=watch,
+                stopped=stopped,
             ),
             started=started,
         )

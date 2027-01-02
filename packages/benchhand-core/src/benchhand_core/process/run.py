@@ -39,7 +39,7 @@ import os
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -66,6 +66,7 @@ __all__ = [
     "BuildContext",
     "DispatchPlan",
     "ProcessRun",
+    "Runner",
     "planned_outputs",
     "plugin_outputs",
     "run_processes",
@@ -79,6 +80,9 @@ Measure = Callable[[Part, Sequence[MeasureRequest]], PartMeasurements]
 Produce = Callable[[Part, OutputRequest], bytes | Finding]
 Publish = Callable[[str, bytes], Finding | None]
 """How a caller publishes one output's bytes at its role: None once they are published, else the refusal."""
+Runner = Callable[[Sequence[Callable[[], None]]], None]
+"""How a caller runs the parts' work: every piece, each once, raising the failure of the first one in order that
+failed."""
 
 
 @dataclass(frozen=True)
@@ -374,7 +378,26 @@ def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
     into.parts[plugin.id].append(part)
 
 
-def run_processes(  # noqa: PLR0913 - the run's five inputs, then the one way to publish by keyword
+def _in_turn(works: Sequence[Callable[[], None]]) -> None:
+    for work in works:
+        work()
+
+
+def _merge(into: _Run, part: _Run) -> None:
+    """Add one part's run to ``into``, as the run of that part in turn would have."""
+    into.results.extend(part.results)
+    into.outputs.extend(part.outputs)
+    into.unplanned.extend(part.unplanned)
+    into.findings.extend(part.findings)
+    into.published.update(part.published)
+    into.bom.update(part.bom)
+    for key, served in part.parts.items():
+        into.parts[key].extend(served)
+    for key, checked in part.checked.items():
+        into.checked[key].extend(checked)
+
+
+def run_processes(  # noqa: PLR0913 - the run's five inputs, then the ways to publish and to run by keyword
     registry: ProcessRegistry,
     parts: Parts,
     context: BuildContext,
@@ -382,14 +405,20 @@ def run_processes(  # noqa: PLR0913 - the run's five inputs, then the one way to
     plan: DispatchPlan,
     *,
     publish: Publish | None = None,
+    runner: Runner = _in_turn,
 ) -> ProcessRun:
     """Each served made part of ``parts`` through its plugin, with the outputs ``plan`` gives it written under
     ``root``, or published through ``publish`` when one is given, as a build job publishes into its own directory:
     a result outside the plugin's own expected pairs is dropped, and an output outside its planned roles isn't
-    written."""
+    written. ``runner`` runs the parts' work, one piece for each part, in turn unless it is given another way, such
+    as a build's, which sends the parts' requests at once (bead bhn-qtk93): each part's results are kept apart and
+    then joined in the parts' order, so the run gives what a run in turn gives."""
     into = _Run(context, publish or _writer(root), plan)
-    for plugin, part in registry.served(parts):
-        _run_part(plugin, part, into)
+    served = list(registry.served(parts))
+    each = [_Run(into.context, into.publish, plan) for _ in served]
+    runner([partial(_run_part, plugin, part, run) for (plugin, part), run in zip(served, each, strict=True)])
+    for run in each:
+        _merge(into, run)
     reports = {
         key: dict(registry.plugins[key].report_section(served, context.machines.get(key), into.checked[key]))
         for key, served in into.parts.items()

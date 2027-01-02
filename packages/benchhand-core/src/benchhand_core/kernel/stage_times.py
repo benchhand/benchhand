@@ -58,8 +58,9 @@ BUILD_STAGES = (
     "finish",
     "attach",
 )
-"""The build's top-level stages, in the order it runs them: the fraction of them done is the job's progress, and the
-one running its message, ``attach`` the last (``model.build`` runs it after the build)."""
+"""The build's top-level stages, in the order it starts them, ``drawings`` running beside ``checks``, ``fea`` and
+``export`` (bead bhn-tpykt): the fraction of them done is the job's progress, and the one that started last its
+message, ``attach`` the last (``model.build`` runs it after the build)."""
 INNER_STAGES = ("kernel", "part", "provider_start", "request_wait", "request")
 """The stages timed inside a top-level one: a kernel's session, one part, a provider's start, one request's wait for a slot and one request."""
 telemetry.bound(telemetry.STAGE, (*BUILD_STAGES, *INNER_STAGES))
@@ -146,7 +147,8 @@ class StageClock:
         self._seen: set[str] = set()
         self._findings: list[StageFinding] = []
         self._ended: list[str] = []
-        self._running: str | None = None
+        self._running: set[str] = set()
+        self._publishing = threading.Lock()  # one progress report at a time, read and sent in one step
         self._failed: Failed | None = None
         self._fails = False
 
@@ -168,7 +170,7 @@ class StageClock:
         top = name in BUILD_STAGES
         if top:
             with self._lock:
-                self._running = name
+                self._running.add(name)
             self._report(f"{name} running")
         timed = Timed()
         try:
@@ -217,7 +219,7 @@ class StageClock:
         with self._lock:
             self._done.add(name)
             self._ended.append(name)
-            self._running = None
+            self._running.discard(name)
             failing = self._fails
         try:
             new = self._take(name)
@@ -253,21 +255,26 @@ class StageClock:
     def provisional(self) -> Provisional:
         """What the ended stages found so far, with the stages ended and those still to run."""
         with self._lock:
-            left = tuple(each for each in BUILD_STAGES if each not in self._done and each != self._running)
+            left = tuple(
+                each for each in BUILD_STAGES if each not in self._done and each not in self._running
+            )
             return Provisional(tuple(self._ended), left, tuple(self._findings), fails=self._fails)
 
     def _report(self, message: str) -> None:
         """Report ``message`` as the progress, with what the ended stages found so far, and give ``found`` those
-        findings with that same progress, one snapshot of both."""
-        with self._lock:
-            fraction = build_fraction(len(self._done))
-        provisional = self.provisional()
-        summary = _summary(provisional)
-        text = (message if summary is None else f"{message}; {summary}")[:_MESSAGE_MAX]
-        if self._found is not None and provisional.findings:
-            self._found(replace(provisional, fraction=fraction, message=text))
-        if self._progress is not None:
-            self._progress(fraction, text)
+        findings with that same progress, one snapshot of both. Stages beside each other report from their own
+        threads, so a report reads its snapshot and sends it under one lock: an older snapshot never goes out after
+        a newer one."""
+        with self._publishing:
+            with self._lock:
+                fraction = build_fraction(len(self._done))
+            provisional = self.provisional()
+            summary = _summary(provisional)
+            text = (message if summary is None else f"{message}; {summary}")[:_MESSAGE_MAX]
+            if self._found is not None and provisional.findings:
+                self._found(replace(provisional, fraction=fraction, message=text))
+            if self._progress is not None:
+                self._progress(fraction, text)
 
     def _line(self, text: str) -> None:
         """Write one line of ``text`` to the log, stamped."""

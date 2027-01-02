@@ -21,6 +21,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,6 +58,7 @@ from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.providers.diagnostics import PROVIDER_EXITED, host_failure
 from benchhand_core.providers.host import PinnedDistribution, Preflight
 from project.save_support import H2D_TOML, World, saved, world
 
@@ -166,6 +168,7 @@ class ProcessFake(Kernel):
     oriented: bool = False
     launch: str | None = BUILD123D
     inspector: Mapping[str, str] | None = None
+    _once: threading.Lock = field(default_factory=threading.Lock)
 
     def launch_key(self, name: str) -> str | None:
         return self.launch if name == PRINTER else KEYS.get(name)
@@ -198,7 +201,12 @@ class ProcessFake(Kernel):
             data = mesh_bytes(fmt, _label(fmt, pn, rotations[pn]) if self.oriented else f"{fmt} of {pn}")
             if self.launch != BUILD123D:
                 data = mesh_bytes(fmt, f"{fmt} of {pn}, in {self.launch}")
-            path.write_bytes(data)
+            try:
+                path.write_bytes(data)
+            except OSError as refused:  # its folder was moved away, as a provider's reply says
+                return failed(
+                    host_failure(PROVIDER_EXITED, f"the export couldn't write {path.name}: {refused}")
+                )
             sha256 = hashlib.sha256(data).hexdigest()
             name_in = path.relative_to(out_dir).as_posix()
             artifacts.append(
@@ -220,8 +228,9 @@ class ProcessFake(Kernel):
         coverage = self.coverage or ("fail" if broken else "pass")
         if self.contradict is not None:
             self.contradict(output)
-        if self.at_export is not None:
+        with self._once:  # the parts' exports run side by side (bead bhn-qtk93): one of them runs it
             at_export, self.at_export = self.at_export, None
+        if at_export is not None:
             at_export(out_dir.parents[2])
         reason = "a mesh breaks closed or outward" if coverage != "pass" else None
         return HookOutcome(coverage, reason, {"output": output}, tuple(artifacts))
@@ -329,11 +338,13 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "fdm.temperatures": ("pass", None),
     }
     assert _fdm(done) == {(check, pn): found for pn in MADE for check, found in expected.items()}
-    inspected = [(asked["operation"], asked["parts"], hook) for _, _, asked, hook in kernel.requests[:3]]
+    # the parts' requests go out side by side (bead bhn-qtk93), so only each part's own come in order
+    first = [each for each in kernel.requests if each[2].get("parts") == [MADE[0]]]
+    inspected = [(asked["operation"], asked["parts"], hook) for _, _, asked, hook in first[:3]]
     assert inspected == [
         (op, [MADE[0]], "kernel/inspect") for op in ("inspect", "wall_thickness", "mass_props")
     ]
-    _, out_dir, mass, _ = kernel.requests[2]
+    _, out_dir, mass, _ = first[2]
     assert out_dir == done.job.folder / "process" / MADE[0] / "3"
     assert mass["densities"] == [{"pn": MADE[0], "gPerCm3": 1.27}]
     step = done.job.folder / "kernel" / "cadquery" / "parts" / MADE[0] / "part.step"
@@ -414,7 +425,9 @@ def test_each_made_fdm_part_s_print_readback_passes_from_one_export_of_both_file
         for name, _, asked, hook in kernel.requests
         if hook == "kernel/export"
     ]
-    assert exports == [(PRINTER, [{"pn": pn}], ["3mf", "stl"]) for pn in MADE]
+    assert sorted(exports, key=lambda each: each[1][0]["pn"]) == [  # side by side (bead bhn-qtk93)
+        (PRINTER, [{"pn": pn}], ["3mf", "stl"]) for pn in MADE
+    ]
     folder = done.job.folder
     checks = _json(folder / "checks.json")["checks"]
     readback = {each["subject"]: each for each in checks if each["check"] == "fdm.print_readback"}
@@ -527,7 +540,7 @@ def test_each_print_file_is_the_kernel_s_export_in_the_part_s_orientation_and_th
     exports = [
         (asked["parts"], asked["formats"]) for _, _, asked, hook in kernel.requests if hook == "kernel/export"
     ]
-    assert exports == [
+    assert sorted(exports, key=lambda each: each[0][0]["pn"]) == [  # side by side (bead bhn-qtk93)
         ([{"pn": "LMP-0001"}], ["3mf", "stl"]),
         ([{"pn": "LMP-0004", "rotation": {"axis": [1.0, 0.0, 0.0], "deg": 180.0}}], ["3mf", "stl"]),
     ]
@@ -797,7 +810,7 @@ class _SteepSeat(ProcessFake):
 
     def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> HookOutcome:
         reply = super().request(name, out_dir, stage, hook)
-        asked = self.requests[-1][2]
+        asked = json.loads(json.dumps(stage))  # its own request: the parts' go out side by side
         if asked.get("operation") == "support_map" and asked["overhang_max_deg"] < 35:  # noqa: PLR2004 - the face
             assert reply.result is not None
             for row in reply.result["output"]["values"]["parts"]:
