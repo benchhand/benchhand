@@ -149,7 +149,8 @@ def test_the_prose_hook_runs_slopvac_on_the_staged_markdown_only(tmp_path: Path,
     argv = shlex.split(str(_hook("prose")["entry"]))
     assert argv[0] == "task"
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "task prose -- FETCH_HEAD" in workflow  # CI's gate runs the same task against the pull request's base
+    # CI's gate runs the same task against the pull request's base.
+    assert "task prose -- FETCH_HEAD" in workflow
     repo = tmp_path / "repo"
     repo.mkdir()
     for name in ("Taskfile.yml", ".taskrc.yml"):
