@@ -81,7 +81,8 @@ def held(found: CheckResult, roles: Collection[str]) -> CheckResult:
     if all(role in roles for role in cut_roles(found.subject)):
         return found
     step = unknown(
-        "the cut files of the unfold aren't both the bytes the build published at their roles", CUT_MISSING
+        "the cut files of the unfold, the DXF and its bends, aren't the ones the build kept. Build again",
+        CUT_MISSING,
     )
     return finish(found.subject, checks.UNFOLD, [step], found.report)
 

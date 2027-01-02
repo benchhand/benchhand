@@ -4,7 +4,7 @@
   "title": "CheckResult",
   "description": "Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.3.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -109,7 +109,7 @@
         "value": 0.8,
         "unit": "mm"
       },
-      "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
+      "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, and waive fdm.min_feature at release only if they print as intended"
     }
   ],
   "$defs": {

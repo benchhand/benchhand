@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any
 
 import tomlkit
-from _fea_evidence import fea_faults
+from _fea_evidence import fea_faults, stiffness_bindings
 from _rc_candidate import Candidate, user_of
 from _rc_m2 import assert_contained
 from _rc_mcp import Served, open_or_init
@@ -515,7 +515,8 @@ def _check_analysis(run: M3Run, build: Build) -> None:
                 )
             continue
         pn = case.split("/")[0]
-        assert fea_faults(found, _strength_mpa(run.project, pn)) == [], found
+        bindings = stiffness_bindings(run.project, case)
+        assert fea_faults(found, _strength_mpa(run.project, pn), bindings) == [], found
 
 
 def _check_no_load_case(run: M3Run, rows: list[dict[str, Any]]) -> None:

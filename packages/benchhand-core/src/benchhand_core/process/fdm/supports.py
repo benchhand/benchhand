@@ -138,23 +138,34 @@ def _reply(i: Inputs, asked: Sequence[Any]) -> _Reply | Step:
     try:
         row = KernelSupportMapPart.model_validate(found)
     except ValidationError:
-        return unknown(f"{pn} has no support map", MEASUREMENT_MISSING)
+        return unknown(f"{pn}'s supports weren't mapped. Build again", MEASUREMENT_MISSING)
     if row.status.value != "mapped" or row.maps is None:
-        return unknown(f"the kernel didn't map {pn}'s supports: {row.reason}", SUPPORT_UNCLASSIFIED)
+        return unknown(f"{pn}'s supports couldn't be mapped: {row.reason}", SUPPORT_UNCLASSIFIED)
     given = [_dumped(each.orientation) for each in row.maps]
     if len(given) != len(asked) or not all(_same(a, g) for a, g in zip(asked, given, strict=True)):
-        return unknown(f"{pn}'s support map doesn't answer the orientations asked", MEASUREMENT_MISSING)
+        return unknown(
+            f"{pn}'s support map is for other orientations than the ones asked for. Build again",
+            MEASUREMENT_MISSING,
+        )
     features: dict[str, list[int]] = {}
     for each in row.features:
         if each.id in features:
-            return unknown(f"{pn}'s support map resolves {each.id} twice", MEASUREMENT_MISSING)
+            return unknown(
+                f"{pn}'s support map lists the face {each.id} twice. Build again", MEASUREMENT_MISSING
+            )
         if each.faces is None or each.unresolved is not None:
-            message = f"{each.id} of {pn} resolves to no face: {each.unresolved}"
+            message = (
+                f"the protected face {each.id} of {pn} matches no face of the model: {each.unresolved}. Check its id "
+                "and witness in features.json"
+            )
             return unknown(message, SUPPORT_FEATURE_UNKNOWN)
         features[each.id] = [face.root for face in each.faces]
     missing = [name for name in _protect(i) if name not in features]
     if missing:
-        return unknown(f"{pn}'s support map resolves no {', '.join(missing)}", MEASUREMENT_MISSING)
+        return unknown(
+            f"{pn}'s support map doesn't cover the protected faces {', '.join(missing)}. Build again",
+            MEASUREMENT_MISSING,
+        )
     return _Reply(features, list(row.maps))
 
 
@@ -168,18 +179,27 @@ def _face_steps(name: str, face: int, found: KernelSupportMap, basis: CheckResul
     steps: list[Finding] = []
     where = {"feature": name, "face": face}
     if any(each.face == face for each in found.overhangs):
-        step = Step(CheckResultStatus.fail, f"{name} (face {face}) needs support", basis)
+        step = Step(
+            CheckResultStatus.fail,
+            f"the protected face {name} (face {face}) overhangs and needs support",
+            basis,
+        )
         steps.append((step, {**where, "found": "needs_support"}))
     landed = next((each for each in found.landings if each.face == face), None)
     if landed is not None:
         came = [each.root for each in landed.from_]
-        message = f"supports from face {', '.join(str(each) for each in came)} land on {name} (face {face})"
+        message = f"supports from face {', '.join(str(each) for each in came)} land on the protected face {name} (face {face})"
         steps.append(
             (Step(CheckResultStatus.fail, message, basis), {**where, "found": "landed", "from": came})
         )
     why = next((each.reason.value for each in found.unclassified if each.face == face), None)
     if why is not None:
-        step = unknown(f"the kernel can't classify {name} (face {face}): {why}", SUPPORT_UNCLASSIFIED, basis)
+        step = unknown(
+            f"whether the protected face {name} (face {face}) needs or gets support can't be decided: {why}. Check it "
+            "in your slicer's preview",
+            SUPPORT_UNCLASSIFIED,
+            basis,
+        )
         steps.append((step, {**where, "found": "unclassified", "reason": why}))
     return steps
 
@@ -231,10 +251,14 @@ def protect_supports(i: Inputs) -> CheckResult:
     """Judge the hinted orientation's support map against ``protect`` (see the module)."""
     pn, protect = i.part.pn, _protect(i)
     if not protect:
-        step = Step(CheckResultStatus.not_applicable, f"{pn} protects no face", code=PROTECT_NONE)
+        step = Step(
+            CheckResultStatus.not_applicable,
+            f"{pn}'s [hints.fdm] protects no face, so no face is kept free of supports",
+            code=PROTECT_NONE,
+        )
         return finish(pn, PROTECT_SUPPORTS, [step])
     if i.machine is None:
-        message = f"the build has no FDM machine for {pn}, so its overhang limit isn't known"
+        message = f"{pn}'s supports aren't judged: the project names no FDM machine, so the overhang limit isn't known"
         return finish(pn, PROTECT_SUPPORTS, [unknown(message, MACHINE_MISSING)])
     limit, basis = overhang_limit(i.machine)
     reply = _reply(i, orientations(i))
@@ -248,7 +272,9 @@ def protect_supports(i: Inputs) -> CheckResult:
         "hinted": [found for _, found in judged],
     }
     if not steps:
-        message = f"no support touches {', '.join(protect)} past the {limit:g} deg overhang"
+        message = (
+            f"no support touches the protected faces {', '.join(protect)} at the {limit:g} deg overhang limit"
+        )
         return finish(pn, PROTECT_SUPPORTS, [ok(message, basis)], report)
     turns = _suggested(i, protect, reply, basis)
     report["next_action"] = {"orientations": turns, "writes": "nothing: set [hints.fdm] orientation yourself"}

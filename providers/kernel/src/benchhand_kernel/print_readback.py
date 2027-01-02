@@ -131,7 +131,7 @@ def oracles() -> tuple[Any, Any, Any]:
     try:
         return Lib3MF, Lib3MF.Wrapper(), trimesh
     except Lib3MF.ELib3MFException as failure:
-        raise OSError(f"lib3mf's library doesn't load: {failure}") from None
+        raise OSError(f"the 3MF reader (lib3mf) doesn't load: {failure}") from None
 
 
 def package_size(package: bytes, limits: Limits) -> None:
@@ -211,7 +211,7 @@ def _model_checks(model: Any, lib3mf: Any, limits: Limits) -> tuple[list[Failure
     failures: list[Failure] = []
     unit = model.GetUnit()
     if unit != lib3mf.ModelUnit.MilliMeter:
-        failures.append(("3mf.unit", f"the 3MF's unit is {unit.name}, not the millimetre"))
+        failures.append(("3mf.unit", f"the 3MF is in {unit.name}, not millimetres"))
     items = build_items(model, limits)
     if len(items) != 1:
         failures.append(("3mf.build_items", f"the 3MF has {len(items)} build items, not one"))
@@ -260,7 +260,7 @@ def _read_model(
         model.QueryReader("3mf").ReadFromBuffer(package)
         failures, item = _model_checks(model, lib3mf, limits)
     except lib3mf.ELib3MFException as failure:
-        raise Unreadable(f"lib3mf can't read the 3MF: {failure}") from None
+        raise Unreadable(f"the 3MF can't be read: {failure}") from None
     return failures, item, model
 
 
@@ -276,7 +276,7 @@ def _read_3mf(
             return failures, None
         vertices, faces = mesh_of(model, item, limits)
     except (Unreadable, oracles[0].ELib3MFException) as failure:
-        return [("3mf.read", f"lib3mf can't read the 3MF's mesh: {failure}")], None
+        return [("3mf.read", f"the 3MF's mesh can't be read: {failure}")], None
     written = transform_of(item)
     found = [
         _transform_failure(written, expected.rotation),
@@ -315,9 +315,9 @@ def _load_stl(stl: bytes, trimesh: Any, limits: Limits) -> Any:
     try:
         found = trimesh.load(io.BytesIO(stl), file_type="stl", process=False)
     except Exception as failure:  # noqa: BLE001 - any failure to parse bytes is a file trimesh can't read
-        raise Unreadable(f"trimesh can't read a mesh from the STL: {failure}") from None
+        raise Unreadable(f"the STL's mesh can't be read: {failure}") from None
     if not isinstance(found, trimesh.Trimesh) or len(found.faces) == 0:
-        raise Unreadable("trimesh can't read a mesh from the STL")
+        raise Unreadable("the STL's mesh can't be read")
     found.merge_vertices()
     return found
 
@@ -325,9 +325,9 @@ def _load_stl(stl: bytes, trimesh: Any, limits: Limits) -> Any:
 def _stl_shape(found: Any) -> list[Failure]:
     failures: list[Failure] = []
     if not found.is_watertight:
-        failures.append(("stl.closed", "trimesh finds the STL open"))
+        failures.append(("stl.closed", "the STL's surface has holes, so it isn't a closed solid"))
     if not found.is_winding_consistent:
-        failures.append(("stl.winding", "trimesh finds the STL's faces wound inconsistently"))
+        failures.append(("stl.winding", "the STL's faces don't all face the same way, so some point inward"))
     degenerate = int((~found.nondegenerate_faces()).sum())
     if degenerate:
         failures.append(("stl.degenerate", f"the STL has {degenerate} faces of no area"))

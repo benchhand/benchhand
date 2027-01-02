@@ -292,8 +292,8 @@ def resolved_snapshots(
             snapshot = _saved_snapshot(source, key, saved.get(key))
         except (OSError, ValueError) as refused:
             message = (
-                f"the machine snapshot {path} doesn't read as the version's ({refused}), so the {key} plugin has "
-                "no machine"
+                f"the machine saved with the version, {path}, can't be read ({refused}), so the {key} checks have "
+                "no machine. Save the version again"
             )
             findings.append(warning(PROCESS_UNRUN, path, message[:_MESSAGE_MAX], subject=PROJECT))
             continue
@@ -723,13 +723,13 @@ class _Stage:
         try:
             KernelExportInput.model_validate(asked)
         except ValidationError as refused:
-            why = f"the print pair breaks the kernel's contract: {refused.errors()[0]['msg']}"
+            why = f"the print export request is invalid: {refused.errors()[0]['msg']}"
             return Path(), _unrun(pn, why)
         return folder, asked
 
 
 def _unrun(pn: str, why: str) -> Finding:
-    message = f"{why}, so the plugin's checks that need it read unknown"
+    message = f"{why}, so the checks that need it are unknown"
     return error(PROCESS_UNRUN, PROCESS_OUT, message[:_MESSAGE_MAX], subject=pn)
 
 
@@ -764,7 +764,7 @@ def _unfold_result(
     if failure is not None and failure.code == PROVIDER_OUTDATED:
         return {"coverage": {"status": UNKNOWN, "reason": PROVIDER_OUTDATED}}, None
     if failure is not None:
-        why = f"the measurement {key}, cad-app/unfold of {SHEET_PROVIDER}, gave no result: {failure.message}"
+        why = f"the unfold by {SHEET_PROVIDER} gave no result: {failure.message}"
         return _unrun(pn, why), None
     coverage: dict[str, Any] = {"status": hooked.coverage}
     if hooked.reason:

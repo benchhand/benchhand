@@ -239,7 +239,10 @@ def test_a_tool_the_kernel_cant_be_asked_keeps_the_step_unknown_beside_a_passing
     [result] = judged(reply(subject()), (step,))
 
     assert (result.status.value, result.reason) == ("unknown", ENVELOPE_MISSING)
-    assert result.message == "fasten-cover isn't certified: hex key: it is known by name only"
+    assert (
+        result.message
+        == "fasten-cover's tool path isn't shown to be clear: hex key: it is known by name only"
+    )
 
 
 def test_a_failure_stays_one_whatever_else_is_open() -> None:
@@ -265,7 +268,7 @@ def test_a_request_that_wasnt_sent_or_got_no_reply_leaves_each_reach_not_run() -
 
     assert (result.status.value, result.reason) == ("unknown", NOT_RUN)
     assert result.message == (
-        "fasten-cover isn't certified: socket: kernel-build123d gave no tool reach: the kernel crashed"
+        "fasten-cover's tool path isn't shown to be clear: socket: kernel-build123d gave no tool reach: the kernel crashed"
     )
     [again] = not_run((STEP,), "the build was cancelled before its tool reaches")
     assert (again.status.value, again.reason) == ("unknown", NOT_RUN)
@@ -338,7 +341,7 @@ def test_a_reach_answered_twice_is_inconsistent() -> None:
     [result] = judged(reply(subject(), subject()))
 
     assert (result.status.value, result.reason) == ("unknown", REPLY_INCONSISTENT)
-    assert "the kernel's reply answers it twice" in result.message
+    assert "the CAD kernel's answer gives it twice" in result.message
 
 
 def test_a_reach_the_reply_leaves_out_is_inconsistent() -> None:
@@ -347,14 +350,17 @@ def test_a_reach_the_reply_leaves_out_is_inconsistent() -> None:
     [result] = judged(reply(subject()), (step,))
 
     assert (result.status.value, result.reason) == ("unknown", REPLY_INCONSISTENT)
-    assert result.message == "fasten-cover isn't certified: again: the kernel's reply has no result for it"
+    assert (
+        result.message
+        == "fasten-cover's tool path isn't shown to be clear: again: the CAD kernel's answer has no result for it. Build again"
+    )
 
 
 def test_a_subject_no_reach_of_the_request_is_makes_every_reach_inconsistent() -> None:
     [result] = judged(reply(subject(), subject(id="elsewhere#0")))
 
     assert (result.status.value, result.reason) == ("unknown", REPLY_INCONSISTENT)
-    assert "which no reach of the request is" in result.message
+    assert "which wasn't asked" in result.message
 
 
 def _expected(*operations: dict[str, Any]) -> list[tuple[str, str, str | None]]:

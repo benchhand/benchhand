@@ -121,14 +121,16 @@ def _rib_step(i: Inputs, ribs: measured.Ribs | None) -> tuple[Step | None, dict[
         return None, report
     if limit is None:
         return unknown(
-            f"no machine nozzle or calibration gives {i.part.pn} a rib limit", LIMIT_MISSING
+            f"{i.part.pn}'s crush ribs aren't judged: no nozzle is known, from nozzle_mm in [hints.fdm] or a "
+            "machine with one nozzle, and the machine states no calibrated min_rib_mm",
+            LIMIT_MISSING,
         ), report
     under = _below(ribs.min_mm, limit)
     if isinstance(under, Unknown):
-        return unknown_of(under, "the rib can't be judged"), report
+        return unknown_of(under, "the crush rib thickness can't be judged"), report
     if not under:
         return None, report
-    message = f"a sampled rib of {ribs.min_mm:g} mm is under the {limit.quantity.value:g} mm rib limit"
+    message = f"a crush rib measures {ribs.min_mm:g} mm, under the {limit.quantity.value:g} mm set as the least rib this machine prints"
     return Step(CheckResultStatus.fail, message, limit.basis), report
 
 
@@ -142,24 +144,28 @@ def _thin(wall_mm: float, fail: Limit | None, warn: Limit | None) -> tuple[Step 
     one it is under, else the last it was compared with and cleared, None when it was compared with none."""
     cleared: Limit | None = None
     for limit, status, word in (
-        (fail, CheckResultStatus.fail, "under"),
-        (warn, CheckResultStatus.warn, "under"),
+        (fail, CheckResultStatus.fail, "under the {limit} mm set as the least feature this machine prints"),
+        (
+            warn,
+            CheckResultStatus.warn,
+            "under {limit} mm (two nozzle widths), so it may print with fewer than two perimeters",
+        ),
     ):
         under = _below(wall_mm, limit)
         if isinstance(under, Unknown):
-            return unknown_of(under, "the wall can't be judged"), cleared
+            return unknown_of(under, "the wall thickness can't be judged"), cleared
         if under and limit is not None:
-            message = f"a sampled wall of {wall_mm:g} mm is {word} the {limit.quantity.value:g} mm limit"
+            message = f"a wall measures {wall_mm:g} mm, " + word.format(limit=f"{limit.quantity.value:g}")
             return Step(status, message, limit.basis), limit
         cleared = limit
     return None, cleared
 
 
 def _lowest(wall: measured.Wall) -> str:
-    count = f"{wall.samples} samples" if wall.samples is not None else "its samples"
+    count = f"{wall.samples} sample points" if wall.samples is not None else "its sample points"
     if wall.min_mm is None:
-        return f"no ray hit over {count}"
-    return f"the sampled minimum is {wall.min_mm:g} mm over {count}"
+        return f"no opposite wall was found from {count}"
+    return f"the thinnest wall measured is {wall.min_mm:g} mm, over {count}"
 
 
 def _skin_layers(i: Inputs) -> tuple[int, CheckResultBasis]:
@@ -205,7 +211,11 @@ def _skin_step(i: Inputs, skins: tuple[measured.Skin, ...]) -> Step | None:
         return None
     # In full, as the layers were counted: 0.74999999975 mm holds 2 layers of 0.25 mm, where ``:g`` would print 0.75.
     message = f"the thinnest horizontal skin is {thinnest!r} mm, {layers} layers of {layer[1]}"
-    return Step(CheckResultStatus.fail, f"{message}, against the {required} layers a skin needs", basis)
+    return Step(
+        CheckResultStatus.fail,
+        f"{message}, fewer than the {required} layers set as the least a skin needs to print solid",
+        basis,
+    )
 
 
 def _wall_step(i: Inputs, wall: measured.Wall) -> tuple[Step, Limit | None]:
@@ -214,11 +224,18 @@ def _wall_step(i: Inputs, wall: measured.Wall) -> tuple[Step, Limit | None]:
     fail, warn = _wall_limits(i)
     if fail is None:
         return unknown(
-            f"no machine nozzle or calibration gives {i.part.pn} a wall limit", LIMIT_MISSING
+            f"{i.part.pn}'s walls aren't judged: no nozzle is known, from nozzle_mm in [hints.fdm] or a machine with "
+            "one nozzle, and the machine states no calibrated min_feature_mm",
+            LIMIT_MISSING,
         ), None
     step, limit = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else (None, None)
     if step is None:
-        step = unknown(f"no sampled wall is thin, but sampling bounds nothing: {_lowest(wall)}", WALL_SAMPLED)
+        step = unknown(
+            f"no thin wall was found ({_lowest(wall)}), but walls between the sample points weren't measured, so "
+            "a thin wall isn't ruled out. Check the thin areas in your slicer's preview, and waive "
+            "fdm.min_feature at release only if they print as intended",
+            WALL_SAMPLED,
+        )
     return step, limit
 
 
@@ -253,7 +270,11 @@ def min_feature(i: Inputs) -> CheckResult:
     pn = i.part.pn
     wall = measured.wall(i.measured)
     if wall is None:
-        return finish(pn, MIN_FEATURE, [unknown(f"{pn} has no wall measurement", MEASUREMENT_MISSING)])
+        return finish(
+            pn,
+            MIN_FEATURE,
+            [unknown(f"{pn}'s wall thickness wasn't measured. Build again", MEASUREMENT_MISSING)],
+        )
     report: dict[str, object] = {
         "sampled_min_mm": wall.min_mm,
         "samples": wall.samples,
@@ -261,7 +282,11 @@ def min_feature(i: Inputs) -> CheckResult:
         "sampled": wall.sampled,
     }
     if not wall.sampled:
-        message = f"the wall measurement is indeterminate, so no wall limit is judged: {_lowest(wall)}"
+        message = (
+            f"the wall thickness couldn't be measured reliably ({_lowest(wall)}): a face got no sample point, or "
+            "under 95 % of them found an opposite wall. Check the thin areas in your slicer's preview, and waive "
+            "fdm.min_feature at release only if they print as intended"
+        )
         return finish(pn, MIN_FEATURE, [unknown(message, WALL_INDETERMINATE)], report)
     if wall.skins:
         report["skins"] = {"count": len(wall.skins), "thinnest_mm": wall.skins[0].thickness_mm}
@@ -286,15 +311,19 @@ def _layer_end(machine: FdmMachine, name: str, nozzle: float | None) -> Limit | 
 
 def _end_step(layer: float, name: str, limit: Limit | None, bad: Ordering, word: str) -> Step:
     if limit is None:
-        return unknown(f"no source gives the layer height a {name} to be judged by", LIMIT_MISSING)
+        return unknown(
+            f"the layer height isn't judged against {name}: the machine doesn't state it, and no nozzle is known to "
+            "estimate it from",
+            LIMIT_MISSING,
+        )
     found = standing(mm(layer), limit)
     if isinstance(found, Unknown):
         return unknown_of(found, f"the layer height can't be judged against {name}")
     if found is bad:
         status = CheckResultStatus.fail if limit.basis is _MACHINE else CheckResultStatus.warn
-        message = f"the {layer:g} mm layer is {word} the {limit.quantity.value:g} mm {name}"
+        message = f"the {layer:g} mm layer height is {word} the {limit.quantity.value:g} mm {name}"
         return Step(status, message, limit.basis)
-    return ok(f"the {layer:g} mm layer is within {name}", limit.basis)
+    return ok(f"the {layer:g} mm layer height is within {name}", limit.basis)
 
 
 def _range_steps(machine: FdmMachine, layer: float, nozzle: float | None) -> list[Step]:
@@ -310,12 +339,10 @@ def _range_steps(machine: FdmMachine, layer: float, nozzle: float | None) -> lis
     if machine.layer_max_mm is None:
         return steps
     if nozzle is None:
-        message = (
-            f"no nozzle hint or single machine nozzle gives the {_LAYER_MAX:g} of the nozzle limit a source"
-        )
+        message = "the layer height isn't checked against the nozzle: no nozzle is known. Set nozzle_mm in [hints.fdm]"
         steps.append(unknown(message, LIMIT_MISSING, _GENERIC))
     elif layer > _LAYER_MAX * nozzle:
-        message = f"the {layer:g} mm layer is over {_LAYER_MAX:g} of the {nozzle:g} mm nozzle"
+        message = f"the {layer:g} mm layer height is over {_LAYER_MAX:g} of the {nozzle:g} mm nozzle"
         steps.append(Step(CheckResultStatus.warn, message, _GENERIC))
     return steps
 
@@ -323,7 +350,7 @@ def _range_steps(machine: FdmMachine, layer: float, nozzle: float | None) -> lis
 def _on_machine(machine: FdmMachine, nozzle: float) -> Step:
     on = any(abs(each.root - nozzle) < 1e-9 for each in machine.nozzle_mm)
     if on:
-        return ok(f"the machine takes the {nozzle:g} mm nozzle", _MACHINE)
+        return ok(f"the machine has the {nozzle:g} mm nozzle", _MACHINE)
     return Step(CheckResultStatus.fail, f"the machine has no {nozzle:g} mm nozzle", _MACHINE)
 
 
@@ -339,10 +366,20 @@ def nozzle_layer(i: Inputs) -> CheckResult:
         return finish(
             pn,
             NOZZLE_LAYER,
-            [unknown(f"the project has no FDM machine to judge {pn}'s hints", MACHINE_MISSING)],
+            [
+                unknown(
+                    f"{pn}'s print hints aren't judged: the project names no FDM machine. Name one under [machines] "
+                    "in benchhand.toml",
+                    MACHINE_MISSING,
+                )
+            ],
         )
     if layer is None and hinted is None:
-        return finish(pn, NOZZLE_LAYER, [unknown(f"{pn} hints no nozzle and no layer height", HINT_MISSING)])
+        return finish(
+            pn,
+            NOZZLE_LAYER,
+            [unknown(f"{pn}'s [hints.fdm] sets no nozzle_mm or layer_height_mm to judge", HINT_MISSING)],
+        )
     steps = [_on_machine(machine, hinted)] if hinted is not None else []
     if layer is not None:
         steps.extend(_range_steps(machine, layer, _nozzle(i)))

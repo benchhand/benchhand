@@ -137,7 +137,8 @@ The build checks look at the built geometry:
 - `fea.strength` and `fea.stiffness` solve the load case at finer and finer meshes;
 - the `fdm.*` checks judge the bracket against your printer, such as whether it fits the build volume.
 
-`fea.stiffness` passes with the measured displacement only when both the displacement and the stress converge.
+`fea.stiffness` passes only when both the displacement and the stress converge and the displacement lies within the limit of `REQ-001`.
+Without a requirement that sets a displacement limit, it reads `unknown` with `limit.missing`.
 A sharp inner corner, such as where the rib meets the leg, makes the stress rise with each finer mesh, so the solve reads `fea.not_converged` and both checks stay unknown.
 Rounding those corners with fillets lets it converge.
 `fea.strength` reads unknown with `fea.strength_regional` at best, because the analysis reads no stress near the held and loaded faces.
@@ -168,7 +169,7 @@ At DESIGN FREEZE the agent shows you the reconciled version, its checks and its 
 
 At RELEASE, `release.prepare` gives the release gate view of the version that has the kept build you release.
 The view lists each release check, the payload files of the zip, and in `waivable` and `failed` the (check, subject) pairs that need a waiver or can't be released.
-For this bracket, `waivable` holds pairs such as `fea.strength` on `BKT-0001/shelf`, `fdm.min_feature`, whose wall sampling bounds nothing, and `requirements_met` for `REQ-002` and `REQ-003`.
+For this bracket, `waivable` holds pairs such as `fea.strength` on `BKT-0001/shelf`, `fdm.min_feature`, whose wall sampling bounds nothing, `mass_target`, whose nominal solid mass is only an upper bound for a part printed below 100 % infill, and `requirements_met` for `REQ-002` and `REQ-003`.
 `requirements_met` for `REQ-001` passes when `fea.stiffness` measured a displacement within its 1 mm limit.
 The agent shows you the view and asks for your approval and a reason for each waivable pair.
 `release.approve` records your answer, with one waiver for each pair by its check and subject, and `release.compose` writes the zip to `exports/` and tags the release.

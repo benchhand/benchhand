@@ -125,10 +125,13 @@ def aggregate(statuses: Iterable[CheckResultStatus]) -> Aggregate:
 
 def _absent(pair: ExpectedPair) -> CheckResult:
     if pair.gap == "ambiguous":
-        message = f"the record names {pair.subject} more than once, so no result of {pair.check} can be told to be of one"
+        message = (
+            f"the project names {pair.subject} more than once, so {pair.check}'s result can't be matched to one of "
+            "them. Give each its own id"
+        )
         return result(pair, CheckResultStatus.fail, CHECK_SUBJECT_AMBIGUOUS, message)
     if pair.gap == "unsupported":
-        message = f"process {pair.check} has no plugin, so none of its checks assessed {pair.subject}"
+        message = f"benchhand has no plugin for {pair.subject}'s process, so {pair.check} didn't run on it"
         return result(pair, CheckResultStatus.unknown, PROCESS_UNSUPPORTED, message)
     if pair.inapplicable is not None:
         message = f"{pair.check} doesn't apply to {pair.subject}: {pair.inapplicable}"
@@ -140,16 +143,21 @@ def _absent(pair: ExpectedPair) -> CheckResult:
         )
         return result(pair, CheckResultStatus.unknown, CHECK_EXCLUDED, message)
     if pair.gap == "not_built":
-        message = f"{pair.check} isn't built yet, so nothing assessed it on {pair.subject}"
+        message = (
+            f"{pair.check} isn't available in this version of benchhand, so it didn't run on {pair.subject}"
+        )
         return result(pair, CheckResultStatus.unknown, CHECK_NOT_BUILT, message)
-    message = f"{pair.check} gave no result for {pair.subject}"
+    message = f"{pair.check} gave no result for {pair.subject}, so it counts as unknown. Build again"
     return result(pair, CheckResultStatus.unknown, CHECK_NOT_RUN, message)
 
 
 def _single(pair: ExpectedPair, found: CheckResult) -> CheckResult:
     declared = pair.inapplicable is not None and found.reason == pair.inapplicable
     if found.status is CheckResultStatus.not_applicable and not declared:
-        message = f"{pair.check} reported not_applicable for {pair.subject}, and the registry declares no such exemption"
+        message = (
+            f"{pair.check} reported not_applicable for {pair.subject}, which that check isn't allowed to do, so it "
+            "counts as unknown"
+        )
         return result(pair, CheckResultStatus.unknown, CHECK_NOT_APPLICABLE_UNDECLARED, message)
     return found
 
@@ -161,7 +169,7 @@ def _settle(pair: ExpectedPair, found: list[CheckResult]) -> CheckResult:
     if not found:
         return _absent(pair)
     if len(found) > 1:
-        message = f"{len(found)} results for {pair.check} on {pair.subject}, where one is expected"
+        message = f"{pair.check} gave {len(found)} results for {pair.subject}, where one is expected, so none is credited"
         return result(pair, CheckResultStatus.fail, CHECK_DUPLICATE, message)
     return _single(pair, found[0])
 

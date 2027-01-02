@@ -199,7 +199,7 @@ def test_a_plate_with_an_item_off_the_bed_fails_that_part_s_print_readback_namin
     failed = found[("fdm.print_readback", "LMP-0004")]
     assert failed["status"] == "fail"
     assert (
-        "the plate h2d-1 reads back wrong: plate.bed: LMP-0004's item spans X 330.000 to 370.000 mm"
+        "the print plate h2d-1 was read back and doesn't match its layout: plate.bed: LMP-0004's item spans X 330.000 to 370.000 mm"
         in (failed["message"])
     )
     other = found[("fdm.print_readback", "LMP-0001")]

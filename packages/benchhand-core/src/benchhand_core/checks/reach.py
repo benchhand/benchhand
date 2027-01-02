@@ -294,7 +294,7 @@ def _entry(
         return _unknown(
             reach.tool,
             INSERTION_INCONSISTENT if insertion else REPLY_INCONSISTENT,
-            f"the kernel's reply contradicts the request, so nothing is credited: {problem}",
+            f"the CAD kernel's answer doesn't match what was asked ({problem}), so nothing is credited. Build again",
             problem=problem,
         )
     base = {"tool": reach.tool, "reach_mm": reach.reach_mm, "samples": subject.samples}
@@ -317,9 +317,9 @@ def _entry(
         )
     spent = subject.reason == "reach.budget_exceeded"
     why = (
-        "the kernel's sample budget ran out before the reach was certified"
+        "the check ran out of sample points before it could show the tool's path is clear"
         if spent
-        else "the kernel couldn't bound the clearance of a stretch of its travel"
+        else "the clearance along part of the tool's path couldn't be measured closely enough to show it is clear"
     )
     return _unknown(
         reach.tool,
@@ -367,14 +367,16 @@ def _entries(
     subjects = _subjects(output)
     if not subjects.keys() <= asked.ids.keys():
         extra = sorted(subjects.keys() - asked.ids.keys())[0]
-        text = f"the kernel's reply answers {extra!r}, which no reach of the request is"
+        text = f"the CAD kernel's answer covers {extra!r}, which wasn't asked"
         return {ident: _unknown(each.tool, code, text, problem=text) for ident, each in asked.ids.items()}
     found: dict[str, _Entry] = {}
     for ident, reach in asked.ids.items():
         if ident not in subjects:
-            found[ident] = _unknown(reach.tool, code, "the kernel's reply has no result for it")
+            found[ident] = _unknown(
+                reach.tool, code, "the CAD kernel's answer has no result for it. Build again"
+            )
         elif subjects[ident] is None:
-            found[ident] = _unknown(reach.tool, code, "the kernel's reply answers it twice")
+            found[ident] = _unknown(reach.tool, code, "the CAD kernel's answer gives it twice. Build again")
         else:
             found[ident] = _entry(reach, subjects[ident], placed, insertion)  # type: ignore[arg-type]
     return found
@@ -397,7 +399,7 @@ def _step_result(step: StepReach, entries: Mapping[str, _Entry], insertion: bool
         message = f"{step.step}: {'; '.join(each.line for each in failed)}"
     elif open_:
         status, code = CheckResultStatus.unknown, open_[0].code
-        message = f"{step.step} isn't certified: {'; '.join(each.line for each in open_)}"
+        message = f"{step.step}'s tool path isn't shown to be clear: {'; '.join(each.line for each in open_)}"
     else:
         status, code = CheckResultStatus.pass_, None
         message = f"{step.step}: {'; '.join(each.line for each in rows)}"

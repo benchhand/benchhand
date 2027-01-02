@@ -163,26 +163,38 @@ def layout(machine: str, bed_mm: Sequence[float], parts: Sequence[Footprint]) ->
 def _plate_step(pn: str, plate: str, readback: Mapping[str, Any] | None) -> Step:
     """What plate ``plate``'s ``readback`` row says of part ``pn``'s item."""
     if readback is None:
-        return unknown(f"no readback of the plate {plate} came back", READBACK_MISSING)
+        return unknown(
+            f"the print plate {plate} wasn't read back, so its layout isn't confirmed. Build again",
+            READBACK_MISSING,
+        )
     if readback.get("status") == "unknown" and readback.get("failures"):
         # the items it couldn't judge, each named: never a failure, and the whole plate's pass is withheld
         named = "; ".join(f"{each['field']}: {each['message']}" for each in readback["failures"])
-        why = f"the plate {plate} can't be held to its tolerance: {named}"
+        why = f"the print plate {plate} was read back, but its layout couldn't be confirmed: {named}"
         if readback.get("reason") == READBACK_NOT_COMPARED:
             return unknown(why, READBACK_NOT_COMPARED)
         return unknown(why, READBACK_MISSING)
     failures = [each for each in readback.get("failures") or () if each.get("pn") in (None, pn)]
     if failures:
         named = "; ".join(f"{each['field']}: {each['message']}" for each in failures)
-        return Step(CheckResultStatus.fail, f"the plate {plate} reads back wrong: {named}")
+        return Step(
+            CheckResultStatus.fail,
+            f"the print plate {plate} was read back and doesn't match its layout: {named}",
+        )
     if readback.get("status") == "pass" and not readback.get("failures") and readback.get("reason") is None:
-        return Step(CheckResultStatus.pass_, f"the plate {plate} reads back as laid out")
+        return Step(CheckResultStatus.pass_, f"the print plate {plate} reads back and matches its layout")
     if readback.get("reason") == READBACK_ORACLE_MISSING:
         return unknown(
-            f"the kernel environment has no lib3mf (py-lib3mf on Linux arm64) to read the plate {plate} back",
+            f"the print plate {plate} couldn't be read back to confirm it: the kernel environment is "
+            "missing lib3mf, the library that reads 3MF files. Run `benchhand doctor` to see what is missing, then "
+            "`benchhand setup` to install it",
             READBACK_ORACLE_MISSING,
         )
-    return unknown(f"the plate {plate} reads back {readback.get('status')}", READBACK_MISSING)
+    return unknown(
+        f"the print plate {plate} reads back {readback.get('status')} with no reason given, so it isn't confirmed. "
+        "Build again",
+        READBACK_MISSING,
+    )
 
 
 def on_plate(
@@ -194,7 +206,7 @@ def on_plate(
     if found.check != PRINT_READBACK:
         return found
     if plate is None:
-        step = unknown("the part is on no print plate", READBACK_MISSING)
+        step = unknown("the part is on no print plate, so no plate confirms it", READBACK_MISSING)
     else:
         step = _plate_step(found.subject, plate, readback)
     report: dict[str, object] = dict(found.report or {})

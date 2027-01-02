@@ -254,7 +254,7 @@ def test_a_call_that_gives_no_reply_leaves_the_step_not_run_and_the_build_goes_o
     [result] = _results(done).values()
     assert (result["status"], result["reason"]) == ("unknown", "reach.not_run")
     assert result["message"] == (
-        "heat_set_head_bushing isn't certified: soldering iron: kernel-build123d gave no tool reach: refused"
+        "heat_set_head_bushing's tool path isn't shown to be clear: soldering iron: kernel-build123d gave no tool reach: refused"
     )
     assert (done.job.folder / "receipt.json").is_file()
 
@@ -271,7 +271,7 @@ def test_a_tool_known_by_name_only_stays_unknown_and_the_kernel_is_never_asked(
     [result] = _results(done).values()
     assert (result["status"], result["reason"]) == ("unknown", "reach.envelope_missing")
     assert result["message"] == (
-        "heat_set_head_bushing isn't certified: 3 mm hex key: "
+        "heat_set_head_bushing's tool path isn't shown to be clear: 3 mm hex key: "
         "it is known by name only: it has no envelope_part, so its envelope is unknown"
     )
 

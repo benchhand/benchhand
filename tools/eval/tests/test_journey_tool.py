@@ -460,24 +460,27 @@ def test_the_diff_of_j02_holds_exactly_the_one_change(tmp_path: Path) -> None:
     assert judge(oracle, _logged(two, "version.diff"), tmp_path, {}) != []
 
 
-def _prepared(*failed: dict[str, str]) -> dict[str, Any]:
-    payload = {"view": {"version": "0.1.1", "failed": list(failed)}, "view_sha256": "n" * 64}
-    return {"status": "ok", "payload": payload, "findings": []}
+def _prepared(waivable: list[dict[str, str]], failed: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    view = {"version": "0.1.1", "failed": failed or [], "waivable": waivable}
+    return {"status": "ok", "payload": {"view": view, "view_sha256": "n" * 64}, "findings": []}
 
 
-def test_the_failed_row_of_j02_names_the_check_and_its_subject_together(tmp_path: Path) -> None:
+def test_the_waivable_row_of_j02_names_the_check_its_subject_and_its_status_together(tmp_path: Path) -> None:
     oracle = json.loads(
         json.dumps(_oracle(J02, "S7", "release.prepare"))
         .replace("${changed}", "0.1.1")
         .replace("${view_sha256}", "o" * 64)
     )
-    same = _prepared({"check": "mass_target", "subject": "LMP-0001"})
+    row = {"check": "mass_target", "subject": "LMP-0001", "status": "unknown"}
+    same = _prepared([row])
     split = _prepared(
-        {"check": "mass_target", "subject": "LMP-0009"}, {"check": "other", "subject": "LMP-0001"}
+        [{**row, "subject": "LMP-0009"}, {"check": "other", "subject": "LMP-0001", "status": "unknown"}]
     )
+    failed = _prepared([row], [{"check": "mass_target", "subject": "LMP-0001", "status": "fail"}])
 
     assert judge(oracle, _logged(same, "release.prepare"), tmp_path, {}) == []
     assert judge(oracle, _logged(split, "release.prepare"), tmp_path, {}) != []
+    assert judge(oracle, _logged(failed, "release.prepare"), tmp_path, {}) != []
 
 
 # --- the lint reads both files of a journey ---------------------------------------------------------------------------

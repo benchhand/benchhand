@@ -55,7 +55,8 @@ FOLDER = "lamp-fdm"
 _CNC = CHECKOUT / "tests" / "fixtures" / "lamp-cnc-link"
 _CNC_VOLUMES = {"LMP-0003": 51111.0}
 """The volume in mm³ the stand-in kernel's record gives the CNC link's upper link: at aluminium's 2.70 g/cm³ its 138 g
-target, so ``mass_target`` passes for it as :func:`~release.test_release._volume` does for the lamp's other parts."""
+target, so ``mass_target`` passes for it. :func:`~release.test_release._volume` sets the lamp's other parts at their
+targets the same way."""
 
 
 def _volume(pn: str, record: dict[str, Any]) -> None:

@@ -60,7 +60,7 @@ CODES: Mapping[str, str] = {
     "part.sourcing_missing": "a bought part has no manufacturer with an mpn and no eligible designation, and states no sourcing",
     "part.sourcing_unresolved": "a bought part states that it isn't orderable yet, or is ordered to a drawing that it lacks",
     "references.input_invalid": "a file that the references check reads breaks its contract, so what it names isn't checked",
-    "requirement.bound_one_sided": "a requirement's lower limit is on a quantity that its check reports only as an upper bound",
+    "requirement.bound_one_sided": "a requirement's lower limit is on a quantity that its check reports only as an upper bound, or that bound lies above its upper limit, so the limit can't be judged",
     "requirement.check_mismatch": "a requirement's verified_by names a check that doesn't establish the requirement's quantity",
     "requirement.check_unknown": "a requirement's verified_by names a check with no declared quantity",
     "requirement.field_not_check": "a requirement's verified_by names topopt, a topology field, which is a suggestion to model from and never a check",
