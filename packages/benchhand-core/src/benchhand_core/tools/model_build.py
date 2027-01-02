@@ -81,9 +81,7 @@ from benchhand_core.middleware import (
     ToolBody,
     ToolReport,
 )
-from benchhand_core.process.fdm.plugin import FdmPlugin
-from benchhand_core.process.registry import ProcessRegistry
-from benchhand_core.process.sheet import SheetPlugin
+from benchhand_core.process.shipped import shipped_processes
 from benchhand_core.project.job import saved_commit
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
@@ -187,7 +185,7 @@ class _Building:
             kernel=arguments.kernel,
             settle=work.settle,
             document=kernel,
-            processes=Processes(ProcessRegistry.of(FdmPlugin(), SheetPlugin()), kernel),
+            processes=Processes(shipped_processes(), kernel),
             dynamics=kernel,
             drift=drift_of(self._opened, kernel, work.cancel.is_set),
             sheets=Sheets(kernel),

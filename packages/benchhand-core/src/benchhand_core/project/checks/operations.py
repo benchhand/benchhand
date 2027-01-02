@@ -617,7 +617,7 @@ def _unit_issues(
         yield _fail(step, "operation.reference_unknown", message)
     elif op.kind not in UNIT_INSTALLING:
         message = (
-            f"{op.id} is a {op.kind} of the unit {op.part}, which only a place or a joining step installs"
+            f"{op.id} is {_a(op.kind)} of the unit {op.part}, which only a place or a joining step installs"
         )
         yield _fail(step, "operation.unit_not_installing", message)
     elif unit == op.sub_build:
@@ -780,13 +780,19 @@ def _existing_issues(step: _Step, op: AssemblyOperation) -> Iterator[Issue]:
     """An existing part is the part of a place or a disassemble only: no joint, closure or bench is built on it, and
     the build doesn't adjust, inspect or hold it."""
     if op.kind in EXISTING_REFUSED:
-        message = (
-            f"{op.id} is a {op.kind} of existing part {op.part}, which only a place or a disassemble may move"
-        )
+        message = f"{op.id} is {_a(op.kind)} of existing part {op.part}, which only a place or a disassemble may move"
         yield _fail(step, "existing.installed", message)
     elif op.kind in EXISTING_OPERATED_KINDS:
-        message = f"{op.id} is a {op.kind} of existing part {op.part}, which the build doesn't act on"
+        message = (
+            f"{op.id} is {_a(op.kind)} of existing part {op.part}, which the build doesn't act on: existing "
+            f"equipment is in place from the start and needs no step, so delete {op.id}"
+        )
         yield _fail(step, "existing.equipment_operated", message)
+
+
+def _a(kind: str) -> str:
+    """``kind`` with its indefinite article: an inspect, an adjust, a hold (bead bhn-gr4vm)."""
+    return f"{'an' if kind[:1] in 'aeiou' else 'a'} {kind}"
 
 
 def _fail(step: _Step, code: str, message: str) -> Issue:

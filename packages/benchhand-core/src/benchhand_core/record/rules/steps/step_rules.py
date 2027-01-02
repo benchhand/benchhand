@@ -74,7 +74,7 @@ def _existing_operated(step: StepState, context: _Context) -> list[Problem]:
             EXISTING_OPERATED,
             "the step names existing equipment as its part, which the build can't act on",
             "existing equipment isn't the product's, so the build doesn't adjust, inspect or hold it",
-            "name a product part as the step's part",
+            "delete the step, or name a product part as its part: existing equipment is in place and needs no step",
         )
     ]
 

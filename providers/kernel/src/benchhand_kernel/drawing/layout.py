@@ -1498,11 +1498,13 @@ def place(
     """The first placement of each annotation, in placing order, that clashes with nothing placed before it, with
     ``strokes`` painted beside the views' edges, such as a detail's circle, nor with the ``fixed`` primitives, which
     are already painted, such as a section's cutting-plane marks. ``DrawingRefused`` with
-    ``drawing.layout_unplaced`` names the first annotation that has none."""
+    ``drawing.layout_unplaced`` names every annotation that has none, the first first, in one pass (bead
+    bhn-jgkqe): each one that has none is left off the board, and the rest are still placed."""
     centre = [*_centre_lines(views, features, annotations), *fixed]
     painted = lint.strokes(views.values()) + list(strokes)
     board = _Board(views, features, centre, painted, _geometry(views) + [s for s, _ in strokes])
     chosen: list[Place] = []
+    unplaced: list[Item] = []
     for item in _items(annotations, views, features):
         for candidate in item.places():
             part = item.draw(candidate, views)
@@ -1511,18 +1513,31 @@ def place(
                 chosen.append(candidate)
                 break
         else:
-            raise Unplaced(item.key, item.frames)
+            unplaced.append(item)
+    if unplaced:
+        raise Unplaced(
+            unplaced[0].key, unplaced[0].frames, [(each.key, each.frames) for each in unplaced[1:]]
+        )
     return chosen
 
 
 class Unplaced(DrawingRefused):
     """``drawing.layout_unplaced`` for the annotation ``key`` names, as ``place`` refuses it, and for each of its
-    ``frames`` (``unplaced_findings``)."""
+    ``frames`` (``unplaced_findings``), then the same for each of the ``others`` that have no place either."""
 
-    def __init__(self, key: str, frames: Sequence[str] = ()) -> None:
+    def __init__(
+        self, key: str, frames: Sequence[str] = (), others: Sequence[tuple[str, Sequence[str]]] = ()
+    ) -> None:
         self.key = key
-        message = f"{key}: no placement on its views passes the overlap lint"
-        super().__init__(unplaced_findings(message, key, frames))
+        self.keys = (key, *(each for each, _ in others))
+        found = [
+            finding
+            for each, drawn in ((key, frames), *others)
+            for finding in unplaced_findings(
+                f"{each}: no placement on its views passes the overlap lint", each, drawn
+            )
+        ]
+        super().__init__(found)
 
 
 def lay_out(

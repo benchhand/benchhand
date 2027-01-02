@@ -88,7 +88,6 @@ from typing import Any, Protocol
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
-from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelExportInput,
     KernelExportOutput,
@@ -120,7 +119,7 @@ from benchhand_core.process.fdm.readback import (
     print_roles,
 )
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
-from benchhand_core.process.registry import ProcessRegistry, resolved_material
+from benchhand_core.process.registry import ProcessRegistry, resolved_material, resolved_materials
 from benchhand_core.process.run import BuildContext, DispatchPlan, run_processes
 from benchhand_core.process.sheet.plugin import held as cut_held
 from benchhand_core.process.sheet.unfold import OPERATION as UNFOLD_OPERATION
@@ -252,20 +251,6 @@ class ReusedProcess:
     entry: str
     process: PartCacheProcess | None
     printed: Mapping[str, bytes] = field(default_factory=dict)
-
-
-def resolved_materials(
-    registry: ProcessRegistry, parts: Parts, materials: Mapping[str, ProjectMaterial]
-) -> dict[str, BaseModel]:
-    """Each served made part's material sub-table of its plugin's process, by part number, from the record's
-    ``materials``; a part whose material entry has none is left out, so it gets its plugin's built-in material."""
-    found: dict[str, BaseModel] = {}
-    for plugin, part in registry.served(parts):
-        entry = materials.get(part.file.material or "")
-        table = getattr(entry, plugin.id, None) if entry is not None else None
-        if isinstance(table, BaseModel):
-            found[part.pn] = table
-    return found
 
 
 def resolved_machines(

@@ -137,8 +137,9 @@ from benchhand_core.project.capture import (
     declared_model,
     linked_project_file,
 )
-from benchhand_core.project.checks.loaded import load_project
+from benchhand_core.project.checks.loaded import LoadedProject, load_project
 from benchhand_core.project.checks.run import run_save_checks, save_notes
+from benchhand_core.project.checks.unlisted import missing_warning
 from benchhand_core.project.drafts import captured_project_id, draft_captured
 from benchhand_core.project.entities import Unrepresentable, is_project_file, project_view
 from benchhand_core.project.explorations import (
@@ -231,7 +232,7 @@ from benchhand_core.project.versions import (
     tombstoned,
     tree_prefix,
 )
-from benchhand_core.record.finding import error, warning
+from benchhand_core.record.finding import error, pointer, warning
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock, hold_tag_lock
 
 __all__ = [
@@ -890,8 +891,13 @@ class _Save:
                 else:
                     findings.extend(resolved)
             loaded = load_project(root, judge)
+            unsupported = _unsupported_sheets(loaded)
+            if unsupported:
+                self.findings.extend(unsupported[1:])
+                raise _Refused(unsupported[0])
             checks = run_save_checks(loaded)
             findings.extend(save_notes(loaded))
+            findings.extend(missing_warning(loaded, loaded.flow.model))  # bead bhn-fvu9j
         return machines, findings, checks
 
     def _declared_models(self, source: _Source) -> Iterator[str]:
@@ -1153,6 +1159,42 @@ def _draws_a_sheet(derived: DerivedVersion) -> bool:
         cellfit.draws_sheet(derived.entities.settings, part, drawings.get(f"{pn}/drawing"))
         for pn, part in derived.entities.of_kind("part").items()
     )
+
+
+_SHEET_UNSUPPORTED_ACTION = "Write one of the values the message names, which the sheet layer draws."
+
+
+def _unsupported_sheets(project: LoadedProject) -> list[Finding]:
+    """A ``drawing.unsupported`` error for each sheet orientation or size of a part's ``[drawing.sheet]`` or of
+    ``benchhand.toml``'s ``default_sheet`` that the drawing layer doesn't draw, so the save makes no version the build
+    would leave undrawn (bead bhn-tokcz). A version saved before this refusal still opens and builds: its sheet is
+    ``unknown`` with ``drawing.unsupported`` and no PDF (``kernel.sheet_stage``)."""
+    settings = project.settings.document or {}
+    product = settings.get("drawing")
+    tables: list[tuple[str, str | None, object, tuple[str, ...]]] = [
+        (
+            project.settings.path,
+            None,
+            product.get("default_sheet") if isinstance(product, dict) else None,
+            ("drawing", "default_sheet"),
+        )
+    ]
+    for pn, part in project.parts.items():
+        drawing = (part.document or {}).get("drawing")
+        sheet = drawing.get("sheet") if isinstance(drawing, dict) else None
+        tables.append((part_file(pn), pn, sheet, ("drawing", "sheet")))
+    return [
+        error(
+            cellfit.UNSUPPORTED,
+            path,
+            f"{problem.message(path)}, so no version was made",
+            pointer=pointer(*problem.at),
+            subject=pn or problem.field,
+            action=_SHEET_UNSUPPORTED_ACTION,
+        )
+        for path, pn, sheet, at in tables
+        for problem in cellfit.sheet_table_problems(sheet, at)
+    ]
 
 
 def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:

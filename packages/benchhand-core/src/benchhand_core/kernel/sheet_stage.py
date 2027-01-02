@@ -151,6 +151,37 @@ _FINDINGS_MAX = 100
 _SCHEMA_FINDINGS_MAX = 10
 _FLAG_SLACK_MM = 0.01
 """How far a flag's number may stand past its frame, and its frame's sides differ, and still be read as one flag."""
+_KEEP_DESIGN = "keep the design as it is: never change a dimension, a fit or a part to fit the sheet"
+_SECOND_SHEET = (
+    "or put views on a second sheet: set multi_sheet = true in [drawing.sheet], or give a view sheet = 2"
+)
+LAYOUT_ACTION = (
+    "lay the sheet out another way: list a larger size in [drawing.sheet] sizes, try another scale or "
+    f'scale = "auto", or add a detail view of the crowded feature; {_SECOND_SHEET}; {_KEEP_DESIGN}'
+)
+"""What a sheet no listed size holds says to do (bead bhn-y9xhv): how to lay it out, never a design change."""
+UNPLACED_ACTION = (
+    'lay the sheet out another way: try another scale or scale = "auto", or add a detail view of the crowded '
+    f"feature; {_SECOND_SHEET}; {_KEEP_DESIGN}"
+)
+"""What an annotation with no place at a stated scale says to do: the placer decides it on the views before any
+paper is tried, so a larger sheet size doesn't give it room (review of PR #1819 r1, P2)."""
+UNSEEN_ACTION = (
+    "add a view that sees it: an orthographic view normal_to a face of it, or a section view through it; "
+    f"{_KEEP_DESIGN}"
+)
+"""What a sheet says to do when no view sees a feature a note's flag or a diameter's leader stands by (bead
+bhn-y9xhv): a section's kept side holds either."""
+ORTHOGRAPHIC_ACTION = (
+    "add an orthographic view that sees it: one normal_to a face of it, or along its axis for a round feature; a "
+    f"section view doesn't hold it yet; {_KEEP_DESIGN}"
+)
+"""What a sheet says to do when no view sees the surface an edge note, a profile frame or a detail view stands on:
+those look only at the orthographic views (review of PR #1819 r1, P2)."""
+_LAYOUT_ACTIONS = {"drawing.sheet_too_small": LAYOUT_ACTION, "drawing.layout_unplaced": UNPLACED_ACTION}
+_UNSEEN = re.compile(r"no view (sees|draws)")
+_SECTION_SEEN = re.compile(r"so no flag can stand by it|'s own rim, so no leader can end on it")
+"""The unseen refusals a section view can answer: a note's flag, and a diameter's leader on its rim."""
 
 
 def sheet_role(pn: str) -> str:
@@ -344,7 +375,35 @@ def _unfit(
         if found is not None:
             message = f"{pn}: the sheet isn't drawn: its {cellfit.CELLS[key].label} {found.text}"
             return _result(pn, CheckResultStatus.fail, found.code, message[:_MESSAGE_MAX], {"field": key})
-    return _scale_unfit(pn, drawing, defaults) or _notes_unfit(pn, drawing)
+    return (
+        _sheet_unsupported(pn, drawing, defaults)
+        or _scale_unfit(pn, drawing, defaults)
+        or _notes_unfit(pn, drawing)
+    )
+
+
+def _sheet_key(table: object, key: str) -> object:
+    """``table[key]`` when ``table`` is a table, else None."""
+    return table.get(key) if isinstance(table, Mapping) else None
+
+
+def _sheet_unsupported(
+    pn: str, drawing: Mapping[str, Any], defaults: Mapping[str, Any]
+) -> CheckResult | None:
+    """``unknown`` with ``drawing.unsupported`` for a sheet orientation or size the layer doesn't draw, each key the
+    part's ``[drawing.sheet]`` states, else the defaults' ``default_sheet``, as the kernel reads them: the save refuses
+    such a value (bead bhn-tokcz), so only a version saved before it holds one, and its sheet isn't drawn, nothing is
+    credited and a release may waive it, as when the kernel refuses it."""
+    sheet = {
+        key: _sheet_key(drawing.get("sheet"), key) or _sheet_key(defaults.get("default_sheet"), key)
+        for key in ("orientation", "sizes")
+    }
+    found = next(cellfit.sheet_table_problems(sheet, ("sheet",)), None)
+    if found is None:
+        return None
+    message = f"{pn}: the layer can't draw the sheet, so {sheet_role(pn)} isn't written: its {found.field} {found.why}"
+    report = {"field": found.field}
+    return _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
 
 
 def _scale_unfit(pn: str, drawing: Mapping[str, Any], defaults: Mapping[str, Any]) -> CheckResult | None:
@@ -1073,6 +1132,30 @@ def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf:
     run.results[pn] = _result(pn, CheckResultStatus.pass_, None, message, report)
 
 
+def layout_action(finding: Finding) -> Finding:
+    """``finding`` with the action that says how to lay the sheet out when it is one of layout or of a feature no
+    view sees, unless it names one of its own: never one that changes the design (bead bhn-y9xhv)."""
+    if finding.action is not None:
+        return finding
+    if _UNSEEN.search(finding.message):
+        seen = UNSEEN_ACTION if _SECTION_SEEN.search(finding.message) else ORTHOGRAPHIC_ACTION
+        return finding.model_copy(update={"action": seen})
+    action = _LAYOUT_ACTIONS.get(finding.code)
+    return finding if action is None else finding.model_copy(update={"action": action})
+
+
+def _reported(findings: Sequence[Finding]) -> list[dict[str, str]]:
+    return [
+        {"code": each.code, "message": each.message} | ({"action": each.action} if each.action else {})
+        for each in findings
+    ]
+
+
+def _with_action(message: str, findings: Sequence[Finding]) -> str:
+    action = next((each.action for each in findings if each.action), None)
+    return f"{message}; to fix it: {action}" if action else message
+
+
 def _unsupported_only(reply: KernelSheet) -> bool:
     """Whether the kernel refused the sheet only because it can't draw what the table asks for: every finding of its
     own refusal is ``drawing.unsupported``."""
@@ -1083,19 +1166,21 @@ def _unsupported_by_kernel(run: SheetRun, pn: str, findings: Sequence[Finding]) 
     """``pn``'s sheet ``unknown`` with ``drawing.unsupported`` and the kernel's findings, and its PDF withdrawn from
     the plan, as a sheet the plan holds back is: the layer can't draw what the table asks for, which a release
     waives (O11). Nothing is credited, and the build's findings don't carry them, so the build isn't failed."""
-    kept = [each.model_copy(update={"subject": pn}) for each in findings[:_FINDINGS_MAX]]
+    kept = [layout_action(each.model_copy(update={"subject": pn})) for each in findings[:_FINDINGS_MAX]]
     message = f"{pn}: the layer can't draw the sheet, so {sheet_role(pn)} isn't written: {kept[0].message}"
-    report = {"findings": [{"code": each.code, "message": each.message} for each in kept]}
+    message = _with_action(message, kept)
+    report = {"findings": _reported(kept)}
     run.results[pn] = _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
     run.withdrawn.add(pn)
 
 
 def _refused(run: SheetRun, pn: str, findings: Sequence[Finding]) -> None:
     """Fail ``pn``'s sheet with ``findings``, which the build's findings carry too."""
-    kept = [each.model_copy(update={"subject": pn}) for each in findings[:_FINDINGS_MAX]]
+    kept = [layout_action(each.model_copy(update={"subject": pn})) for each in findings[:_FINDINGS_MAX]]
     codes = ", ".join(dict.fromkeys(each.code for each in kept))
     message = f"{pn}: the sheet is refused, so {sheet_role(pn)} isn't written: {codes}: {kept[0].message}"
-    report = {"findings": [{"code": each.code, "message": each.message} for each in kept]}
+    message = _with_action(message, kept)
+    report = {"findings": _reported(kept)}
     run.results[pn] = _result(pn, CheckResultStatus.fail, kept[0].code, message[:_MESSAGE_MAX], report)
     run.findings.extend(kept)
 
