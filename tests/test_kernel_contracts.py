@@ -1445,7 +1445,7 @@ def test_the_model_build_descriptor_names_idempotency_key_and_its_input_declares
     entry = _registry_entries()["model.build"]
     assert entry["descriptor"]["idempotency_key"] == "idempotency_key"
     bundled = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
-    assert sorted(bundled["properties"]) == ["idempotency_key", "kernel", "parts", "version"]
+    assert sorted(bundled["properties"]) == ["idempotency_key", "kernel", "parts", "supersede", "version"]
     assert violations(BUILD, {"version": "0.1.0", "idempotency_key": "build:2026-12-18:01"}) == []
     assert _paths(BUILD, {"version": "0.1.0", "idempotency_key": "has space"}) == [
         ("/idempotency_key", f"{CONTRACTS}jobs/job.schema.json#/$defs/IdempotencyKey/pattern")

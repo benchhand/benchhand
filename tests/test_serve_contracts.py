@@ -53,6 +53,7 @@ EVENT_TYPES = [
     "build.started",
     "build.finished",
     "build.attached",
+    "build.cancelled",
     "build.failed",
     "release.composed",
     "flow.stage_changed",
