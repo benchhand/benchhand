@@ -814,7 +814,7 @@ reason = "provider warm state; providers kept"
 [[module]]
 path = "tests/test_xdist_loadgroup.py"
 disposition = "keep"
-reason = "new v8 test module: pytest-xdist's --dist loadgroup, which task test-wheel and flatmat's suite run with, keeps a module marked xdist_group on one worker, so its module fixture is built once in the run"
+reason = "new v8 test module: pytest-xdist's --dist loadgroup, which task test-wheel and flatmat's suite run with, keeps a module marked xdist_group on one worker, so its module fixture is built once in the run; and each lamp-building module fixture of tests/test_release_providers.py has its cases in one xdist group of its own"
 
 [[module]]
 path = "tests/test_celcheck_findings.py"
