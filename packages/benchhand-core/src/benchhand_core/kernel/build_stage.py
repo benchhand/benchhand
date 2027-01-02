@@ -55,6 +55,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.process import KILL_SECONDS
+from benchhand_core.kernel.overlap import halt_flag, halted
 from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
@@ -159,7 +160,7 @@ class HostPartsKernel:
         self._cancelled = cancelled
         self._uses: dict[str, ProviderUse] = {}
         self._launched: dict[str, list[LaunchedEnvironment | None]] = {}
-        self._launch_keys: dict[str, str | None] = {}
+        self._launch_keys: dict[tuple[int, str], str | None] = {}
         self._launches = threading.Lock()
         self._using = threading.Lock()
         self._kept: dict[str, ProviderLease] = {}
@@ -174,11 +175,12 @@ class HostPartsKernel:
             return {name: tuple(found) for name, found in self._launched.items()}
 
     def launch_key(self, name: str) -> str | None:
-        """The digest of the environment key the host launched the process of ``name`` in that ran its latest
-        request, as the lease's use of it reports it: None before one ran, for one that wasn't dispatched, or when
-        the host launched it in no environment it built."""
+        """The digest of the environment key the host launched the process of ``name`` in that ran the latest request
+        of the calling thread, as the lease's use of it reports it: None before one ran, for one that wasn't
+        dispatched, or when the host launched it in no environment it built. Kept by thread, as the process stage
+        sends its parts' requests side by side (bead bhn-qtk93)."""
         with self._launches:
-            return self._launch_keys.get(name)
+            return self._launch_keys.get((threading.get_ident(), name))
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         name = provider_of(kernel)
@@ -222,7 +224,7 @@ class HostPartsKernel:
         this job was cancelled meanwhile: one job's cancel never fails another's work (bead bhn-y8hlu)."""
         outcome = self._send_once(name, out_dir, sendable, hook)
         failure = outcome.failure if isinstance(outcome, HookOutcome) else outcome
-        if failure is None or not displaced(failure) or self._cancelled():
+        if failure is None or not displaced(failure) or self._stopped():
             return outcome
         if not _emptied(self._host.project_root, out_dir):
             return outcome
@@ -239,7 +241,7 @@ class HostPartsKernel:
         hook: str,
     ) -> HookOutcome | ProviderFailure | None:
         with self._launches:
-            self._launch_keys.pop(name, None)
+            self._launch_keys.pop((threading.get_ident(), name), None)
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
@@ -261,7 +263,8 @@ class HostPartsKernel:
             }
             sent = None if clock is None else clock.since_start()
             watch = None if clock is None else _SlotWait(clock)
-            pending = lease.call(hook, params, watch=watch)
+            halts = halt_flag()  # read on the connection's sender thread too, outside this thread's context
+            pending = lease.call(hook, params, watch=watch, stopped=lambda: self._cancelled() or halts())
             outcome = self._wait(pending)
             if not pending.dispatched:
                 self._unsent(lease)
@@ -325,18 +328,22 @@ class HostPartsKernel:
     def _record_launch(self, name: str, uses: Sequence[ProviderUse]) -> None:
         ran = [use.environment_key for use in uses if use.name == name]
         with self._launches:
-            self._launch_keys[name] = ran[0] if len(ran) == 1 else None
+            self._launch_keys[(threading.get_ident(), name)] = ran[0] if len(ran) == 1 else None
             for use in uses:
                 found = self._launched.setdefault(use.name, [])
                 if use.environment not in found:
                     found.append(use.environment)
+
+    def _stopped(self) -> bool:
+        """Whether the job was cancelled, or a failure beside this request's work halted it (:mod:`overlap`)."""
+        return self._cancelled() or halted()
 
     def _wait(self, pending: Any) -> HookOutcome:
         while True:
             try:
                 return pending.result(_POLL_S)
             except TimeoutError:
-                if self._cancelled():
+                if self._stopped():
                     pending.cancel()
                     return pending.result(None)
 

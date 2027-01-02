@@ -343,6 +343,7 @@ class Connection:
         reply_headroom: float | None = None,
         budget_cap: float | None = None,
         watch: SlotWatch | None = None,
+        stopped: Callable[[], bool] | None = None,
     ) -> Future[Any]:
         """Send a hook request and return its future: the validated result, or a `ProviderFailure`. Raises one,
         before anything is sent, when the connection isn't ready or has ended, the provider didn't declare the
@@ -368,7 +369,12 @@ class Connection:
         lock that registers it, so before its reply can be read. A request that never gets a slot, as one stopped or
         displaced in the queue, hears no `admitted()`, and one that ends unsent, as one whose deadline passed
         between its slot and its first byte, hears no `sent()`. The caller tells the wait from the run by them (bead
-        bhn-1zdp5); the wait still counts against the deadline (FR-019)."""
+        bhn-1zdp5); the wait still counts against the deadline (FR-019).
+
+        `stopped`, when given, is the caller's stop flag, read under the state lock each time the request could go
+        out, up to its first byte: once it reads true the request is sent at no point and ends with
+        `request-cancelled`, so a request that waited for a slot behind one its caller stopped isn't sent as that slot
+        frees. It must return at once and raise nothing."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
         if (request.kind, request.hook_id) not in self.negotiated.hooks:
@@ -391,6 +397,7 @@ class Connection:
             headroom=reply_headroom,
             cap=budget_cap,
             watch=watch,
+            stopped=stopped,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
         admitted = self._admit(waiter)
