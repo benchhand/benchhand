@@ -78,7 +78,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Conformance kit against every built-in provider and the reference provider | `provider-conformance` | | | Yes | `provider-conformance` job, heavy tier |
 | The kernel locks match their `uv.lock` files and the manifests, and the kernel suites pass in their own environments ([providers/kernel/README.md](../providers/kernel/README.md)) | `kernel-lock --check`, `kernel-test` | | | | `provider-conformance` job, heavy tier |
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
-| Prose on changed Markdown | none (`uvx slopvac`) | | | | `lint` job, pull requests only |
+| Prose on added or changed Markdown (`uvx slopvac`; the release-please `CHANGELOG.md` is left out) | `prose` | Staged Markdown | | | `lint` job, pull requests only, as `task prose -- FETCH_HEAD` |
 | Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate. `task release-gate` is also the lead's local milestone gate before a cut, not a step of a release workflow |
 | Pull request title is a Conventional Commit | none (a script step) | | | | `pr-title` workflow: each pull request, again when its title is edited |
 
@@ -282,7 +282,7 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Action pinning | slopvac pinact, SHA pins; harness-plugins SHA pins; astro-up and platevault use tags | pin by full SHA with a version comment; one updater owns the pins | Tags (`@v4`) | Added pinact 5.0.2. All `uses:` are full SHAs with a comment, each checked against the GitHub API. The hook checks for a full SHA; CI also checks the comment matches. |
 | YAML lint | slopvac yamllint | `check-yaml` | None | `check-yaml` in the hook (syntax). yamllint left out: actionlint covers workflows, and the other YAML is small. |
 | TOML lint and format | slopvac taplo | `taplo fmt --check` | None | Added taplo 0.10.0 with `.taplo.toml`. |
-| Markdown lint | slopvac markdownlint-cli2, Vale, slopvac itself | `markdownlint-cli2` | slopvac on changed `.md` files in CI | Kept slopvac. Recommend only: markdownlint would flag the existing ADRs and plan en masse. |
+| Markdown lint | slopvac markdownlint-cli2, Vale, slopvac itself | `markdownlint-cli2` | slopvac on changed `.md` files in CI | Kept slopvac, on the staged `.md` files in the pre-commit hook too (`task prose`). Recommend only: markdownlint would flag the existing ADRs and plan en masse. |
 | Spelling | slopvac, astro-up and platevault use typos | typos (cspell as an alternative) | None | Added typos 1.52.2 with `_typos.toml`. |
 | Links | slopvac lychee (online in CI, offline option) | `lychee --offline` in a hook, online in CI | None | Recommend only: `lychee --offline` on `docs/` and `README.md`, online weekly. Needs a decision on which URLs to accept. |
 | Large files | astro-up (`--maxkb=2000`), platevault | `--maxkb=512` | None | Added `check-added-large-files` at 1 MiB, generated validators excluded (the largest is 900 KiB). |
