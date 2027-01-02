@@ -14,8 +14,8 @@ from collections.abc import Mapping
 CODES: Mapping[str, str] = {
     "build.assembly_incomplete": "a leaf of the assembly names a part this build has no verified STEP and GLB for, or the assembly places no part at all, so no assemble stage is sent and the build gets no receipt",
     "build.attach_failed": "a build of every part couldn't be attached because a write of its objects, its large files or its ref failed, so no ref names it and the version stays queued for a retry",
-    "build.attach_promoted": "a fresh build of a version whose kept build under builds/<version-commit> reused results from the result cache replaces it, so a release can take the version; the prior build is kept under build-superseded/<version-commit>/<its commit>",
     "build.attach_kept": "a build's version already has a whole build under builds/<version-commit>, so that one is kept and this build is discarded",
+    "build.attach_promoted": "a fresh build of a version whose kept build under builds/<version-commit> reused results from the result cache replaces it, so a release can take the version; the prior build is kept under build-superseded/<version-commit>/<its commit>",
     "build.attach_stopped": "a build of every part was stopped after its commit gate and before its attach, as a service's close stops a job, so nothing names the build, the job fails and the version stays queued for the next open",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
     "build.checks_invalid": "a build's checks.json breaks its published contract, such as a result with a limit and no measured value, so it isn't published and the build has no receipt",
