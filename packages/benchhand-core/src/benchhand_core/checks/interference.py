@@ -664,7 +664,9 @@ def interference_input(
     """The kernel's ``interference`` request, as JSON, over the scene's ``instances`` and the ``geometry`` of the
     version, naming each of ``pairs`` so that the reply holds a row for each, an overlap of none included, with each
     pair's press ``fits`` (:func:`surface_fits`) and the ``features`` file, a ``KernelFileRef``, they're read from.
-    The caller validates it against the contract."""
+    Each pair names its two occurrences sorted, whichever way ``pairs`` does, so that the kernel, which echoes them in
+    its row, gives one pair one row however the assembly orders its occurrences; a fit names its hole's occurrence,
+    so no fit depends on that order. The caller validates it against the contract."""
     fits = fits or {}
     request: dict[str, Any] = {
         "operation": "interference",
@@ -673,7 +675,11 @@ def interference_input(
             {"occurrence": each.path, "pn": each.pn, "placement": list(each.placement)} for each in instances
         ],
         "pairs": [
-            {"a": one, "b": other, **({"fits": list(fits[(one, other)])} if (one, other) in fits else {})}
+            {
+                "a": min(one, other),
+                "b": max(one, other),
+                **({"fits": list(fits[(one, other)])} if (one, other) in fits else {}),
+            }
             for one, other in pairs
         ],
     }

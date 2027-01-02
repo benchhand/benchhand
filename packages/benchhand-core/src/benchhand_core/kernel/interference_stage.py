@@ -50,13 +50,16 @@ INTERFERENCE_OPERATION = "interference"
 @dataclass(frozen=True)
 class KernelInterference:
     """What the interference came to: the ``provider`` asked, the validated ``output``, or the ``finding`` of a call
-    that gave no usable output."""
+    that gave no usable output, and the hook's whole ``reply``, which the result cache stores rows from only when
+    its coverage is ``pass`` (:func:`~benchhand_core.kernel.result_cache.store_pairs`); None when the caller holds
+    none, so nothing is stored."""
 
     provider: str
     output: KernelInterferenceOutput | None = None
     finding: Finding | None = None
     deadline_s: float | None = None
     """The seconds of the hook's deadline when the call gave no output because it passed it, else None."""
+    reply: HookOutcome | None = None
 
 
 class InterferenceKernel(Protocol):
@@ -72,4 +75,5 @@ class InterferenceKernel(Protocol):
 def interference_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelInterference:
     """The interference's result from the hook's ``outcome`` on the provider ``name``."""
     output, finding, deadline = inspection_of(name, outcome, INTERFERENCE_OPERATION, KernelInterferenceOutput)
-    return KernelInterference(name, output, finding, deadline)
+    reply = outcome if isinstance(outcome, HookOutcome) else None
+    return KernelInterference(name, output, finding, deadline_s=deadline, reply=reply)

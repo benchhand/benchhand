@@ -51,7 +51,9 @@ from benchhand_core.kernel.result_cache import (
     ResultCache,
     evict,
     lookup_fea,
+    receipt_row,
     result_key,
+    reused_from,
     store_fea_case,
 )
 from benchhand_core.record.finding import warning
@@ -195,14 +197,6 @@ def _sound(hit: Hit, case: CaseKey, document: FeaCaseKeyDocument) -> bool:
     )
 
 
-def reused_from(hit: Hit) -> CheckResultReusedFrom:
-    """The version, commit and job that ran ``hit``'s solve and stored it."""
-    produced = hit.entry.produced
-    return CheckResultReusedFrom(
-        version=produced.version, version_commit=produced.version_commit, job=produced.job
-    )
-
-
 def marked(results: Sequence[CheckResult], hits: Mapping[CaseKey, Hit]) -> list[CheckResult]:
     """``results`` with each judged from a hit's report marked ``source: reused``, naming where it came from."""
     subjects = {load_case_subject(*case): hit for case, hit in hits.items()}
@@ -216,21 +210,9 @@ def marked(results: Sequence[CheckResult], hits: Mapping[CaseKey, Hit]) -> list[
 
 
 def receipt_rows(hits: Mapping[CaseKey, Hit]) -> list[dict[str, Any]]:
-    """The receipt's ``reused_results`` row of each hit, in lookup order."""
-    rows = []
-    for hit in hits.values():
-        entry = hit.entry
-        rows.append(
-            {
-                "kind": "fea",
-                "key": entry.key,
-                "key_document": entry.key_document.model_dump(mode="json", by_alias=True, exclude_none=True),
-                "entry": producer_of(entry.key),
-                "payload_sha256": entry.payload_sha256,
-                "reused_from": reused_from(hit).model_dump(mode="json", exclude_none=True),
-            }
-        )
-    return rows
+    """The receipt's ``reused_results`` row of each hit (:func:`~benchhand_core.kernel.result_cache.receipt_row`),
+    in lookup order."""
+    return [receipt_row(hit) for hit in hits.values()]
 
 
 def store_solved(

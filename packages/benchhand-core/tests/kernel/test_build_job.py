@@ -55,6 +55,7 @@ from benchhand_core.kernel.sweep_stage import KernelSweep, sweep_of
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
+from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import error
 from benchhand_core.report import ReportRefusedError
 from benchhand_core.viewer import render_viewer, scene_joints, scene_marks
@@ -333,7 +334,7 @@ class FakeKernel:
             return interference_of(f"kernel-{kernel.value}", refused)
         if self.interfered is not None:
             return self.interfered(request)
-        return KernelInterference(f"kernel-{kernel.value}", interference_reply(request))
+        return interference_hook(f"kernel-{kernel.value}", interference_reply(request))
 
     def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
         self.reaches.append((kernel, out_dir, request))
@@ -356,14 +357,25 @@ def host_refusal(out_dir: Path) -> ProviderFailure | None:
     return None
 
 
+def interference_hook(
+    name: str, output: KernelInterferenceOutput, coverage: str = "pass"
+) -> KernelInterference:
+    """The host's account of the hook reply carrying ``output`` with ``coverage``, as the real kernel port gives it:
+    its whole reply too, which the result cache stores rows from only when its coverage is ``pass``."""
+    reason = None if coverage == "pass" else "kernel.timeout: the interference ran out"
+    dumped = output.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return interference_of(name, HookOutcome(coverage, reason, {"output": dumped}))
+
+
 def interference_reply(
     request: KernelInterferenceInput, overlaps: dict[tuple[str, str], list[dict[str, Any]]] | None = None
 ) -> KernelInterferenceOutput:
     """An ``interference`` reply with a row for each pair of ``request``, in its order: no overlap, unless
-    ``overlaps`` gives the components of the pair, each ``{volume_mm3, bbox}``."""
+    ``overlaps`` gives the components of the pair, either way round, each ``{volume_mm3, bbox}``."""
     rows = []
     for pair in request.pairs or []:
-        components = (overlaps or {}).get((pair.a, pair.b), [])
+        given = overlaps or {}
+        components = given.get((pair.a, pair.b), given.get((pair.b, pair.a), []))
         total = sum(each["volume_mm3"] for each in components)
         rows.append({"a": pair.a, "b": pair.b, "overlap_mm3": total, "components": components})
     kernel_id = {"name": "build123d", "version": "0.13.0"}

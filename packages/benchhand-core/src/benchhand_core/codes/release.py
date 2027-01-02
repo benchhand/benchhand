@@ -26,6 +26,7 @@ CODES: Mapping[str, str] = {
     "release.pending_moved": "the version's pending release ref names another approval than the commit the call names, such as one stored since, so nothing is withdrawn and it stays pending",
     "release.record_unreadable": "the version's manifest, save checks, requirements or source, or its build's receipt or checks, can't be read, so no gate view is formed",
     "release.released": "the version's release tag exists, so it isn't approved again",
+    "release.reused_results": "the kept build's receipt lists a result it reused from the result cache instead of running it, so outputs_present fails, which no waiver clears, and the version is built again with fresh before it is released",
     "release.sign_failed": "git couldn't sign the release tag, or couldn't say whether a signing key is set, and no release tag is there, so the approval stays pending for a rerun of release.compose",
     "release.stale": "the gate view the user approved isn't the view now, so the approval is refused with the fresh digest",
     "release.unplanned_entry": "a handover zip entry the version needs has no planned role in its build, so it can't ship",

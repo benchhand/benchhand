@@ -400,7 +400,8 @@ def test_one_interference_request_names_every_pair_of_the_scene_and_each_gets_a_
     assert (name, out_dir) == (KernelName.cadquery, done.job.folder / "interference")
     asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
     assert violations(REQUEST, asked) == []
-    assert [f"{each['a']}+{each['b']}" for each in asked["pairs"]] == LAMP_PAIRS
+    sent = ["+".join(sorted(pair.split("+"))) for pair in LAMP_PAIRS]  # each pair's occurrences sorted
+    assert [f"{each['a']}+{each['b']}" for each in asked["pairs"]] == sent
     assert {(each["occurrence"], each["pn"]) for each in asked["occurrences"]} == {
         ("base", "LMP-0001"),
         ("base-bushing", "LMP-0008"),
