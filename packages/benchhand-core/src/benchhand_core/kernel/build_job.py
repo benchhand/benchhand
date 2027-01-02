@@ -820,7 +820,8 @@ def _build_admitted(
         job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings), launches=launches
     )
     built.checks = registry.check_registry(materials)
-    call.stages.watch(partial(_found_so_far, built), partial(_failed_so_far, built))  # as each stage ends (bhn-8uino)
+    # each stage's findings, and whether the build recorded a failure, as the stage ends (bead bhn-8uino)
+    call.stages.watch(partial(_found_so_far, built), partial(_failed_so_far, built))
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
     _plan_images(built, solver)  # a picture of each load case is asked for when a solver is present
@@ -3472,7 +3473,8 @@ def _failed_so_far(built: _Rows) -> bool:
     the documents or the FreeCAD document, each of which the build's final result fails on (bead bhn-8uino). An
     error finding alone is none: a build can hold one and succeed."""
     stops = (built.assembly_error, built.documents.error, built.document_error)
-    return any(row["state"] not in DONE for row in built.rows.values()) or any(each is not None for each in stops)
+    unbuilt = any(row["state"] not in DONE for row in built.rows.values())
+    return unbuilt or any(each is not None for each in stops)
 
 
 def _errors(built: _Rows, order: Sequence[str] | None, stopped: Finding | None) -> tuple[Finding, ...]:
