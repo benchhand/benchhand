@@ -33,6 +33,7 @@ from benchhand_core.checks.limits import within
 
 __all__ = [
     "LIMIT_MISSING",
+    "MASS_RECORD_MISSING",
     "MASS_UPPER_BOUND",
     "MEASUREMENT_MISSING",
     "mass_is_upper_bound",
@@ -45,6 +46,7 @@ MASS_TARGET = "mass_target"
 LIMIT_MISSING = "limit.missing"
 MEASUREMENT_MISSING = "measurement.missing"
 MASS_UPPER_BOUND = "mass.upper_bound"
+MASS_RECORD_MISSING = "mass.record_missing"
 
 
 def mass_is_upper_bound(part: PartFile) -> bool:
@@ -59,11 +61,14 @@ def mass_is_upper_bound(part: PartFile) -> bool:
 def withheld_mass(row: Mapping[str, Any], part: PartFile | None) -> dict[str, Any] | None:
     """A copy of the ``checks.json`` row ``row`` turned ``unknown`` with ``mass.upper_bound``, when it is a
     ``mass_target`` pass an older build published for a part whose pinned record ``part`` makes the nominal solid
-    mass only an upper bound; else None. Before bead bhn-b8h6v such a bound passed within the band, but the printed
+    mass only an upper bound; else None. With no pinned record to judge it by, the pass is ``unknown`` with
+    ``mass.record_missing`` (bead bhn-aal4t): the nominal mass may be only a bound. Before bead bhn-b8h6v such a bound passed within the band, but the printed
     part weighs less and may lie below it. The row's ``measured`` and ``limit`` stay."""
     if row.get("check") != MASS_TARGET or row.get("status") != "pass":
         return None
-    if part is None or not mass_is_upper_bound(part):
+    if part is None:
+        return _record_missing(row)
+    if not mass_is_upper_bound(part):
         return None
     message = (
         f"{row.get('subject')}: an older build marked mass_target as passed on the nominal solid mass, but the part "
@@ -71,7 +76,22 @@ def withheld_mass(row: Mapping[str, Any], part: PartFile | None) -> dict[str, An
         "less than the band; it counts as unknown. Weigh a printed part, or state infill_pct = 100 in [hints.fdm] "
         "if it prints solid, then build again"
     )
-    return {**row, "status": "unknown", "reason": MASS_UPPER_BOUND, "message": message}
+    return _withheld(row, MASS_UPPER_BOUND, message)
+
+
+def _record_missing(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of the ``mass_target`` pass ``row`` turned ``unknown`` with ``mass.record_missing``."""
+    message = (
+        f"{row.get('subject')}: the build marked mass_target as passed, but the part record of the version it built "
+        "can't be read, so whether that mass is only an upper bound can't be told; it counts as unknown. Build the "
+        "saved version again"
+    )
+    return _withheld(row, MASS_RECORD_MISSING, message)
+
+
+def _withheld(row: Mapping[str, Any], code: str, message: str) -> dict[str, Any]:
+    """A copy of the pass ``row`` turned ``unknown`` with ``code`` and ``message``; its ``measured`` and ``limit`` stay."""
+    return {**row, "status": "unknown", "reason": code, "message": message}
 
 
 def _result(

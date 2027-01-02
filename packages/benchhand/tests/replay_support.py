@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import signal
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from benchhand_core.project.plan import Plan, PlanStep, begin_plan
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref
 from benchhand_core.project.store import Store, find_store, new_ulid
-from wait_support import poll
+from pause_support import wait_until_ready
 
 OLD, NEW = b"old = 1\n", b"new = 2\n"
 PART = "part.toml"
@@ -91,8 +92,24 @@ def killed_in(pauses: Path, point: str, run: Callable[[], object]) -> None:
             run()
         finally:
             os._exit(1)
-    ready = signal_file(pauses, point, "ready")
-    poll(ready.exists, 10)
-    os.kill(pid, signal.SIGKILL)
-    _, status = os.waitpid(pid, 0)
-    assert ready.exists() and os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+    left: list[int] = []
+
+    def ended() -> bool:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            left.append(status)
+        return bool(done)
+
+    # No deadline of its own (bead bhn-thd1c): the runner's watchdog ends a hang, and the child is killed and reaped on
+    # every way out, so an interrupted wait leaves none behind.
+    try:
+        wait_until_ready(
+            signal_file(pauses, point, "ready"), ended, lambda: f"the child left before {point}: {left}"
+        )
+    finally:
+        if not left:  # still ours: a child that wrote the marker, or one the wait never saw leave
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+            left.append(os.waitpid(pid, 0)[1])
+    status = left[0]  # a child that left on its own after the marker wasn't stopped at the point: not SIGKILL
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status

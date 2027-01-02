@@ -27,6 +27,13 @@ def poll(predicate: Callable[[], object], deadline: float = WAIT, *, interval: f
     return True
 
 
+def until(predicate: Callable[[], object], *, interval: float = POLL_INTERVAL) -> None:
+    """Poll `predicate` every `interval` seconds until it is true, with no deadline: the wait is for an event a host
+    under load only slows, and the runner's watchdog (pytest-timeout) ends a hang, with the stack of where it waits."""
+    while not predicate():
+        time.sleep(interval)
+
+
 def wait_until(
     predicate: Callable[[], object], deadline: float = WAIT, *, what: str, interval: float = POLL_INTERVAL
 ) -> None:

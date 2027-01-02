@@ -80,6 +80,14 @@ repos:
         language: system
         pass_filenames: false
         stages: [pre-commit]
+      # The prose gate on the staged Markdown, the task CI's prose gate calls on a pull request's (bead bhn-7mv3k).
+      - id: prose
+        name: slopvac (staged Markdown)
+        entry: task prose
+        language: system
+        pass_filenames: false
+        files: \.md$
+        stages: [pre-commit]
       - id: gitleaks
         name: gitleaks (staged changes)
         entry: task secrets

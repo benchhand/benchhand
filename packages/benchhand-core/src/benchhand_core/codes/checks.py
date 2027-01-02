@@ -77,6 +77,7 @@ CODES: Mapping[str, str] = {
     "machine.rules_relabel": "an update of a press brake's rules table, a project's override or a machine.edit, gives another source while keeping a figure the table holds, which would then read as coming from that source, so the machine isn't resolved or written",
     "machine.tool_duplicate": "a press brake's entry holds two punches or two dies of one name, so a bend row or a part's hints couldn't name one of them and the machine isn't resolved or written",
     "machine.tool_geometry": "a gooseneck punch's throat doesn't sit between its tip and its height, with throat_bottom_mm under throat_top_mm, so the machine isn't resolved or written",
+    "mass.record_missing": "a kept build's mass_target pass has no part record of the version it built to judge it by, as the version commit can't be resolved or its part.toml doesn't load, so the nominal mass may be only an upper bound and the pass counts as unknown",
     "mass.upper_bound": "a part's nominal solid mass is only an upper bound, as an FDM part printed below 100 % infill weighs less, and it isn't below the target's band, so mass_target can't show the printed mass is within it and is unknown",
     "material.missing": "a made part has no material sub-table for its process, so the process checks that need one are unknown",
     "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",

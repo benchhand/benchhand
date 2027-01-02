@@ -28,7 +28,7 @@ A made part's `part.toml`. `[parameters]` lists every parameter its `model.py` r
 ```toml https://benchhand.dev/contracts/project/part.schema.json
 ```
 
-Its `model.py`. `build` takes the parameters' values by name and returns the part:
+Its `model.py`. `build` takes the parameters' values by name and returns the part. Import each name it uses by name, as here, never with `*`. The kernel lives in benchhand's own environment, where your editor can't resolve it, so after a star import the editor flags every name as undefined:
 
 ```python example:part/model.py
 ```

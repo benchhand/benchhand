@@ -354,6 +354,11 @@ class EnvironmentBuilder:
         default_factory=dict, repr=False
     )
     _history_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _supported: set[str] = field(default_factory=set, repr=False)
+    """Each ``requires-python`` a CPython uv can select was found to meet, by ``require_supported_python`` (which lists
+    afresh on every call). The resolution inside a build or warm-up runs after that call and trusts this, rather than
+    list every interpreter on the host again (bead bhn-thd1c). A CPython removed since is still for ``uv python find``
+    to report; a range that met none is never kept, so a CPython installed since is seen."""
 
     def sources(self) -> UvSources:
         """The one default index of a lock that names none, as uv's environment and settings name it. Raises
@@ -435,19 +440,27 @@ class EnvironmentBuilder:
     ) -> None:
         """Raise the ``EnvironmentBuildFailure`` of a ``requires-python`` that no CPython of the supported range
         meets, before the caller prepares a lock or builds a wheel for it. It runs ``uv python list`` twice and
-        nothing else. A list that can't be read leaves the question to uv, which fails on the combined range."""
+        nothing else, afresh on every call: what the caller goes on to prepare rests on it, so a range that met before
+        isn't trusted. A list that can't be read leaves the question to uv, which fails on the combined range."""
         call, envs = self._begin(None, cancel)
         try:
-            self._require_supported_python(request, call, envs)
+            self._require_supported_python(request, call, envs, trust_met=False)
         except ToolStopped as stopped:
             raise _stopped(stopped, call) from None
 
-    def _require_supported_python(self, request: BuildRequest, call: _Call, envs: Path) -> None:
+    def _require_supported_python(
+        self, request: BuildRequest, call: _Call, envs: Path, *, trust_met: bool
+    ) -> None:
         if not request.requires_python.strip():
             return  # the supported range itself: what uv can select within it is for uv to say
+        if trust_met and request.requires_python in self._supported:
+            return
         versions = self._selectable_cpythons(call, envs)
         if versions and not meets_supported(request.requires_python, versions):
+            self._supported.discard(request.requires_python)
             raise _unsupported_python(request)
+        if versions:
+            self._supported.add(request.requires_python)
 
     def _selectable_cpythons(self, call: _Call, envs: Path) -> list[Version]:
         """The CPython versions uv can select: its downloads and the interpreters found on the host. Empty when
@@ -576,7 +589,7 @@ class EnvironmentBuilder:
         """The key, the resolved set and the interpreter of ``request``."""
         _refuse_aliases(request.files)
         sources = self.sources()  # before any lookup: a found folder is never credited under another source
-        self._require_supported_python(request, call, envs)
+        self._require_supported_python(request, call, envs, trust_met=True)
         interpreter = self._interpreter(
             supported_python(request.requires_python), call, envs, install=install_python
         )
