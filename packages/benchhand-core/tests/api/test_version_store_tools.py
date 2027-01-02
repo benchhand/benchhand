@@ -27,7 +27,13 @@ from typing import Any
 import pygit2
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
 from benchhand_contracts.validation import violations
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
@@ -52,6 +58,7 @@ from benchhand_core.project.plan import ABORT, RESUME, Replayed, replay
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import lock
 from benchhand_core.storage.lock import hold_store_lock
+from benchhand_core.tools import version_store
 from git_support import git, plain_git
 from project.decision_support import SessionSlot
 from project.plan_support import Child, head, intent_exists, site_at
@@ -1319,3 +1326,35 @@ def test_record_edit_of_an_unreadable_file_is_record_unreadable_and_writes_nothi
     assert (
         sorted(each.relative_to(world.root) for each in (world.root / ".benchhand").rglob("*")) == benchhand
     )
+
+
+def test_each_save_check_that_didn_t_pass_is_an_envelope_finding_the_failing_first_and_the_rest_counted() -> (
+    None
+):
+    """PR #1818 r1: a save's check evidence sat only in ``payload.checks``, which the cut may stand in for whole.
+    Each check that didn't pass is a finding, which the cut pages and never evicts for its summary."""
+
+    def check(n: int, status: CheckResultStatus) -> CheckResult:
+        return CheckResult(
+            milestone=CheckResultMilestone.save,
+            check="assembly_lint",
+            subject=f"S-{n}",
+            status=status,
+            message="m",
+        )
+
+    checks = [
+        check(0, CheckResultStatus.warn),
+        check(1, CheckResultStatus.pass_),
+        *(check(n, CheckResultStatus.fail) for n in range(2, 62)),
+    ]
+
+    found = version_store._check_findings(checks)  # noqa: SLF001
+
+    named = [each for each in found if each.code == version_store.CHECK_NOT_PASSED]
+    assert len(named) == version_store.CHECKS_NAMED
+    assert all(each.severity is Severity.error for each in named)  # the 60 failing come before the warning
+    assert named[0].subject == "assembly_lint/S-2"
+    (counted,) = [each for each in found if each.code == version_store.CHECKS_NOT_PASSED_COUNTED]
+    assert counted.message.startswith("11 more save checks")
+    assert [each.severity for each in version_store._check_findings(checks[:2])] == [Severity.warning]  # noqa: SLF001

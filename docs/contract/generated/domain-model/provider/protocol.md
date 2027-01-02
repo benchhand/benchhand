@@ -2444,7 +2444,7 @@ What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): th
 | `parts` | `object[1..5000]` | yes |  |
 | `formats` | `KernelExportFormat = stl\|3mf[0..2]` | yes |  |
 | `outputs` | `object[0..10000]` | yes | Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069) |
-| `plates` | `KernelExportPlate[0..1000]` | no | The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, each once across the request, lying in their `rotation` |
+| `plates` | `KernelExportPlate[0..1000]` | no | The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, lying in their `rotation`. A part's items may repeat, on one plate or across plates, one item per copy the BOM counts (provider/protocol 2.38.0), while the part is defined once in `parts` and `geometry` |
 
 ### `KernelExportInput.parts`
 
