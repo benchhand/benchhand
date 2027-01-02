@@ -15,10 +15,9 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, NamedTuple
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.provider.protocol_schema import KernelDiffInput, KernelIdentity
@@ -28,6 +27,7 @@ from benchhand_kernel.diff import serve_diff
 from benchhand_kernel.pool import PartFailure, PartJob, Pool, usable_cpus
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 from benchhand_provider.context import Request
+from held_deadline_support import Watch, gone, run_to_deadline
 from wait_support import poll
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -62,60 +62,17 @@ def _serve(
     return result
 
 
-class _Clock:
-    """The pool's monotonic clock, held still until the test moves it, so the requested deadline passes when the
-    test says and no real time decides it."""
-
-    START = 1000.0
-
-    def __init__(self) -> None:
-        self._now = self.START
-        self._lock = threading.Lock()
-
-    def monotonic(self) -> float:
-        with self._lock:
-            return self._now
-
-    def set(self, now: float) -> None:
-        with self._lock:
-            self._now = now
-
-
-class _Watch(NamedTuple):
-    """What a test watches for around the deadline: ``running`` once every worker it expects is on its part,
-    ``killed`` once they are all gone."""
-
-    running: Callable[[], bool]
-    killed: Callable[[], bool]
-
-
 def _serve_to_deadline(
-    base: Path, pairs: list[dict[str, Any]], budget_s: float, monkeypatch: pytest.MonkeyPatch, watch: _Watch
+    base: Path, pairs: list[dict[str, Any]], budget_s: float, monkeypatch: pytest.MonkeyPatch, watch: Watch
 ) -> tuple[HookResultBase, bool]:
     """The provider's answer to a diff of ``pairs`` under ``budget_s`` on a held clock, and whether ``watch.killed()``
-    came true once the clock stood just past the requested deadline and no further.
-
-    The clock stands at the request's start until ``watch.running()``, then moves to ``budget_s`` and half a second past
-    it: past what was asked, short of any longer budget. ``watch.killed()`` is then given real time to come true, so a
-    provider that stopped at a later deadline answers False here instead of hanging. Last the clock jumps far
-    ahead, so the run ends whichever it was."""
-    clock = _Clock()
-    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=clock.monotonic))
-    outcome: dict[str, bool] = {}
-
-    def move_clock() -> None:
-        try:
-            running = poll(watch.running, 30.0)
-            clock.set(_Clock.START + budget_s + 0.5)
-            outcome["killed"] = poll(watch.killed, 5.0) and running
-        finally:
-            clock.set(_Clock.START + 1.0e6)
-
-    mover = threading.Thread(target=move_clock, daemon=True)
-    mover.start()
-    result = _serve(base, pairs, budget_s, started=_Clock.START)
-    mover.join()
-    return result, outcome.get("killed", False)
+    came true once the clock stood just past the requested deadline (``held_deadline_support.run_to_deadline``)."""
+    return run_to_deadline(
+        lambda started: _serve(base, pairs, budget_s, started=started),
+        budget_s,
+        watch,
+        lambda clock: monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=clock.monotonic)),
+    )
 
 
 def _pid(folder: Path, pn: str) -> int | None:
@@ -129,26 +86,12 @@ def _pid(folder: Path, pn: str) -> int | None:
 def _stopped(folder: Path, pn: str) -> bool:
     """Whether the worker of the blocking part ``pn`` has started and is gone now."""
     pid = _pid(folder, pn)
-    return pid is not None and _gone(pid, 0.0)
+    return pid is not None and gone(pid, 0.0)
 
 
 def _started(folder: Path) -> list[str]:
     """The blocking parts whose worker has written its pid."""
     return sorted(path.stem for path in folder.glob("*.pid") if _pid(folder, path.stem) is not None)
-
-
-def _gone(pid: int, within_s: float = 5.0) -> bool:
-    """Whether the process ``pid`` is gone, or a zombie no one has reaped yet, within ``within_s``."""
-
-    def gone() -> bool:
-        try:
-            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        except (FileNotFoundError, ProcessLookupError):
-            # ENOENT: already gone. ESRCH: it exited between the open and the read.
-            return True
-        return state == "Z"
-
-    return poll(gone, within_s)
 
 
 def _signals_sent(monkeypatch: pytest.MonkeyPatch) -> dict[int, list[signal.Signals]]:
@@ -208,7 +151,7 @@ def test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_ke
         pairs,
         1.0,
         monkeypatch,
-        _Watch(
+        Watch(
             running=lambda: all(mark.exists() for mark in done) and _pid(tmp_path, "SLW-0002") is not None,
             killed=lambda: _stopped(tmp_path, "SLW-0002"),
         ),
@@ -224,7 +167,7 @@ def test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_ke
         "reason": "1 of 3 parts have no comparison: SLW-0002",
     }
     pid, group = (int(each) for each in (tmp_path / "SLW-0002.pid").read_text().split())
-    assert _gone(pid)
+    assert gone(pid)
     assert sent[group][0] == signal.SIGKILL
     assert not (tmp_path / "SLW-0002.signals").exists()
     assert list((tmp_path / "out").iterdir()) == []
@@ -242,7 +185,7 @@ def test_a_part_no_worker_reached_by_the_deadline_is_unknown_and_never_runs(
         [_pair(tmp_path, pn) for pn in names],
         1.0,
         monkeypatch,
-        _Watch(
+        Watch(
             running=lambda: len(_started(tmp_path)) == workers,
             killed=lambda: all(_stopped(tmp_path, pn) for pn in _started(tmp_path)),
         ),

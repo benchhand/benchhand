@@ -18,13 +18,22 @@ from __future__ import annotations
 
 import hashlib
 import math
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from _builds import SUITE
+from benchhand_contracts.models.provider.protocol_schema import KernelDiffInput
 from benchhand_contracts.validation import validate
-from benchhand_kernel import step
+from benchhand_kernel import pool, step
+from benchhand_kernel.diff import serve_diff
+from benchhand_kernel.pool import DEFAULT_WORKERS, usable_cpus
+from benchhand_kernel.provider import installed_kernel
+from benchhand_provider import Context, HookParamsBase
+from benchhand_provider.context import Request
+from held_deadline_support import Watch, gone, run_to_deadline
 from OCP.BRep import BRep_Builder
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
@@ -32,6 +41,7 @@ from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.TopoDS import TopoDS_Compound
 from provider_driver import Result, provider
 
+WORK_FOLDER = Path(__file__).resolve().parent
 DIFF_RESULT = "https://benchhand.dev/contracts/model/diff.schema.json"
 DIFF_ROW = f"{DIFF_RESULT}#/$defs/DiffRow"
 BOSS_V = math.pi * 16 * 5
@@ -39,8 +49,11 @@ ARM_V1 = 70 * 20 * 5 + BOSS_V - math.pi * 9 * 5
 BASE, ARM = "TST-0001", "TST-0002"
 SLOW_HOLES = 30
 """The slow part: a plate with 30 by 30 bores, whose common with itself shifted takes OCCT tens of seconds."""
-SLOW_BUDGET_S = 5.0
-"""The budget of the slow cases: room for a worker to start and load the kernel, far short of the slow common."""
+DEADLINE_BUDGET_S = 60.0
+"""The budget of the slow cases. It is only a number the test's held clock passes: the clock stands still until the
+workers the case needs are where it wants them, then moves past it, so no real time decides what the deadline reaches."""
+READY_WITHIN_S = 180.0
+"""How long the workers get to start, load the kernel and reach their parts: a hang guard, never a measure of speed."""
 
 
 def box(low: tuple[float, float, float], high: tuple[float, float, float]) -> Any:
@@ -112,8 +125,71 @@ class Snapshot:
             result = host.inspect(
                 self.base / f"out-{self.runs}", {"operation": "diff", "budget_s": budget_s, "pairs": pairs}
             )
-        output = _output(result)
-        rows = output["rows"]
+        return self._checked(_output(result)["rows"], pairs, budget_s)
+
+    def diff_at_deadline(
+        self, pairs: list[dict[str, Any]], running: list[str], monkeypatch: pytest.MonkeyPatch
+    ) -> list[dict[str, Any]]:
+        """The rows of one diff request that runs in this process on a held clock, with the real comparison behind
+        ``real_diff_work`` marks. The clock stays at the request's start until each part of ``running`` has its mark
+        (``<pn>.done`` of a part that finishes, ``<pn>.pid`` of one that never does) and a worker is on as many slow
+        parts as the pool has workers, or the slow parts there are when fewer. It then moves past the budget, and
+        every worker still on a part must be gone."""
+        self.runs += 1
+        out = self.base / f"out-{self.runs}"
+        out.mkdir()
+        request = KernelDiffInput.model_validate(
+            {"operation": "diff", "budget_s": DEADLINE_BUDGET_S, "pairs": pairs}
+        )
+        params = HookParamsBase.model_validate(
+            {"projectRoot": str(self.base), "outDir": str(out), "input": {}}
+        )
+        ctx = Context(Request(1, out, frozenset(), threading.Event()), lambda *_: None)
+        kernel = installed_kernel()
+        slow = [pn for pn in running if pn.startswith("SLW")]
+        held = min(len(slow), DEFAULT_WORKERS, usable_cpus())
+        result, killed_at_deadline = run_to_deadline(
+            lambda started: serve_diff(
+                request,
+                params,
+                ctx,
+                kernel,
+                started,
+                work="real_diff_work:compare",
+                sys_path=[str(WORK_FOLDER)],
+            ),
+            DEADLINE_BUDGET_S,
+            Watch(
+                running=lambda: (
+                    all(self._done(pn) for pn in running if pn not in slow) and len(self._started()) >= held
+                ),
+                killed=lambda: all(gone(pid, 0.0) for pid in self._started().values()),
+            ),
+            lambda clock: monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=clock.monotonic)),
+            READY_WITHIN_S,
+        )
+        assert killed_at_deadline, (
+            "a worker still on a part outlived the deadline, or the parts never all started"
+        )
+        assert result.output is not None
+        assert (kernel.name.value, result.output["operation"]) == (SUITE, "diff")
+        return self._checked(result.output["rows"], pairs, DEADLINE_BUDGET_S)
+
+    def _done(self, pn: str) -> bool:
+        return (self.folder / f"{pn}.done").exists()
+
+    def _started(self) -> dict[str, int]:
+        """The worker pid of each slow part that has written its mark whole."""
+        found: dict[str, int] = {}
+        for mark in self.folder.glob("*.pid"):
+            fields = mark.read_text().split()
+            if len(fields) == 2:  # noqa: PLR2004 - a pid and a process group: anything less is half written
+                found[mark.stem] = int(fields[0])
+        return found
+
+    def _checked(
+        self, rows: list[dict[str, Any]], pairs: list[dict[str, Any]], budget_s: float
+    ) -> list[dict[str, Any]]:
         assert [row["pn"] for row in rows] == sorted(pair["pn"] for pair in pairs)
         complete = all(
             row["state"] not in ("unknown", "error") and row.get("method") != "approximate" for row in rows
@@ -279,17 +355,18 @@ def test_diff_reports_any_failure_as_an_error_row_and_keeps_going(snapshot: Snap
 
 
 def test_one_slow_part_is_unknown_and_the_others_are_exact(
-    snapshot: Snapshot, slow_pair: tuple[Any, Any]
+    snapshot: Snapshot, slow_pair: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The fast parts come first in the request, so a single worker runs them before the slow part: the case holds
-    on one CPU as on many."""
-    rows = snapshot.diff(
+    on one CPU as on many. The deadline passes once both fast parts are done and the slow one has begun."""
+    rows = snapshot.diff_at_deadline(
         [
             snapshot.pair("FST-0002", box(A, B), box((5, 0, 0), (15, 10, 10))),
             snapshot.pair("FST-0003", box(A, B), box(A, B)),
             snapshot.pair("SLW-0001", *slow_pair),
         ],
-        SLOW_BUDGET_S,
+        ["FST-0002", "FST-0003", "SLW-0001"],
+        monkeypatch,
     )
     assert [(row["pn"], row["state"], row["method"]) for row in rows] == [
         ("FST-0002", "changed", "exact"),
@@ -300,37 +377,39 @@ def test_one_slow_part_is_unknown_and_the_others_are_exact(
 
 
 def test_parts_queued_behind_slow_parts_are_unknown_and_never_unchanged(
-    snapshot: Snapshot, slow_pair: tuple[Any, Any]
+    snapshot: Snapshot, slow_pair: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Four slow parts take every worker the provider has, one on one CPU, so the identical parts queued behind them
-    are never reached: each is unknown with the reason budget, never unchanged (SC-008)."""
+    are never reached: each is unknown with the reason budget, never unchanged, and none of them starts (SC-008)."""
     slow = [snapshot.pair(f"SLW-000{number}", *slow_pair) for number in range(1, 5)]
     queued = [snapshot.pair(f"QUE-000{number}", box(A, B), box(A, B)) for number in range(1, 3)]
-    rows = snapshot.diff([*slow, *queued], SLOW_BUDGET_S)
+    rows = snapshot.diff_at_deadline([*slow, *queued], [pair["pn"] for pair in slow], monkeypatch)
     assert rows == [
         _budget(pn) for pn in ("QUE-0001", "QUE-0002", "SLW-0001", "SLW-0002", "SLW-0003", "SLW-0004")
     ]
+    assert list(snapshot.folder.glob("QUE-*.done")) == []
 
 
 def test_an_oversized_fallback_is_unknown_with_reason_budget(
-    snapshot: Snapshot, slow_pair: tuple[Any, Any]
+    snapshot: Snapshot, slow_pair: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A 10 m part needs far more than 2^24 voxels at any pitch that would resolve the 10 mm change. This provider
     runs no voxel fallback, so that part, unreached behind the slow parts, is unknown with the reason budget and
     never approximate (FR-040, FR-067)."""
     slow = [snapshot.pair(f"SLW-000{number}", *slow_pair) for number in range(1, 5)]
     huge = snapshot.pair("BIG-0001", box(A, (10_000, 10_000, 10_000)), box(A, (10_000, 10_000, 10_010)))
-    rows = snapshot.diff([*slow, huge], SLOW_BUDGET_S)
+    rows = snapshot.diff_at_deadline([*slow, huge], [pair["pn"] for pair in slow], monkeypatch)
     assert rows[0] == _budget("BIG-0001")
     assert all(row.get("method") != "approximate" for row in rows)
+    assert list(snapshot.folder.glob("BIG-*.done")) == []
 
 
 def test_every_row_is_a_legal_state_method_combination(
-    snapshot: Snapshot, slow_pair: tuple[Any, Any]
+    snapshot: Snapshot, slow_pair: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     missing = snapshot.pair("ERR-0005", box(A, B), box(A, B))
     Path(missing["a"]["step"]["path"]).unlink()
-    rows = snapshot.diff(
+    rows = snapshot.diff_at_deadline(
         [
             snapshot.pair("UNC-0001", box(A, B), box(A, B)),
             snapshot.pair("CHG-0002", box(A, B), box((5, 0, 0), (15, 10, 10))),
@@ -339,7 +418,8 @@ def test_every_row_is_a_legal_state_method_combination(
             missing,
             snapshot.pair("SLW-0006", *slow_pair),
         ],
-        SLOW_BUDGET_S,
+        ["UNC-0001", "CHG-0002", "ERR-0005", "SLW-0006"],
+        monkeypatch,
     )
     for row in rows:
         validate(DIFF_ROW, row)
