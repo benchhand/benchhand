@@ -166,18 +166,6 @@ def _started(work: Callable[[], object]) -> Outcome:
     return outcome
 
 
-@contextlib.contextmanager
-def _handlers(lifecycle: Lifecycle) -> Iterator[None]:
-    """``lifecycle``'s handlers of the end signals for the block, and the test process's own again after it."""
-    previous = {each: signal.getsignal(each) for each in END_SIGNALS}
-    lifecycle.install_signal_handlers()
-    try:
-        yield
-    finally:
-        for each, handler in previous.items():
-            signal.signal(each, handler)
-
-
 def _session(tmp_path: Path) -> ServerSession:
     return ServerSession(ProjectBinding(tmp_path.resolve(), "option"))
 
@@ -185,7 +173,7 @@ def _session(tmp_path: Path) -> ServerSession:
 def _signal(lifecycle: Lifecycle, exit_: Exit) -> bool:
     """A SIGTERM to this process, which ``lifecycle``'s handler takes: whether the process exit came, which is
     waited for while the handler is still installed."""
-    with _handlers(lifecycle):
+    with lifecycle.signal_handlers():
         os.kill(os.getpid(), signal.SIGTERM)
         return exit_.called.wait(WAIT_S)
 
@@ -258,6 +246,47 @@ def test_a_second_signal_moves_the_exit_deadline_to_now() -> None:
     step.release.set()
 
     assert (lifecycle.exit_deadline, step.started_at, exit_.statuses) == (T + 3, T + 3, [0])
+
+
+def test_leaving_the_signal_handlers_gives_back_the_process_own_handlers_and_wakeup_descriptor() -> None:
+    """The handlers last for the block: after it, each end signal's handler and the wakeup descriptor that was set
+    before are back, and the thread that reads the descriptor has ended."""
+    kept, held = os.pipe()
+    os.set_blocking(held, False)
+    before = {each: signal.getsignal(each) for each in END_SIGNALS}
+    signal.set_wakeup_fd(held)
+    try:
+        with Lifecycle(LONG_GRACE_S, []).signal_handlers():
+            assert {each: signal.getsignal(each) for each in END_SIGNALS} != before
+        assert {each: signal.getsignal(each) for each in END_SIGNALS} == before
+        assert signal.set_wakeup_fd(-1) == held
+        assert not [each for each in threading.enumerate() if each.name.endswith("-signals")]
+    finally:
+        signal.set_wakeup_fd(-1)
+        os.close(kept)
+        os.close(held)
+
+
+def test_a_signal_that_is_no_end_signal_is_no_second_signal() -> None:
+    """The wakeup descriptor reports every signal Python handles: a SIGUSR1 in the block changes nothing of a
+    shutdown that a call holds. Leaving the block joins the thread that reads the descriptor, so the event a byte
+    would have made is queued by then, and the shutdown thread has read the clock again after taking it."""
+    clock, exit_ = Clock(), Exit()
+    lifecycle = Lifecycle(LONG_GRACE_S, [], exit=exit_, clock=clock)
+    lifecycle.start()
+    assert lifecycle.admit("flow.guide") is not None
+    lifecycle.end_of_input()
+    wait_until(lambda: lifecycle.admit("probe") is None, WAIT_S, what="intake to stop at the first signal")
+    earlier = signal.signal(signal.SIGUSR1, lambda _signum, _frame: None)
+    try:
+        with lifecycle.signal_handlers():
+            signal.raise_signal(signal.SIGUSR1)
+    finally:
+        signal.signal(signal.SIGUSR1, earlier)
+    clock.looked(4)
+
+    assert not exit_.called.is_set()
+    assert lifecycle.exit_deadline == T + LONG_GRACE_S + STOP_ALLOWANCE_S
 
 
 def test_a_second_signal_exits_while_the_first_job_operation_still_opens_the_service(tmp_path: Path) -> None:
