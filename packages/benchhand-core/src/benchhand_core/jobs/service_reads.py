@@ -20,6 +20,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     ReRunCall,
 )
 
+from benchhand_core.jobs.changes import JOB_CHANGES
 from benchhand_core.jobs.errors import JobError, JobNotSucceeded, JobUnverifiable, UnknownJob
 from benchhand_core.jobs.journal import Admitted
 from benchhand_core.jobs.recovery import OwnerState
@@ -155,4 +156,5 @@ def report_progress(
                 fraction=job.progress.fraction if fraction is None else fraction,
                 message=job.progress.message if message is None else message,
             )
+            JOB_CHANGES.progressed(job_id, job.progress.fraction, job.progress.message)
         return _handle_of(job)

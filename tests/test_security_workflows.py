@@ -291,6 +291,8 @@ def test_the_nightly_and_smoke_jobs_upload_only_junit_and_coverage_files() -> No
     assert {path for paths in uploaded.values() for path in paths} <= {
         "junit-shard-${{ matrix.group }}.xml",
         "coverage-shard-${{ matrix.group }}.data",
+        # the heavy tier's build stage times and the runner's load, no file of the project (bhn-7tkbu)
+        "${{ runner.temp }}/build-speed/build-speed.json",
     }
 
 

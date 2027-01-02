@@ -539,11 +539,24 @@ jobs:
         run: uv python install 3.12
       # A heavy-tier run runs every wheel test. Any other run leaves out the `heavy` ones (tests/heavy-tests.txt): the
       # two lamp-fdm builds on the real kernels.
+      # A heavy-tier run's lamp-fdm-full journey writes its build's stage times and the runner's load to
+      # build-speed.json (tools/ci/build_speed.py; bhn-7tkbu), which the next step uploads: a record, never a gate.
       - name: Built wheels run outside the checkout
         env:
           HEAVY: ${{ needs.changes.outputs.heavy }}
+          BENCHHAND_BUILD_SPEED: ${{ runner.temp }}/build-speed/build-speed.json
         run: |
           if [ "$HEAVY" = true ]; then task test-wheel; else task test-wheel-no-heavy; fi
+      - name: The lamp-fdm-full build's stage times
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-speed
+          path: ${{ runner.temp }}/build-speed/build-speed.json
+          if-no-files-found: warn
+          # kept past the next candidate, whose notes compare with it
+          retention-days: 90
 
   # The CEL compile tool's platform wheel (ADR-0020; spec 009, research R9; bead bhn-mol-rk7c.6): `task celcheck-wheel`
   # builds `benchhand-celcheck`'s wheel and sdist from tools/celcheck/, checks what they ship with ci-workflows'

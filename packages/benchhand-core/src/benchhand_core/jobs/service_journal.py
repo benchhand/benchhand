@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobStatus
 
+from benchhand_core.jobs.changes import JOB_CHANGES
 from benchhand_core.jobs.errors import LaunchFailed, RecordError, TooManyRunning, UnknownJob
 from benchhand_core.jobs.journal import (
     JournalBusy,
@@ -154,8 +155,13 @@ def _launch(self: JobService, job: _Job, launcher: WorkLauncher, cwd: Path) -> N
 def _record(self: JobService, job: _Job, entry: JobJournalEntry) -> None:
     """Make `entry` the job's state, then journal it. A write the journal can't take now waits in its queue, or,
     with that queue full, here; the next call writes it again (FR-008). A write the journal, turned off, never
-    takes is remembered for `close` to name (FR-007)."""
+    takes is remembered for `close` to name (FR-007). A queued, running or ended job is marked so in ``JOB_CHANGES``, for
+    a ``jobs.status`` that waits on it (bead bhn-etzaf)."""
     job.entry = entry
+    if entry.status in (JobStatus.queued, JobStatus.running):
+        JOB_CHANGES.started(entry.job_id, entry.status.value)
+    elif entry.status in TERMINAL:
+        JOB_CHANGES.ended(entry.job_id)
     if not job.journaled:
         return
     self._unwritten.pop(entry.job_id, None)

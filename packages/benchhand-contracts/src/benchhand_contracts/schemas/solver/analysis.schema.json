@@ -4,7 +4,7 @@
   "title": "AnalysisReport",
   "description": "Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -46,6 +46,10 @@
     "convergence": {
       "description": "The change between the last two levels. Present once two levels have run",
       "$ref": "#/$defs/AnalysisChange"
+    },
+    "stopped": {
+      "description": "Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget",
+      "$ref": "#/$defs/AnalysisStop"
     },
     "zone": {
       "$ref": "#/$defs/AnalysisZone"
@@ -267,11 +271,19 @@
   ],
   "$defs": {
     "AnalysisStatus": {
-      "description": "converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it",
+      "description": "converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it",
       "enum": [
         "converged",
         "not_converged",
         "failed"
+      ]
+    },
+    "AnalysisStop": {
+      "description": "Why a ladder stopped: converged, levels (the five levels ran out) or node_budget (the next level's predicted nodes, the last level's times its growth over the one before, passed 150,000)",
+      "enum": [
+        "converged",
+        "levels",
+        "node_budget"
       ]
     },
     "AnalysisCode": {

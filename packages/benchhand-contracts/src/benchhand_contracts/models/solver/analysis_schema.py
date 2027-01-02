@@ -11,12 +11,22 @@ from benchhand_contracts.base import ContractModel
 
 class AnalysisStatus(Enum):
     """
-    converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it
+    converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it
     """
 
     converged = "converged"
     not_converged = "not_converged"
     failed = "failed"
+
+
+class AnalysisStop(Enum):
+    """
+    Why a ladder stopped: converged, levels (the five levels ran out) or node_budget (the next level's predicted nodes, the last level's times its growth over the one before, passed 150,000)
+    """
+
+    converged = "converged"
+    levels = "levels"
+    node_budget = "node_budget"
 
 
 class AnalysisCode(Enum):
@@ -205,6 +215,10 @@ class AnalysisReport(ContractModel):
     convergence: AnalysisChange | None = None
     """
     The change between the last two levels. Present once two levels have run
+    """
+    stopped: AnalysisStop | None = None
+    """
+    Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget
     """
     zone: AnalysisZone
     loads: Annotated[list[AnalysisLoadCheck] | None, Field(max_length=64)] = None

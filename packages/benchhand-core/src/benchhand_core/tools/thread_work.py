@@ -77,6 +77,7 @@ class ThreadWork:
         self._status = WORK_FAILED
         self._thread: threading.Thread | None = None
         self._progress: JobProgress | None = None
+        self._on_progress: Callable[[float | None, str | None], None] | None = None
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -117,6 +118,14 @@ class ThreadWork:
             self._progress = JobProgress(fraction=fraction, message=message)
         except ValueError:
             log.warning("the job work %s reported progress its contract refuses", self._name)
+            return
+        if self._on_progress is not None:
+            self._on_progress(fraction, message)
+
+    def follow_progress(self, on_progress: Callable[[float | None, str | None], None]) -> None:
+        """Tell ``on_progress`` each progress the work reports from now on, as the job service has it marked in
+        ``jobs.changes`` (bead bhn-etzaf)."""
+        self._on_progress = on_progress
 
     def progress(self) -> JobProgress | None:
         """The progress the work reported last, None before any."""
