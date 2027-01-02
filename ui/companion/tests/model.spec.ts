@@ -36,9 +36,10 @@ async function checksWith(version: string, extra: { subject: string; status: str
 /** Open `query` on `site` and wait for every pane's model. */
 async function open(page: Page, site: Site, query: string, panes = 1): Promise<void> {
   await page.goto(`${site.url}?${query}`);
-  await expect(page.locator("#views")).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.locator("#views")).not.toHaveAttribute("aria-busy", "true", { timeout: 30_000 });
   await expect(page.locator("#views canvas")).toHaveCount(panes);
-  await expect.poll(() => painted(page)).toMatchObject({ count: expect.any(Number) });
+  // The first draw of a page compiles the detailed render's shaders on software GL, which can take seconds.
+  await expect.poll(() => painted(page), { timeout: 30_000 }).toMatchObject({ count: expect.any(Number) });
 }
 
 interface Painted {
@@ -82,13 +83,21 @@ function painted(page: Page, keep: "any" | "select" | "seen" = "any"): Promise<P
     if (!n) return null;
     const [cx, cy] = [sx / n, sy / n];
     let on: [number, number, number] = [cx, cy, Number.POSITIVE_INFINITY];
+    let near: [number, number, number] = [cx, cy, Number.POSITIVE_INFINITY];
+    // Best a pixel with drawn pixels all round it: the detailed render's outline lies just outside a part's surface,
+    // where a click picks nothing. A part too small for that takes its nearest drawn pixel.
+    const R = 6;
+    const drawn = (x: number, y: number) => (data[(y * width + x) * 4 + 3] ?? 0) >= least;
+    const inside = (x: number, y: number) => drawn(x - R, y) && drawn(x + R, y) && drawn(x, y - R) && drawn(x, y + R);
     for (let y = 0; y < height; y += 2) {
       for (let x = 0; x < width; x += 2) {
-        if ((data[(y * width + x) * 4 + 3] ?? 0) < least) continue;
+        if (!drawn(x, y)) continue;
         const d = (x - cx) ** 2 + (y - cy) ** 2;
-        if (d < on[2]) on = [x, y, d];
+        if (d < near[2]) near = [x, y, d];
+        if (d < on[2] && inside(x, y)) on = [x, y, d];
       }
     }
+    if (on[2] === Number.POSITIVE_INFINITY) on = near;
     const r = canvas.getBoundingClientRect();
     return {
       count: n,
@@ -111,6 +120,7 @@ async function selected(page: Page): Promise<string[]> {
 }
 
 const paintOf = (page: Page, pane = 0) => page.locator("#views canvas").nth(pane).getAttribute("data-paint");
+const selectOf = (page: Page, pane = 0) => page.locator("#views canvas").nth(pane).getAttribute("data-select");
 const legendKinds = (page: Page) =>
   page
     .locator("#legend .swatch")
@@ -270,14 +280,15 @@ test("comparing the newest version with the first shows every part, each in its 
     });
   });
   expect(mismatched).toEqual([]);
-  // The legend follows the paint on screen: with both changed parts selected nothing is drawn as changed, and the
-  // legend names the selection and not Changed.
+  // The selection is a cue of its own: with both changed parts selected, each still shows its change, and the legend
+  // names both the selection and Changed.
   await page.locator("#parts-fold-toggle").click();
   await page.locator('[data-key="fold-pick:DLT-0002"]').click();
   await page.locator('[data-key="fold-pick:DLT-0003"]').click({ modifiers: ["Shift"] });
-  await expect.poll(() => paintOf(page)).toContain("DLT-0002:selected DLT-0003:selected");
+  await expect.poll(() => selectOf(page)).toBe("DLT-0002 DLT-0003");
+  expect(await paintOf(page)).toContain("DLT-0002:changed DLT-0003:changed");
   expect(await legendKinds(page)).toContain("select");
-  expect(await legendKinds(page)).not.toContain("changed");
+  expect(await legendKinds(page)).toContain("changed");
   await page.locator('[data-key="fold:clear"]').click();
   await page.locator("#parts-fold-toggle").click();
   // An unchanged part is drawn: with every other part hidden, DLT-0001 alone still paints pixels.
@@ -378,7 +389,7 @@ test("in overlay a removed part stands where it was, and a click on it picks it"
   await page.locator('[data-key="fold-vis:DLT-0001"]').click();
   await page.keyboard.press("Escape");
   await page.mouse.click(removed.on.x, removed.on.y);
-  await expect.poll(() => paintOf(page)).toContain("DLT-0101:selected");
+  await expect.poll(() => selectOf(page)).toContain("DLT-0101");
 });
 
 test("on a short pane no label sits under the clip where the keyboard could reach it", async ({ page }) => {

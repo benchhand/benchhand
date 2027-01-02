@@ -75,9 +75,10 @@ const NOT_FOUND = (message: string): Answer => ({
   }),
 });
 
-/** The project a stand-in answers for: the latch (every check status) or the lamp (lamp-fdm's shape). */
-export type Project = "latch" | "lamp";
-const folder = (project: Project): string => path.join(root, project === "lamp" ? "fixtures/lamp" : "fixtures");
+/** The project a stand-in answers for: the latch (every check status), the lamp (lamp-fdm's shape) or the knob
+ * (turned parts in four materials, in the kernel's own GLB shape). */
+export type Project = "latch" | "lamp" | "knob";
+const folder = (project: Project): string => path.join(root, project === "latch" ? "fixtures" : `fixtures/${project}`);
 
 /** The fixture body at `api/<name>.json`, as JSON. */
 export async function fixture(name: string, project: Project = "latch"): Promise<unknown> {

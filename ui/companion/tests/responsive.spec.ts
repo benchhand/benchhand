@@ -78,6 +78,9 @@ for (const size of WIDTHS) {
     });
 
     test(`the keyboard reaches every control in order, each with a focus ring: ${at}`, async ({ page }) => {
+      // It checks the controls, not the picture: the fast preview spares software GL the detailed render's shader
+      // start on every view, and its toggle is in the bar either way.
+      await page.addInitScript(() => sessionStorage.setItem("bh.preview", "on"));
       await page.setViewportSize(size);
       const walks: Record<string, { missing: string[]; noRing: string[] }> = {};
       for (const view of VIEWS) {
@@ -100,6 +103,9 @@ test.describe("with reduced motion asked for", () => {
     test(`no animation or transition runs on any view, at rest or after a pointer, key or toggle: ${size.width} px`, async ({
       page,
     }) => {
+      // It checks the controls, not the picture: the fast preview spares software GL the detailed render's shader
+      // start on every view, and its toggle is in the bar either way.
+      await page.addInitScript(() => sessionStorage.setItem("bh.preview", "on"));
       expect(await onEveryView(page, size, "light", () => moving(page))).toEqual({});
     });
   }

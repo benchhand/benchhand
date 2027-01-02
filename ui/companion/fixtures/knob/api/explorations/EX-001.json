@@ -1,0 +1,63 @@
+{
+  "version": "0.2.0",
+  "exploration": {
+    "id": "EX-001",
+    "path": "explorations/EX-001-grip",
+    "file": {
+      "id": "EX-001",
+      "title": "Grip",
+      "question": "How does a finger find the knob's edge?"
+    },
+    "rounds": 1,
+    "first_version": "0.1.0"
+  },
+  "rounds": [
+    {
+      "path": "explorations/EX-001-grip/round-01.toml",
+      "round": {
+        "round": 1,
+        "title": "Edges",
+        "date": "2026-12-22",
+        "concepts": [
+          {
+            "id": "fillet",
+            "label": "A rounded top edge",
+            "status": "carried"
+          },
+          {
+            "id": "knurl",
+            "label": "A knurled side",
+            "status": "carried"
+          }
+        ]
+      },
+      "decision_status": null,
+      "fate_shown": false,
+      "concepts": [
+        {
+          "id": "fillet",
+          "fate": null,
+          "total": {
+            "percent": null,
+            "scored": 0,
+            "of": 0
+          },
+          "incomplete": false,
+          "sketch": null
+        },
+        {
+          "id": "knurl",
+          "fate": null,
+          "total": {
+            "percent": null,
+            "scored": 0,
+            "of": 0
+          },
+          "incomplete": false,
+          "sketch": null
+        }
+      ],
+      "first_version": "0.1.0"
+    }
+  ]
+}

@@ -48,7 +48,8 @@ async function addVersion(): Promise<void> {
 
 test("the band says Live while the stream is open and shows a build in progress", async ({ page }) => {
   await page.goto(site.url);
-  await expect(page.locator(".live")).toContainText("Live");
+  // The first draw compiles the detailed render's shaders, which on software GL holds the page for seconds.
+  await expect(page.locator(".live")).toContainText("Live", { timeout: 30_000 });
   await expect.poll(() => site.streams()).toBe(1);
 
   site.emit({ type: "build.started", version: "0.7.0", job: "job-1" });

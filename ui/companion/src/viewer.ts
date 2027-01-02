@@ -9,15 +9,17 @@
 // added, removed, changed, unchanged or not compared, each in its own colour with a legend that names only the kinds
 // on screen. A stand-in (a bought, existing or environment part's geometry) is drawn translucent in every mode.
 // Selected parts take the selection colour on every tab unless that is turned off. X-ray draws every part see-through
-// (a selected one less so), keeping each part's colour and outline, so inner parts and the fit between parts show. Hidden parts are left out of
-// every pane and its labels. Part labels (labels.ts) name the compare's changed parts, and with no compare, or on
+// (a selected one less so), keeping each part's colour and outline, so inner parts and the fit between parts show. Shade
+// by (shade.ts) colours the surfaces by status, change or kind, with a legend that counts each; the status cue stays in
+// every mode. The model draws the detailed render unless the owner turns the fast preview on. Hidden parts are left out
+// of every pane and its labels. Part labels (labels.ts) name the compare's changed parts, and with no compare, or on
 // Checks, every part shown; a click on one selects and frames its part.
 
 import * as THREE from "three";
 import { getParts, modelUrl } from "./adapter/api";
 import type { CheckResult, ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
-import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus } from "./dom";
+import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus, status } from "./dom";
 import { cameraMoving, clearLabels, type LabelPart, placeLabels, setLabels } from "./labels";
 import { drawPartsFold, initPartsFold, partsFoldToggle } from "./partsfold";
 import { bindPicking } from "./pick";
@@ -36,9 +38,23 @@ import {
   resultMarks,
   versionOf,
 } from "./record";
-import { isHidden, isSelected, picked, set, state, subscribe } from "./state";
+import { CATEGORIES, categoryOf, countsOf, type PartFacts, type ShadeCategory } from "./shade";
+import { isHidden, isSelected, picked, SHADES, set, state, subscribe } from "./state";
+import { STATUS_KIND } from "./status";
 import { show } from "./timeline";
-import { type Look, loadScene, type PaintSpec, partOf, STAND_IN_ROLES, Stage, type View } from "./stage";
+import {
+  dress,
+  type Look,
+  loadScene,
+  type MadeOfPart,
+  type Drawn,
+  type PaintSpec,
+  type PartMesh,
+  partOf,
+  STAND_IN_ROLES,
+  Stage,
+  type View,
+} from "./stage";
 
 let stage: Stage | null = null;
 let rec: RecordModel | null = null;
@@ -56,6 +72,10 @@ let drawnKinds = new Set<string>();
 /** Parts the framing leaves out. The record names none yet: the roles of a GLB's parts (M6.3a) will. */
 const reference: Set<string> = new Set();
 let titles = new Map<string, string>(); // PN -> title, from the shown version's parts, in the record's order
+/** What each part is made of, by part number: the shown version's rows, and the compared version's. A part's own
+ * look comes from the version its geometry is drawn from. */
+let madeNow = new Map<string, ServePartRow>();
+let madeBase = new Map<string, ServePartRow>();
 let loadedKey = "";
 /** The newest draw. A draw that resumes after a newer one started leaves the viewer to it. */
 let drawn = 0;
@@ -98,6 +118,24 @@ const paintColours = () => ({
   pass: cssVar("--color-pass"),
 });
 type Colours = ReturnType<typeof paintColours>;
+/** The surface colour of each Shade by category: the status colours for a check's mark, the Okabe-Ito set of
+ * tokens.css for a change and a kind. `none` keeps the part's own material. */
+const shadeColours = (): Record<ShadeCategory, string | undefined> => ({
+  fail: cssVar("--color-fail"),
+  unknown: cssVar("--color-unverified"),
+  warn: cssVar("--color-warn"),
+  pass: cssVar("--color-pass"),
+  none: undefined,
+  added: cssVar("--shade-added"),
+  changed: cssVar("--shade-changed"),
+  removed: cssVar("--shade-removed"),
+  same: cssVar("--shade-same"),
+  made: cssVar("--shade-made"),
+  bought: cssVar("--shade-bought"),
+  standIn: cssVar("--shade-stand-in"),
+});
+/** Each shown part's Shade by category from the last paint, over every pane, the shown version's pane last. */
+let shadeSeen = new Map<string, ShadeCategory | null>();
 
 /** What the compare says of a part: its change, `same` when the compare judged it unchanged, `uncompared` when it
  * could not judge it. Null with no compare. */
@@ -116,6 +154,10 @@ const seeThrough = (spec: PaintSpec | null | undefined): PaintSpec => ({
   ...spec,
   opacity: Math.min(spec?.opacity ?? 1, XRAY_OPACITY),
 });
+
+/** Whether the model draws the detailed render: always, unless the owner turned the fast preview on for this session
+ * (a slow machine). */
+export const detailed = (): boolean => !state.preview;
 
 /** The opacity a stand-in is drawn at: see-through, so it reads as a shape standing in for a part, never as one. */
 const STAND_IN_OPACITY = 0.55;
@@ -140,57 +182,73 @@ function paintKind(pn: string, v: View, marks: Map<string, ResultMark>): ResultM
   return compareKind(pn) ?? (isStandIn(pn, v) ? "standIn" : null);
 }
 
-/** A part's paint from the open tab and the compare alone, whatever the selection. */
+/** A part's paint from the open tab and the compare alone, whatever the selection. A status (a check's mark, a change)
+ * is a tint, which outlines the part and keeps its own material; a fade (the ghost, a stand-in) is a colour. */
 function ownPaint(viewIndex: number, side: boolean, c: Colours, v: View, marks: Map<string, ResultMark>): Look {
   return (pn) => {
     if (reference.has(pn)) return { color: c.ghost, opacity: 0.25 };
     const see = isStandIn(pn, v) ? STAND_IN_OPACITY : 1;
     if (state.tab === "checks") {
       const mark = marks.get(pn);
-      return mark ? { color: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
+      return mark ? { tint: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
     }
     const kind = compareKind(pn);
     if (!kind) return see < 1 ? { color: c.standIn, opacity: see } : null;
     if (side && viewIndex === 0 && kind === "added") return { color: c.ghost, opacity: 0.2 };
-    if (kind === "uncompared") return { color: c.uncompared, opacity: 0.45 * see };
-    return { color: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
+    if (kind === "uncompared") return { tint: c.uncompared, opacity: 0.45 * see };
+    return { tint: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
   };
 }
 
-/** The paint for one part, in one view (0 is the compared version in side by side). A selected stand-in keeps its
- * see-through look. */
+/** What one pane knows of a part for Shade by: its check mark, its change and its role. */
+function factsOf(pn: string, v: View, marks: Map<string, ResultMark>): PartFacts {
+  const kind = compareKind(pn);
+  return {
+    mark: marks.get(pn),
+    change: kind ?? undefined,
+    role: v.roles.get(pn) ?? (madeNow.get(pn) ?? madeBase.get(pn))?.supply,
+  };
+}
+
+/** The paint for one part, in one view (0 is the compared version in side by side). The selection is a cue of its own
+ * over the part's paint: a selected part keeps its status and its see-through look. */
 function look(viewIndex: number, side: boolean, v: View, marks: Map<string, ResultMark>): Look {
   const c = paintColours();
   const own = ownPaint(viewIndex, side, c, v, marks);
+  const shades = shadeColours();
   const marking = state.selectColour && state.selected.length > 0;
   return (pn): PaintSpec | null | undefined => {
     if (isHidden(pn)) return { visible: false };
-    if (marking && isSelected(pn))
-      return {
-        color: c.select,
-        emissive: c.select,
-        glow: 0.3,
-        ...(state.xray ? { opacity: XRAY_SELECTED_OPACITY } : isStandIn(pn, v) ? { opacity: STAND_IN_OPACITY } : {}),
-      };
-    const paint = own(pn);
-    const spec = marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
-    return state.xray ? seeThrough(spec) : spec;
+    const mine = own(pn);
+    const chosen = marking && isSelected(pn);
+    const paint = chosen ? { ...mine, select: c.select } : marking && !mine ? { color: c.ghost, opacity: 0.35 } : mine;
+    const category = reference.has(pn) ? null : categoryOf(state.shade, factsOf(pn, v, marks));
+    const colour = category ? shades[category] : undefined;
+    const spec = colour ? { ...paint, shade: colour } : paint;
+    if (!state.xray) return spec;
+    return chosen ? { ...spec, opacity: XRAY_SELECTED_OPACITY } : seeThrough(spec);
   };
 }
 
-/** The parts that get a label: with a compare and off Checks, the parts it changed; otherwise every part, by title. */
-function labelParts(views: View[]): LabelPart[] {
+/** The parts that get a label: with a compare and off Checks, the parts it changed; otherwise every part, by title.
+ * On Checks each label names the part's mark in each pane. `all` false keeps only the parts a check marks: their
+ * labels show with the labels off, so a result is never shown by colour alone. */
+function labelParts(views: View[], all: boolean): LabelPart[] {
   const note = (pn: string) => (isStandIn(pn) ? { note: copy.fold.standIn } : {});
-  if (state.base && state.tab !== "checks") return [...changes.values()].map((p) => ({ ...p, ...note(p.pn) }));
+  if (state.base && state.tab !== "checks")
+    return all ? [...changes.values()].map((p) => ({ ...p, ...note(p.pn) })) : [];
+  const checks = state.tab === "checks";
   const pns = new Set(views.flatMap((v) => [...v.parts.keys()]));
   return [...pns]
     .filter((pn) => !reference.has(pn))
     .map((pn) => ({
       pn,
-      change: "same",
+      change: "same" as const,
       title: titles.get(pn) ?? "",
       ...note(pn),
-    }));
+      ...(checks ? { results: views.map((_, i) => viewMarks[i]?.marks.get(pn)) } : {}),
+    }))
+    .filter((p) => all || p.results?.some(Boolean));
 }
 
 /** Select a part from its label and frame it: the label says which part, the camera goes to it. A plain click
@@ -206,16 +264,20 @@ function pickFromLabel(pn: string, add: boolean): void {
 function refreshLabels(): void {
   const views = stage?.views ?? [];
   const ready = views.length > 0 && views.every((v) => v.root);
-  const parts = ready && state.labels ? labelParts(views) : [];
+  const parts = ready ? labelParts(views, state.labels) : [];
   labelled = parts.length > 0;
   if (labelled) setLabels(views, parts, state.mode === "side" && views.length > 1, pickFromLabel);
   else clearLabels();
 }
 
-/** The lights for the theme: on the dark viewer the model gets a brighter key and fill and a rim light from
- * behind, so its mid-tone holds at least 3:1 against the background. */
-const LIGHTS = { light: { hemi: 2.2, key: 1.6, rim: 0 }, dark: { hemi: 3.6, key: 3.0, rim: 1.4 } };
-function applyLights(view: { scene: THREE.Scene }): void {
+/** The light for the theme, in each look. The detailed render sets the room light's strength, the key light's, a rim
+ * light from behind and the shadow's depth; the fast preview a fill and a key light and the rim. On the dark viewer
+ * the model gets more of each, so its mid-tone holds at least 3:1 against the background. */
+const LIGHTS = {
+  light: { room: 0.9, fill: 2.2, key: 1.5, keyFast: 1.6, rim: 0, rimFast: 0, shadow: 0.2 },
+  dark: { room: 1.4, fill: 3.6, key: 2.4, keyFast: 3.0, rim: 1.2, rimFast: 1.4, shadow: 0.35 },
+};
+function applyLights(view: View): void {
   const theme = document.documentElement.dataset.theme;
   const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   const lights = LIGHTS[dark ? "dark" : "light"];
@@ -226,51 +288,73 @@ function applyLights(view: { scene: THREE.Scene }): void {
     rim.position.set(-1.2, 0.8, -1.6);
     view.scene.add(rim);
   }
-  for (const o of view.scene.children) {
-    if (o instanceof THREE.HemisphereLight) o.intensity = lights.hemi;
-    else if (o instanceof THREE.DirectionalLight && o !== rim) o.intensity = lights.key;
-  }
-  rim.intensity = lights.rim;
+  rim.intensity = view.detail ? lights.rim : lights.rimFast;
+  view.fill.intensity = lights.fill;
+  view.key.intensity = view.detail ? lights.key : lights.keyFast;
+  view.scene.environmentIntensity = lights.room;
+  (view.ground.material as THREE.ShadowMaterial).opacity = lights.shadow;
 }
 
-/** The legend kind whose colour a part is drawn in: `selected` for the selection colour, `own` for the GLB's own
- * paint, and `other` for a colour no legend entry names, which would be a bug. */
-function paintedAs(kind: keyof Colours | null, spec: PaintSpec | null | undefined, c: Colours): string {
-  if (!spec?.color) return "own";
-  if (spec.color === c.select) return "selected";
-  return kind && spec.color === c[kind] ? kind : "other";
+/** The colour a part shows its kind in: the status its outline, edges or paint drew, else the colour it is faded to.
+ * A status asked for but not drawn counts for nothing. */
+const markOf = (spec: PaintSpec | null | undefined, drawn: Drawn | undefined): string | undefined =>
+  drawn?.tint ?? (spec?.tint ? undefined : spec?.color);
+
+/** The legend kind whose colour a part is drawn in: `own` for the part's own material, and `other` for a colour no
+ * legend entry names, which would be a bug. The selection is a cue of its own (`data-select`). */
+function paintedAs(kind: keyof Colours | null, mark: string | undefined, c: Colours): string {
+  if (!mark) return "own";
+  return kind && mark === c[kind] ? kind : "other";
 }
 
-/** Paint one view, and say in its canvas's `data-tinted` which parts the compare tints there, as `PN:change`, so the
- * paint can be read without reading pixels. A part the selection or a hidden flag overrides is not listed. */
+/** Paint one view, and say on its canvas what it drew, so the paint can be read without reading pixels: `data-tinted`
+ * the parts whose compare status shows there, as `PN:change`; `data-paint` every shown part by the legend's kind of
+ * the cue it shows; `data-cue` where a status shows, as `PN:hull`, `PN:edges` or `PN:paint`; and `data-select` the
+ * parts the selection glow shows on. A hidden part is not listed. */
 function paintView(v: View, index: number, side: boolean): void {
   const c = paintColours();
   const marks = marksOf(v, index, side);
   viewMarks[index] = marks;
   const paint = look(index, side, v, marks.marks);
-  const tinted: string[] = [];
-  const painted: string[] = [];
-  const opacity: string[] = [];
-  v.paint((pn) => {
+  const specs = new Map<string, PaintSpec | null | undefined>();
+  const drawn = v.paint((pn) => {
     const spec = paint(pn);
-    const kind = changes.get(pn)?.change;
-    if (kind && state.base && state.tab !== "checks" && spec?.color === c[kind]) tinted.push(`${pn}:${kind}`);
-    if (spec?.visible !== false) {
-      opacity.push(`${pn}:${spec?.opacity ?? 1}`);
-      const as = paintedAs(paintKind(pn, v, marks.marks), spec, c);
-      painted.push(`${pn}:${as}`);
-      drawnKinds.add(as);
-    }
+    specs.set(pn, spec);
     return spec;
   });
-  v.renderer.domElement.dataset.tinted = tinted.sort().join(" ");
-  // Every shown part with the colour it is drawn in, named by the legend's kind, so the paint and the legend can be
-  // compared without reading pixels.
-  v.renderer.domElement.dataset.paint = painted.sort().join(" ");
+  const tinted: string[] = [];
+  const painted: string[] = [];
+  const cues: string[] = [];
+  const selected: string[] = [];
+  const shaded: string[] = [];
+  const opacity: string[] = [];
+  for (const [pn, d] of drawn) {
+    const category = reference.has(pn) ? null : categoryOf(state.shade, factsOf(pn, v, marks.marks));
+    shadeSeen.set(pn, category);
+    opacity.push(`${pn}:${specs.get(pn)?.opacity ?? 1}`);
+    if (category) shaded.push(`${pn}:${category}`);
+    const mark = markOf(specs.get(pn), d);
+    const kind = changes.get(pn)?.change;
+    if (kind && state.base && state.tab !== "checks" && d.tint === c[kind]) tinted.push(`${pn}:${kind}`);
+    const as = paintedAs(paintKind(pn, v, marks.marks), mark, c);
+    painted.push(`${pn}:${as}`);
+    drawnKinds.add(as);
+    if (d.on) cues.push(`${pn}:${d.on}`);
+    if (d.selected) {
+      selected.push(pn);
+      drawnKinds.add("selected");
+    }
+  }
+  const data = v.renderer.domElement.dataset;
+  data.tinted = tinted.sort().join(" ");
+  data.paint = painted.sort().join(" ");
+  data.cue = cues.sort().join(" ");
+  data.select = selected.sort().join(" ");
+  data.shade = shaded.sort().join(" ");
   // Every shown part with the opacity it is drawn at, and whether x-ray is on, so the see-through can be read without
   // reading pixels.
-  v.renderer.domElement.dataset.opacity = opacity.sort().join(" ");
-  v.renderer.domElement.dataset.xray = state.xray ? "on" : "off";
+  data.opacity = opacity.sort().join(" ");
+  data.xray = state.xray ? "on" : "off";
 }
 
 function repaint(): void {
@@ -278,6 +362,7 @@ function repaint(): void {
   const side = state.mode === "side" && views.length > 1;
   for (const v of views) applyLights(v);
   drawnKinds = new Set();
+  shadeSeen = new Map();
   viewMarks = [];
   for (const [i, v] of views.entries()) paintView(v, i, side);
   drawLegend();
@@ -299,7 +384,35 @@ function drawLegend(): void {
   // A stand-in takes its own colour only where nothing else paints it; elsewhere its label and the parts list say so.
   if (kinds.has("standIn")) items.push(swatch("stand-in", p.standIn));
   if (kinds.has("selected")) items.unshift(swatch("select", p.select));
-  fill(el, [...items, ...checksNotes()]);
+  fill(el, [shadeLegend(), ...items, ...checksNotes()]);
+}
+
+/** The Shade by legend: each category of the mode with its colour and how many shown parts fall in it. */
+function shadeLegend(): HTMLElement | null {
+  const mode = state.shade;
+  if (mode === "off") return null;
+  const t = copy.viewer.shade;
+  const counts = countsOf(mode, shadeSeen);
+  const word = (c: ShadeCategory): string =>
+    mode === "status" ? (c === "none" ? t.none : copy.status[STATUS_KIND[c as ResultMark]]) : (t.names[c] ?? c);
+  const items =
+    mode === "change" && !state.base
+      ? [h("span.legend-note", {}, t.needsCompare)]
+      : CATEGORIES[mode].map((c) =>
+          h(
+            `span.swatch.swatch-shade-${c}`,
+            { dataset: { shade: c, count: String(counts.get(c) ?? 0) } },
+            h("span.chip", { "aria-hidden": "true" }),
+            word(c),
+            h("span.shade-count", {}, String(counts.get(c) ?? 0)),
+          ),
+        );
+  return h(
+    "span.shade-legend",
+    { id: "shade-legend", role: "group", "aria-label": t.legend(t[mode]) },
+    h("span.shade-title", {}, t.legend(t[mode])),
+    items,
+  );
 }
 
 /** On Checks, why a part the colours leave out has none: the record couldn't be read again, a result names no part, or
@@ -345,6 +458,28 @@ function cameraPad() {
       h("span.pad-label", { "aria-hidden": "true" }, v.padRows.zoom),
       cam("zoom-in", v.zoomIn, (s) => s.zoom(1)),
       cam("zoom-out", v.zoomOut, (s) => s.zoom(-1)),
+    ),
+  );
+}
+
+/** Shade by: what the surfaces are coloured by, for the rest of the browser session. */
+function shadeControl() {
+  const t = copy.viewer.shade;
+  return h(
+    "label.field.viewer-shade",
+    { title: t.tip },
+    h("span.field-label.visually-hidden-phone", {}, t.label),
+    h(
+      "select.select",
+      {
+        id: "shade-select",
+        "aria-label": t.label,
+        onChange: (e) => {
+          const value = (e.target as HTMLSelectElement).value;
+          set({ shade: SHADES.find((v) => v === value) ?? "off" });
+        },
+      },
+      SHADES.map((v) => h("option", { value: v, selected: state.shade === v ? true : null }, t[v])),
     ),
   );
 }
@@ -406,6 +541,22 @@ function xrayToggle() {
     h("span", {}, copy.viewer.xray),
   );
 }
+/** The fast preview on or off, for the rest of the browser session: off, the model draws the detailed render. */
+function previewToggle() {
+  return h(
+    "button.btn.btn-icon",
+    {
+      type: "button",
+      id: "preview-toggle",
+      "data-key": "preview",
+      "aria-pressed": String(state.preview),
+      "aria-label": copy.viewer.previewShort,
+      title: copy.viewer.previewTip,
+      onClick: () => set({ preview: !state.preview }),
+    },
+    icon("box"),
+  );
+}
 /** The selection colour on or off, remembered in localStorage. Off, a selection shows in the panel only. */
 function selectToggle() {
   return h(
@@ -455,11 +606,16 @@ function syncFull(): void {
   fill(b, icon(on ? "minimize" : "maximize"));
   for (const v of stage?.views ?? []) v.resize();
 }
-/** "N hidden" with Show all, while any part is hidden. */
-function hiddenNote(): HTMLElement[] {
+/** "N hidden" with Show all, while any part is hidden, and how many of them fail a check of the shown build: a
+ * hidden failure is never out of sight and out of mind. */
+function hiddenNote(): (HTMLElement | null)[] {
   if (!state.hidden.length) return [];
+  const view = stage?.views.at(-1);
+  const marks = state.stale ? NO_MARKS : resultMarks(checksNow, new Set(titles.keys()), view?.occurrences);
+  const failed = state.hidden.filter((pn) => marks.marks.get(pn) === "fail").length;
   return [
     h("span.hidden-count", {}, icon("eye-off"), copy.viewer.hiddenCount(state.hidden.length)),
+    failed ? h("span.hidden-failed", { id: "hidden-failed" }, status("fail", copy.viewer.hiddenFailed(failed))) : null,
     h(
       "button.btn",
       { type: "button", "data-key": "show-all", title: copy.viewer.showAllTip, onClick: () => set({ hidden: [] }) },
@@ -474,6 +630,9 @@ function drawViewControls(): void {
   }
   document.getElementById("select-toggle")?.setAttribute("aria-pressed", String(state.selectColour));
   document.getElementById("xray-toggle")?.setAttribute("aria-pressed", String(state.xray));
+  document.getElementById("preview-toggle")?.setAttribute("aria-pressed", String(state.preview));
+  const shade = document.getElementById("shade-select") as HTMLSelectElement | null;
+  if (shade && shade.value !== state.shade) shade.value = state.shade;
   const note = document.getElementById("hidden-note");
   if (note) keepFocus(note, () => fill(note, hiddenNote()));
 }
@@ -554,6 +713,7 @@ function stageBody(cur: ServeVersion) {
         "div.viewer-tools",
         {},
         partsFoldToggle(),
+        previewToggle(),
         iconButton("scan-search", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true, reference) }),
         cameraPad(),
         fullToggle(),
@@ -599,8 +759,20 @@ interface PaintData {
   titles: Map<string, string>;
   checks: readonly CheckResult[];
   base: BaseChecks;
+  /** What each part is made of, in the shown version and in the compared one whose model is drawn. */
+  madeNow: Map<string, ServePartRow>;
+  madeBase: Map<string, ServePartRow>;
 }
-const noPaint = (): PaintData => ({ changes: new Map(), same: new Set(), titles: new Map(), checks: [], base: null });
+const noPaint = (): PaintData => ({
+  changes: new Map(),
+  same: new Set(),
+  titles: new Map(),
+  checks: [],
+  base: null,
+  madeNow: new Map(),
+  madeBase: new Map(),
+});
+const byPart = (rows: readonly ServePartRow[]): Map<string, ServePartRow> => new Map(rows.map((p) => [p.pn, p]));
 
 /** The check results and part titles of the build the compare pane shows, or null when they can't be read: that
  * pane then shows no check, and the rest of the viewer still paints. */
@@ -620,12 +792,15 @@ async function readPaint(
   cur: ServeVersion,
   want: ServeVersion | null,
   sideBase: ServeVersion | null,
+  withModel: ServeVersion | null,
 ): Promise<PaintData> {
-  const [changed, parts, checks, base] = await Promise.all([
+  const [changed, parts, checks, base, baseParts] = await Promise.all([
     want ? changesBetween(model(), want, cur) : null,
     getParts(cur.version),
     hasModel(cur) ? keptChecks(cur) : null,
     sideBase ? baseChecks(sideBase) : null,
+    // The compared model's parts only give their look: a part the read misses is drawn in the neutral look.
+    withModel ? getParts(withModel.version).catch(() => null) : null,
   ]);
   const titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
   return {
@@ -634,6 +809,8 @@ async function readPaint(
     titles,
     checks: checks ?? [],
     base,
+    madeNow: byPart(parts.parts),
+    madeBase: byPart(baseParts?.parts ?? []),
   };
 }
 
@@ -642,7 +819,7 @@ export async function drawViewer(force = false): Promise<void> {
   const cur = versionOf(model(), state.version);
   const { want, model: withModel } = compareTarget();
   const mode = want ? state.mode : "single";
-  const key = `${cur.version}|${want?.version}|${mode}`;
+  const key = `${cur.version}|${want?.version}|${mode}|${detailed()}`;
   if (key === loadedKey && !force) {
     repaint();
     return;
@@ -656,14 +833,14 @@ export async function drawViewer(force = false): Promise<void> {
   let data: PaintData;
   const sideBase = mode === "side" && withModel && hasModel(cur) ? withModel : null;
   try {
-    data = await readPaint(cur, want, sideBase);
+    data = await readPaint(cur, want, sideBase, withModel);
   } catch (err) {
     paintFailure = err instanceof Error ? err.message : String(err);
     data = noPaint();
   }
   // Only the newest draw publishes what it read, on failure as on success: a superseded one never paints the model.
   if (gen !== drawn) return;
-  ({ changes, same, titles, checks: checksNow, base: checksBase } = data);
+  ({ changes, same, titles, checks: checksNow, base: checksBase, madeNow, madeBase } = data);
   clearLabels();
   const built = hasModel(cur);
   keepFocus(host(), () =>
@@ -673,6 +850,8 @@ export async function drawViewer(force = false): Promise<void> {
         "div.viewer-bar",
         {},
         viewerTitle(cur, want, withModel),
+        // Shade by sits beside the title, so on a phone the compare controls keep their one row.
+        built ? shadeControl() : null,
         h(
           "div.viewer-controls",
           {},
@@ -738,6 +917,7 @@ async function loadViews(
   }
   const current = stage;
   current.host = views;
+  current.detail = detailed();
   views.classList.toggle("side", !!sideBase);
   current.setViews(sideBase ? [sideBase.version, cur.version] : [cur.version]);
   // The labels hold their sides while the camera moves, and settle once it stops.
@@ -753,7 +933,7 @@ async function loadViews(
   await Promise.all(
     current.views.map((v, i) => {
       const url = urls[i];
-      return url ? v.load(url) : Promise.resolve(null);
+      return url ? v.load(url, sideBase && i === 0 ? madeIn(madeBase) : madeIn(madeNow)) : Promise.resolve(null);
     }),
   );
   if (gen !== drawn) return;
@@ -765,6 +945,12 @@ async function loadViews(
   lastSide = sideBySide;
   repaint();
 }
+
+/** What a part is made of by one version's rows, and by the other's when that one has no row of it. */
+const madeIn =
+  (rows: Map<string, ServePartRow>): MadeOfPart =>
+  (pn) =>
+    rows.get(pn) ?? madeNow.get(pn) ?? madeBase.get(pn);
 
 async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
   const view = on.views[0];
@@ -783,11 +969,14 @@ async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
     node.traverse((o) => {
       const pn = partOf(o);
       if (!pn) return;
-      // A removed part is drawn as its faces, see-through, without its edge lines.
+      // A removed part is drawn as its faces in its own material, see-through, without its edge lines.
       if (o instanceof THREE.Line || o instanceof THREE.Points) o.visible = false;
       else if (o instanceof THREE.Mesh) {
-        o.userData.pn = pn;
-        o.userData.base = o.material;
+        if (view.detail) dress(o as PartMesh, pn, madeIn(madeBase));
+        else {
+          o.userData.pn = pn;
+          o.userData.base = o.material;
+        }
         view.parts.set(pn, [...(view.parts.get(pn) ?? []), o]);
       }
     });
@@ -837,9 +1026,9 @@ export function initViewer(record: RecordModel): void {
   };
   requestAnimationFrame(loop);
   subscribe((_s, patch) => {
-    if ("version" in patch || "base" in patch || "mode" in patch) {
+    if ("version" in patch || "base" in patch || "mode" in patch || "preview" in patch) {
       void drawViewer();
-    } else if (["tab", "selected", "labels", "hidden", "selectColour", "xray", "stale"].some((k) => k in patch)) {
+    } else if (["tab", "selected", "labels", "hidden", "selectColour", "xray", "stale", "shade"].some((k) => k in patch)) {
       const added = patch.selected?.find((pn) => !prevSelected.includes(pn));
       if (added && !isHidden(added) && !fromViewer) stage?.focus(added);
       repaint();
