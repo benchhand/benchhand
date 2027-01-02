@@ -362,6 +362,8 @@ def _approve_locked(
     prepared = prepare(opened, approval.version)
     if isinstance(prepared, Finding):
         raise _Refused(prepared)
+    if prepared.unanswered is not None:
+        raise _Refused(prepared.unanswered)
     view, tag = prepared.view, prepared.pinned.tag
     if store.repo.references.get(release_tag(tag.name)) is not None:
         raise _refuse(

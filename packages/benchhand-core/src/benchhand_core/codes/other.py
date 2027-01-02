@@ -38,6 +38,7 @@ CODES: Mapping[str, str] = {
     "kernel.record_refused": "a part's build record doesn't name the staged outputs it was given, or breaks its contract or bound",
     "kernel.reply_too_large": "a kernel reply advertises an artifact over 1 GiB or artifacts over 4 GiB together, or a staged copy is over 1 GiB",
     "kernel.tree_refused": "a model's product and scene trees can't be built from its record, so nothing is dispatched",
+    "save.documents_left_out": "files below the project folder that look like documents (Markdown, PDF, pictures, spreadsheets) are in no version, because no capture glob takes them; the save goes on",
     "save.files_changing": "a source file changed each time capture read it, so nothing was captured",
     "save.input_outside": "a [build.inputs] path is absolute or leads out of the project folder, so no version can bind it",
     "save.invalid": "a project file is unrepresentable: it isn't valid TOML, holds a value RFC 8785 can't, repeats an id, gives a key that can't name a file, or closes an assembly cycle",

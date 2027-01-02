@@ -2,6 +2,12 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## Versions keep docs/, and a release checks review findings (0.3.0)
+
+A save now captures `docs/**`, so the first save after the upgrade of a project that holds a `docs/` folder adds it as a change of plain files. A release then ships those files in its zip, as it ships every source file: keep one out with a `[source] no_redistribute` glob, such as `no_redistribute = ["docs/private/**"]`. A restore of a version saved before the upgrade keeps the `docs/` files in the folder, since that version never held them; `remove_newly_managed` removes them when the user asks. A save also names, in `save.documents_left_out`, each file that looks like a document and that no capture glob takes. Move it under `docs/`, or add a `[source] extra` glob for it.
+
+A decision may hold `findings` and `dispositions` (`project/decision` 0.4.0). `release.approve` refuses a version whose decisions record a finding with no disposition that the user accepted, or with two that differ, with `release.findings_open`. `release.prepare` still returns the gate view, with that code as a warning. A disposition counts only once the user accepts the decision that holds it with `record.approve_decision`. A version whose decisions record neither list is released as before. An earlier build refuses a decision that holds either list, as its contract is closed.
+
 ## Approvals record where the approver's name came from (0.3.0)
 
 `release.approve` and `record.approve_decision` may leave out `by`. The tool then records the user's `[user] name` or git's `user.name`, and every approval, whatever named it, now stores `by_source` (`call`, `config` or `git`) beside `by`. `release.approve` with no `by` must echo the approver `release.prepare` returned as `approver`, and is refused with `release.approver_unconfirmed`, writing nothing, when the echo is missing or the name in force has changed since. The contracts that carry the field are `project/decision` 0.3.0 and `store/approval` 0.2.0, and through them `store/release-manifest` and `store/release-tag`.

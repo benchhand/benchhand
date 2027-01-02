@@ -94,9 +94,10 @@ edit starts from the seed's bytes of it."""
 LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
 GIT_WRITERS = frozenset({"version.save", "record.edit"})
 
-SAVED = ExpectedOutcome("ok", ("machine.not_found", "git.branch_skipped"))
-"""``version.save`` on the v8 seed: it saves, the seed names a machine the worker's empty library lacks, and the
-seed's config asks nothing of the branch, so the version is its tag only."""
+SAVED = ExpectedOutcome("ok", ("machine.not_found", "save.documents_left_out", "git.branch_skipped"))
+"""``version.save`` on the v8 seed: it saves, the seed names a machine the worker's empty library lacks, its
+``README.md`` and ``MAPPING.md`` are in no capture glob (the warning is right for a project folder's documents, as
+F1's seed result has it), and the seed's config asks nothing of the branch, so the version is its tag only."""
 BASELINE = {
     "record.edit": ExpectedOutcome("ok", ()),
     "record.read": ExpectedOutcome("ok", ()),
@@ -108,12 +109,16 @@ CONFLICT = ExpectedOutcome("refused", ("write.conflict",), path=MATRIX_FILE)
 naming the file, and leaves it as it is."""
 NAMED: dict[tuple[str, str], ExpectedOutcome] = {
     ("truncate", "record.edit"): CONFLICT,
-    ("truncate", "version.save"): ExpectedOutcome("error", ("save.invalid",), path=MATRIX_FILE),
+    ("truncate", "version.save"): ExpectedOutcome(
+        "error", ("save.invalid", "save.documents_left_out"), path=MATRIX_FILE
+    ),
     ("unreadable", "record.edit"): ExpectedOutcome("error", ("record.unreadable",), path=MATRIX_FILE),
     ("unreadable", "record.read"): ExpectedOutcome("error", ("record.unreadable",), path=MATRIX_FILE),
     ("unreadable", "version.save"): ExpectedOutcome("error", ("record.unreadable",), path=MATRIX_FILE),
     ("empty", "record.edit"): CONFLICT,
-    ("empty", "version.save"): ExpectedOutcome("error", ("record.empty",), path=MATRIX_FILE),
+    ("empty", "version.save"): ExpectedOutcome(
+        "error", ("record.empty", "save.documents_left_out"), path=MATRIX_FILE
+    ),
     ("directory", "record.edit"): CONFLICT,
     ("directory", "record.read"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),
     ("directory", "version.save"): ExpectedOutcome("error", ("record.path_refused",), path=MATRIX_FILE),

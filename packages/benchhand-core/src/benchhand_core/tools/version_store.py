@@ -288,7 +288,12 @@ def version_restore_body() -> ToolBody:
         opened = _opened(call)
         if not isinstance(opened, Opened):
             return opened
-        result = restore_version(opened, arguments.version, op_id_of(arguments))
+        result = restore_version(
+            opened,
+            arguments.version,
+            op_id_of(arguments),
+            remove_newly_managed=arguments.remove_newly_managed is True,
+        )
         if isinstance(result, Finding):
             return _error([result])
         findings = [*result.findings, *result.notes]
