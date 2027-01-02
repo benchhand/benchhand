@@ -4,7 +4,7 @@
       "descriptor": {
         "name": "analysis.topopt",
         "title": "Suggest a shape by topology optimisation",
-        "description": "Runs topology optimisation on a made part of a build of a saved version, such as 0.1.0, as a job: the part's STEP and features from the build's job directory, held to its receipt, its load cases and material from the saved version, a mesh from solver-calculix and a density field from topopt-scikit. jobs.status follows the job, and jobs.result gives the field's path in .benchhand/cache/topopt/<run>/, the record beside it and the next action. The field is a suggestion, never a solid or a check: model the part from it by hand in its model.py, save a version and build it with model.build, whose fea.strength and fea.stiffness judge it. Nothing in the record, the version, the build or its checks.json changes, and deleting .benchhand/cache/ loses only the field. A requirement verified_by topopt fails the references check.",
+        "description": "Runs topology optimisation on a made part of a build of a saved version, such as 0.1.0, as a job: the part's STEP and features from the build's job directory, held to its receipt, its load cases and material from the saved version, a mesh from solver-calculix and a density field from topopt-scikit. jobs.status follows the job, and jobs.result gives the field's path in .benchhand/cache/topopt/<run>/, the record beside it and the next action. The field is a suggestion, never a solid or a check: model the part from it by hand in its model.py, save a version and build it with model.build, whose fea.strength and fea.stiffness judge it. Nothing in the record, the version, the build or its checks.json changes, and deleting .benchhand/cache/ loses only the field. A requirement verified_by topopt fails the references check. A model.build or analysis.topopt of a newer mainline version cancels a running one of an older version, whose payload then names it in superseded_by.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "job",
@@ -19,11 +19,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json#/$defs/AnalysisTopoptPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "analysis.topopt.input.schema.json",
       "output_schema": "analysis.topopt.output.schema.json"
@@ -616,7 +616,7 @@
       "descriptor": {
         "name": "model.build",
         "title": "Build the record",
-        "description": "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown. A call for a version, parts and kernel that a build of this server already runs, one project.open started included, starts nothing: it answers that job's handle with the info finding build.coalesced. The payload's stages say where the build's time went, and jobs.status reports the stage running as its progress. A build of the newest version cancels this server's running builds of older versions, each named by an info finding build.superseded, and a cancelled one's payload names it in superseded_by; supersede: false keeps them running.",
+        "description": "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown. A call for a version, parts and kernel that a build of this server already runs, one project.open started included, starts nothing: it answers that job's handle with the info finding build.coalesced. The payload's stages say where the build's time went, and jobs.status reports the stage running as its progress. A build of the newest version cancels this server's running builds and analysis.topopt runs of older versions, each named by an info finding, build.superseded or topopt.superseded, and a cancelled one's payload names it in superseded_by; supersede: false keeps them running.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync-or-job",
@@ -633,11 +633,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json",
-        "version": "0.8.0"
+        "version": "0.9.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-        "version": "0.8.0"
+        "version": "0.9.0"
       },
       "input_schema": "model.build.input.schema.json",
       "output_schema": "model.build.output.schema.json"
@@ -1180,7 +1180,7 @@
       "descriptor": {
         "name": "record.write_decision",
         "title": "Write or update a decision",
-        "description": "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings or dispositions. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
+        "description": "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings, dispositions or review. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks; review names the version a verdict reviewed, the commit its tag names and its reviewer: a version this project didn't save, or another commit, is decision.review_unsaved, and the flow reads a verdict on an older version or another commit as stale. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1195,11 +1195,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
-        "version": "0.6.0"
+        "version": "0.7.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
-        "version": "0.6.0"
+        "version": "0.7.0"
       },
       "input_schema": "record.write_decision.input.schema.json",
       "output_schema": "record.write_decision.output.schema.json"

@@ -14,10 +14,11 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| AnalysisTopoptPayload | association via `record` | topopt (solver/topopt) | 1 |
-| AnalysisTopoptPayload | association via `next_action` | EnvelopeNextAction (envelope/envelope) | 1 |
+| AnalysisTopoptPayload | association via `record` | topopt (solver/topopt) | 0..1 |
+| AnalysisTopoptPayload | association via `next_action` | EnvelopeNextAction (envelope/envelope) | 0..1 |
+| AnalysisTopoptPayload | association via `superseded_by` | BuildSupersededBy (model/build) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`solver/topopt`](../solver/topopt.md).
+Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`model/build`](../model/build.md), [`solver/topopt`](../solver/topopt.md).
 
 ## Types
 
@@ -37,7 +38,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 
 ### `AnalysisTopoptPayload`
 
-The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check
+The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check. A run a newer version's job cancelled publishes no field: its payload names that job in superseded_by, and field, record_path, record and next_action are required only without it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -45,7 +46,8 @@ The result of a topology run: the build it ran on, the field and the record it p
 | `version` | `ManifestSemver` | yes | The saved version that was built |
 | `version_commit` | `CommitId` | yes | The version's commit, the build's identity |
 | `part` | `ProjectPartNumber` | yes |  |
-| `field` | `ProjectPath` | yes | The field, a VTU with one density per volume element, below .benchhand/cache/topopt/ |
-| `record_path` | `ProjectPath` | yes | The record beside the field |
-| `record` | `topopt` | yes |  |
-| `next_action` | `EnvelopeNextAction` | yes | The remodel loop's next call: model the part from the field, save a version and build it with model.build |
+| `field` | `ProjectPath` | no | The field, a VTU with one density per volume element, below .benchhand/cache/topopt/ |
+| `record_path` | `ProjectPath` | no | The record beside the field |
+| `record` | `topopt` | no |  |
+| `next_action` | `EnvelopeNextAction` | no | The remodel loop's next call: model the part from the field, save a version and build it with model.build |
+| `superseded_by` | `BuildSupersededBy` | no | The job of a newer mainline version, a model.build or an analysis.topopt, whose cancel stopped this run before it published a field. Absent on a run no newer job cancelled |

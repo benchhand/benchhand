@@ -23,15 +23,21 @@ direction: right
   "version": "ManifestSemver" { constraint: "req" }
   "version_commit": "CommitId" { constraint: "req" }
   "part": "ProjectPartNumber" { constraint: "req" }
-  "field": "ProjectPath" { constraint: "req" }
-  "record_path": "ProjectPath" { constraint: "req" }
-  "record": "topopt" { constraint: "req" }
-  "next_action": "EnvelopeNextAction" { constraint: "req" }
+  "field": "ProjectPath"
+  "record_path": "ProjectPath"
+  "record": "topopt"
+  "next_action": "EnvelopeNextAction"
+  "superseded_by": "BuildSupersededBy"
 }
 "stub__envelope_envelope__EnvelopeNextAction": {
   class: stub
   label: "EnvelopeNextAction\n(envelope/envelope)"
   link: "../../envelope/envelope/envelope.svg"
+}
+"stub__model_build__BuildSupersededBy": {
+  class: stub
+  label: "BuildSupersededBy\n(model/build)"
+  link: "../../model/build/buildpayload.svg"
 }
 "stub__solver_topopt": {
   class: stub
@@ -39,5 +45,6 @@ direction: right
   link: "../../solver/topopt/topopt.svg"
 }
 
-"analysis_topopt__AnalysisTopoptPayload"."record" -> "stub__solver_topopt": "record [1]" { class: association }
-"analysis_topopt__AnalysisTopoptPayload"."next_action" -> "stub__envelope_envelope__EnvelopeNextAction": "next_action [1]" { class: association }
+"analysis_topopt__AnalysisTopoptPayload"."record" -> "stub__solver_topopt": "record [0..1]" { class: association }
+"analysis_topopt__AnalysisTopoptPayload"."next_action" -> "stub__envelope_envelope__EnvelopeNextAction": "next_action [0..1]" { class: association }
+"analysis_topopt__AnalysisTopoptPayload"."superseded_by" -> "stub__model_build__BuildSupersededBy": "superseded_by [0..1]" { class: association }

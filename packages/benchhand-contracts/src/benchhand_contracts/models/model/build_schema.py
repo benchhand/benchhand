@@ -109,7 +109,7 @@ class BuildInput(ContractModel):
     """
     supersede: bool | None = None
     """
-    Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison
+    Whether a build of the newest mainline version cancels this server's queued or running builds and topology runs (analysis.topopt) of older mainline versions of the project; absent is true. false keeps them running, for a comparison
     """
 
 

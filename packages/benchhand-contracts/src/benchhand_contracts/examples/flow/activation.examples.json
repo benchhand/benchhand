@@ -129,6 +129,64 @@
               "fidelity": "F1"
             }
           }
+        },
+        {
+          "stage": {
+            "id": "critique",
+            "index": 9
+          },
+          "record": {
+            "requirements": [
+              "REQ-101"
+            ],
+            "interfaces": [
+              "INT-001"
+            ],
+            "parts": [
+              "LMP-0001"
+            ]
+          },
+          "requirements": {
+            "items": [
+              {
+                "id": "REQ-101",
+                "priority": "must",
+                "outcome": "unknown"
+              }
+            ]
+          },
+          "decisions": {
+            "items": [
+              {
+                "id": "DR-006",
+                "status": "proposed",
+                "review": {
+                  "version": "0.4.0",
+                  "version_commit": "2222222222222222222222222222222222222222",
+                  "reviewer": "mechanical"
+                }
+              },
+              {
+                "id": "DR-007",
+                "status": "proposed",
+                "review": {
+                  "version": "0.3.0",
+                  "version_commit": "1111111111111111111111111111111111111111",
+                  "reviewer": "manufacturing"
+                }
+              }
+            ]
+          },
+          "version": {
+            "name": "0.4.0",
+            "commit": "2222222222222222222222222222222222222222",
+            "save_checks": []
+          },
+          "rules": {
+            "outputs": {
+              "fidelity": "F3"
+            }
+          }
         }
       ],
       "invalid": []
@@ -500,6 +558,64 @@
               "fidelity": "F1"
             }
           }
+        },
+        {
+          "stage": {
+            "id": "critique",
+            "index": 9
+          },
+          "record": {
+            "requirements": [
+              "REQ-101"
+            ],
+            "interfaces": [
+              "INT-001"
+            ],
+            "parts": [
+              "LMP-0001"
+            ]
+          },
+          "requirements": {
+            "items": [
+              {
+                "id": "REQ-101",
+                "priority": "must",
+                "outcome": "unknown"
+              }
+            ]
+          },
+          "decisions": {
+            "items": [
+              {
+                "id": "DR-006",
+                "status": "proposed",
+                "review": {
+                  "version": "0.4.0",
+                  "version_commit": "2222222222222222222222222222222222222222",
+                  "reviewer": "mechanical"
+                }
+              },
+              {
+                "id": "DR-007",
+                "status": "proposed",
+                "review": {
+                  "version": "0.3.0",
+                  "version_commit": "1111111111111111111111111111111111111111",
+                  "reviewer": "manufacturing"
+                }
+              }
+            ]
+          },
+          "version": {
+            "name": "0.4.0",
+            "commit": "2222222222222222222222222222222222222222",
+            "save_checks": []
+          },
+          "rules": {
+            "outputs": {
+              "fidelity": "F3"
+            }
+          }
         }
       ],
       "invalid": [
@@ -627,6 +743,191 @@
             "rules": {
               "outputs": {
                 "fidelity": "F1"
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "record": {
+              "requirements": [
+                "REQ-101"
+              ],
+              "interfaces": [
+                "INT-001"
+              ],
+              "parts": [
+                "LMP-0001"
+              ]
+            },
+            "requirements": {
+              "items": [
+                {
+                  "id": "REQ-101",
+                  "priority": "must",
+                  "outcome": "unknown"
+                }
+              ]
+            },
+            "decisions": {
+              "items": [
+                {
+                  "id": "DR-006",
+                  "status": "proposed",
+                  "review": {
+                    "version": "0.4.0",
+                    "version_commit": "2222222222222222222222222222222222222222",
+                    "reviewer": "mechanical"
+                  }
+                },
+                {
+                  "id": "DR-007",
+                  "status": "proposed",
+                  "review": {
+                    "version": "0.3.0",
+                    "version_commit": "1111111111111111111111111111111111111111",
+                    "reviewer": "manufacturing"
+                  }
+                }
+              ]
+            },
+            "version": {
+              "name": "0.4.0",
+              "commit": "2222222222222222222222222222222222222222",
+              "save_checks": []
+            },
+            "rules": {
+              "outputs": {
+                "fidelity": "F3"
+              }
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": {
+              "id": "critique",
+              "index": 9
+            },
+            "record": {
+              "requirements": [
+                "REQ-101"
+              ],
+              "interfaces": [
+                "INT-001"
+              ],
+              "parts": [
+                "LMP-0001"
+              ]
+            },
+            "requirements": {
+              "items": [
+                {
+                  "id": "REQ-101",
+                  "priority": "must",
+                  "outcome": "unknown"
+                }
+              ]
+            },
+            "decisions": {
+              "items": [
+                {
+                  "id": "DR-006",
+                  "status": "proposed",
+                  "review": {
+                    "version": "0.4.0",
+                    "version_commit": "2222222222222222222222222222222222222222",
+                    "reviewer": "mechanical"
+                  }
+                },
+                {
+                  "id": "DR-007",
+                  "status": "proposed",
+                  "review": {
+                    "version": "0.3.0",
+                    "version_commit": "1111111111111111111111111111111111111111",
+                    "reviewer": "manufacturing"
+                  }
+                }
+              ]
+            },
+            "version": {
+              "name": "0.4.0",
+              "commit": "2222222222222222222222222222222222222222",
+              "save_checks": []
+            },
+            "rules": {
+              "outputs": {
+                "fidelity": "F3"
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": [
+              "not-an-object"
+            ],
+            "record": {
+              "requirements": [
+                "REQ-101"
+              ],
+              "interfaces": [
+                "INT-001"
+              ],
+              "parts": [
+                "LMP-0001"
+              ]
+            },
+            "requirements": {
+              "items": [
+                {
+                  "id": "REQ-101",
+                  "priority": "must",
+                  "outcome": "unknown"
+                }
+              ]
+            },
+            "decisions": {
+              "items": [
+                {
+                  "id": "DR-006",
+                  "status": "proposed",
+                  "review": {
+                    "version": "0.4.0",
+                    "version_commit": "2222222222222222222222222222222222222222",
+                    "reviewer": "mechanical"
+                  }
+                },
+                {
+                  "id": "DR-007",
+                  "status": "proposed",
+                  "review": {
+                    "version": "0.3.0",
+                    "version_commit": "1111111111111111111111111111111111111111",
+                    "reviewer": "manufacturing"
+                  }
+                }
+              ]
+            },
+            "version": {
+              "name": "0.4.0",
+              "commit": "2222222222222222222222222222222222222222",
+              "save_checks": []
+            },
+            "rules": {
+              "outputs": {
+                "fidelity": "F3"
               }
             }
           }

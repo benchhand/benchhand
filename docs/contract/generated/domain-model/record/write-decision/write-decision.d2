@@ -15,6 +15,7 @@ direction: right
   "affects": "ProjectDecisionAffects[0..100]"
   "findings": "ProjectFindingId[0..100]"
   "dispositions": "ProjectDisposition[0..100]"
+  "review": "ProjectDecisionReview"
   "slug": "string"
 }
 "record_write_decision__RecordWriteDecisionPayload": {
@@ -30,6 +31,11 @@ direction: right
   "sha256": "string" { constraint: "req" }
   "decision_sha256": "string" { constraint: "req" }
 }
+"stub__project_decision__ProjectDecisionReview": {
+  class: stub
+  label: "ProjectDecisionReview\n(project/decision)"
+  link: "../../project/decision/decision.svg"
+}
 "stub__project_decision__ProjectDisposition": {
   class: stub
   label: "ProjectDisposition\n(project/decision)"
@@ -37,3 +43,4 @@ direction: right
 }
 
 "record_write_decision"."dispositions" -> "stub__project_decision__ProjectDisposition": "dispositions [0..100]" { class: association }
+"record_write_decision"."review" -> "stub__project_decision__ProjectDecisionReview": "review [0..1]" { class: association }

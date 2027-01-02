@@ -4,7 +4,7 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.8.0",
+  "x-version": "0.9.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -38,7 +38,7 @@
       "type": "boolean"
     },
     "supersede": {
-      "description": "Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison",
+      "description": "Whether a build of the newest mainline version cancels this server's queued or running builds and topology runs (analysis.topopt) of older mainline versions of the project; absent is true. false keeps them running, for a comparison",
       "type": "boolean"
     }
   },

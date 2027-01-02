@@ -315,7 +315,7 @@ export interface AnalysisTopoptInput {
   max_iterations?: number;
 }
 /**
- * The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check
+ * The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check. A run a newer version's job cancelled publishes no field: its payload names that job in superseded_by, and field, record_path, record and next_action are required only without it
  */
 export interface AnalysisTopoptPayload {
   /**
@@ -337,13 +337,14 @@ export interface AnalysisTopoptPayload {
   /**
    * The field, a VTU with one density per volume element, below .benchhand/cache/topopt/
    */
-  field: string;
+  field?: string;
   /**
    * The record beside the field
    */
-  record_path: string;
-  record: TopoptRecord;
-  next_action: EnvelopeNextAction;
+  record_path?: string;
+  record?: TopoptRecord;
+  next_action?: EnvelopeNextAction;
+  superseded_by?: BuildSupersededBy;
 }
 /**
  * The build the design space came from: the saved version by its commit, and the part's files the core copied from the build, each the file the build's receipt lists
@@ -567,4 +568,14 @@ export interface EnvelopeNextAction {
   };
   reason: string;
   needs_user: boolean;
+}
+/**
+ * The job of a newer mainline version, a model.build or an analysis.topopt, whose cancel stopped this run before it published a field. Absent on a run no newer job cancelled
+ */
+export interface BuildSupersededBy {
+  job_id: string;
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
 }
