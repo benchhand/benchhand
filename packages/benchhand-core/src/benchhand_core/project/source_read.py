@@ -152,9 +152,10 @@ def entries(root: int) -> frozenset[str]:
         os.close(fd)
 
 
-def load(root: int, path: str, cap: int) -> Entry | None:
+def load(root: int, path: str, cap: int, expect: Stamp | None = None) -> Entry | None:
     """The entry at ``path`` below the project folder ``root``, or None when the path is absent. A regular file past
-    ``cap`` bytes is :class:`TooLarge`, and no more than ``cap + 1`` of its bytes are read."""
+    ``cap`` bytes is :class:`TooLarge`, and no more than ``cap + 1`` of its bytes are read. With ``expect``, what is
+    there must have that stamp, when stat'd and once opened, or it is :class:`Moved` before any byte is read."""
     parent, name = _parent(root, path)
     if parent is None:
         return None
@@ -162,6 +163,8 @@ def load(root: int, path: str, cap: int) -> Entry | None:
         before = _lstat(parent, name, path)
         if before is None:
             return None
+        if expect is not None and stamp(before) != expect:
+            raise Moved(path)
         if stat.S_ISLNK(before.st_mode):
             target = _readlink(parent, name, path)
             return Entry(
@@ -169,7 +172,7 @@ def load(root: int, path: str, cap: int) -> Entry | None:
             )
         if not stat.S_ISREG(before.st_mode):
             return Entry("other", stamp(before))
-        return _read_file(parent, name, path, before, cap)
+        return _read_file(parent, name, path, before, cap, expect)
     finally:
         os.close(parent)
 
@@ -186,7 +189,9 @@ def probe(root: int, path: str) -> Stamp | None:
     return None if info is None else stamp(info)
 
 
-def _read_file(parent: int, name: str, path: str, before: os.stat_result, cap: int) -> Entry:
+def _read_file(  # noqa: PLR0913 - the parent, the leaf and its path, its stat, the cap and the stamp it must have
+    parent: int, name: str, path: str, before: os.stat_result, cap: int, expect: Stamp | None
+) -> Entry:
     try:
         fd = os.open(name, _READ, dir_fd=parent)
     except (FileNotFoundError, NotADirectoryError) as error:
@@ -197,6 +202,8 @@ def _read_file(parent: int, name: str, path: str, before: os.stat_result, cap: i
         raise Unreadable(path, error) from error
     try:
         opened = os.fstat(fd)
+        if expect is not None and stamp(opened) != expect:
+            raise Moved(path)
         if opened.st_size > cap:
             raise TooLarge(path, cap)
         data = _bounded(fd, path, cap)

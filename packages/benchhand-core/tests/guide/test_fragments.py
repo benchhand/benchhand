@@ -91,7 +91,7 @@ def tree(tmp_path: Path) -> Tree:
 
 
 def reader(tree: Tree, sink: Callable[[ReportedInput], None] | None = None) -> GuideReader:
-    return GuideReader(GuidePackage(root=tree.package), sink or (lambda _read: None))
+    return GuideReader(GuidePackage(root=tree.package), sink or (lambda _read: None), ())
 
 
 def refused(call: Callable[[], object], tree: Tree) -> FragmentInvalid:
@@ -263,6 +263,6 @@ def test_the_shipped_flow_is_read_and_reported() -> None:
     reads: list[ReportedInput] = []
     shipped = GuidePackage.shipped()
     assert shipped.flow == SHIPPED_FLOW
-    data = GuideReader(shipped, reads.append).flow()
+    data = GuideReader(shipped, reads.append, ()).flow()
     assert data == (files("benchhand_core.flow") / "data" / "flow.toml").read_bytes()
     assert reads == [ReportedInput(NamedRoot.package, SHIPPED_FLOW, hashlib.sha256(data).hexdigest())]

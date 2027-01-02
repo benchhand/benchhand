@@ -715,6 +715,7 @@ class _Save:
             self.site.project_path,
             None if head is None else head.tree,
             Widened((GITIGNORE,), () if base is None else (base,)),
+            bounded=True,  # a named save publishes a version: past the bound, no push of it would succeed
         )
         if isinstance(captured, Finding):
             raise _Refused(captured)

@@ -24,20 +24,24 @@ The guides are read as ``flow.guide`` serves them, never as files, and the tools
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import tomllib
 import typing
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import benchhand_core.flow as flow_package
 import pytest
+from benchhand import flags
 from benchhand.cli.edge import build_edge
 from benchhand_contracts.models.model.build_schema import BuildPayload
 from benchhand_contracts.models.project.decision_schema import DecisionFile
 from benchhand_core.checks.expected import DEFERRED, names
 from benchhand_core.codes import CODES
+from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.process.fdm.readback import PRINT_READBACK
 from benchhand_core.project.checks.requirements import MEASURES
 from pydantic import BaseModel
@@ -129,26 +133,42 @@ def _tool_notes() -> dict[str, str]:
     return {parts[index]: parts[index + 1].strip() for index in range(1, len(parts), 2)}
 
 
+@dataclass(frozen=True)
+class Guides:
+    """What one unbound server with the shipped flags lists and serves: its tools, the guide for each stage and
+    role, the agent map and the text of each topic."""
+
+    listed: set[str]
+    stages: dict[tuple[str, str], Any]
+    overview: str
+    topics: dict[str, str]
+
+
 @pytest.fixture(scope="module")
-def guides(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[set[str], dict[tuple[str, str], Any]]]:
-    """What an unbound server with the shipped flags lists, and the guide it serves for each stage and role."""
+def guides(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Guides]:
+    """Everything ``Guides`` holds, read through one client, which the tests of this module share."""
     base = tmp_path_factory.mktemp("guides")
     work = base / "work"
     work.mkdir()
     client = Client(build_edge(None, host(work, base), server=True))
     try:
-        served = {
+        stages = {
             (stage, role): _guide(client, stage, role) for stage, roles in STAGES.items() for role in roles
         }
-        yield _listed(client), served
+        overview = _ok(client.call("flow.guide", {"overview": True}))
+        topics = {
+            entry["topic"]: str(_ok(client.call("flow.guide", {"topic": entry["topic"]}))["text"])
+            for entry in overview["topics"]
+        }
+        yield Guides(_listed(client), stages, str(overview["overview"]), topics)
     finally:
         client.end_input()
 
 
 def test_every_name_a_served_guide_uses_in_its_steps_or_notes_is_a_listed_tool_a_code_a_check_or_a_field(
-    guides: tuple[set[str], dict[tuple[str, str], Any]],
+    guides: Guides,
 ) -> None:
-    listed, served = guides
+    listed, served = guides.listed, guides.stages
     problems = {}
     for (stage, role), payload in served.items():
         steps, notes = _served_text(payload)
@@ -161,34 +181,109 @@ def test_every_name_a_served_guide_uses_in_its_steps_or_notes_is_a_listed_tool_a
     assert len(served) == sum(len(roles) for roles in STAGES.values())
 
 
-def test_every_name_a_served_topic_uses_is_a_listed_tool_a_code_a_check_or_a_field(
-    guides: tuple[set[str], dict[tuple[str, str], Any]], tmp_path: Path
+def test_every_name_the_served_map_and_topics_use_is_a_listed_tool_a_code_a_check_or_a_field(
+    guides: Guides,
 ) -> None:
-    """bhn-ve3j8: a topic, as each stage's guide, names only what the server lists or the core
-    defines, so a topic can't point the agent at a tool or a code that was renamed or removed."""
-    listed, _ = guides
-    work = tmp_path / "work"
-    work.mkdir()
-    client = Client(build_edge(None, host(work, tmp_path), server=True))
-    try:
-        overview = _ok(client.call("flow.guide", {"overview": True}))
-        # The map's tool family lines list every v8 tool, a flag's too, which the server may not list: only its
-        # topics are judged here, and the map by test_walkthrough_guides.
-        texts = {}
-        for entry in overview["topics"]:
-            texts[entry["topic"]] = str(_ok(client.call("flow.guide", {"topic": entry["topic"]}))["text"])
-    finally:
-        client.end_input()
-    problems = {topic: bad for topic, text in texts.items() if (bad := unknown_references(text, listed))}
+    """bhn-ve3j8 and bhn-nipd6: the agent map and each topic, as each stage's guide, name only what the server
+    lists or the core defines, so none can point the agent at a tool or a code that was renamed, removed or left
+    off by a flag (`jobs.start`)."""
+    texts = {"overview": guides.overview, **guides.topics}
+    assert guides.topics, "the server served no topic"
+    problems = {name: bad for name, text in texts.items() if (bad := unknown_references(text, guides.listed))}
     assert problems == {}
 
 
-def test_tools_md_holds_a_note_only_for_a_tool_the_server_lists(
-    guides: tuple[set[str], dict[tuple[str, str], Any]],
+def test_the_served_map_names_every_tool_the_server_lists_and_not_one_a_flag_leaves_off(
+    guides: Guides,
 ) -> None:
-    listed, _ = guides
-    assert sorted(set(_tool_notes()) - listed) == []
-    assert "jobs.start" not in listed
+    """bhn-nipd6: the map's family lines hold each tool the server lists and no other; with the shipped flags, which
+    leave `jobs.start` off, the `jobs` line holds the other jobs tools."""
+    named = set(REFERENCE.findall(guides.overview))
+    assert sorted(name for name in guides.listed if f"`{name}`" not in guides.overview) == []
+    assert "jobs.start" not in guides.listed and "jobs.start" not in named
+    assert {"jobs.status", "jobs.result"} <= named
+
+
+def test_tools_md_holds_a_note_only_for_a_tool_the_registry_defines(guides: Guides) -> None:
+    """Every note's heading is a tool an agent may call on a v8 project, whatever the run's flags turn on; and the
+    shipped flags leave `jobs.start` out of the list."""
+    assert sorted(set(_tool_notes()) - v8_tool_names()) == []
+    assert "jobs.start" not in guides.listed
+
+
+# --- the guides of a run with kernel-tools off -------------------------------------------------------------------
+
+KERNEL_TOOLS = "kernel-tools"
+TURNED_OFF = f"the feature flag `{KERNEL_TOOLS}` is off in this run"
+CODE_TOOL = re.compile(r"`(model\.[a-z_]+)(?:\([^`\n]*\))?`( \(off\))?")
+"""A model tool in backticks, and the mark that follows it when it is off."""
+
+
+def _flags(folder: Path, *, kernel_tools: bool) -> Path:
+    document = json.loads(flags.FLAGS_FILE.read_text(encoding="utf-8"))
+    document["flags"][KERNEL_TOOLS]["defaultVariant"] = "on" if kernel_tools else "off"
+    path = folder / f"flags-{KERNEL_TOOLS}-{kernel_tools}.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def _model_mentions(text: str) -> list[tuple[str, bool]]:
+    """Each model tool ``text`` names in backticks, with whether it is marked off, outside the closing paragraphs
+    that say how to turn each off tool on. A file such as `model.py` is no tool."""
+    prose = "\n".join(line for line in text.splitlines() if not line.startswith("Off: "))
+    tools = v8_tool_names()
+    return [(name, bool(mark)) for name, mark in CODE_TOOL.findall(prose) if name in tools]
+
+
+@pytest.mark.parametrize("kernel_tools", [False, True], ids=["kernel-tools-off", "kernel-tools-on"])
+def test_a_guide_marks_each_tool_a_flag_leaves_off_and_says_how_to_turn_it_on(
+    kernel_tools: bool, world: World, served: list[Served]
+) -> None:
+    """GPT r1 on PR #1840, P1: with `kernel-tools` off, `tools/list` holds no model tool, and the map, the analysis
+    guide and its notes, the analysis and fea topics and a live unmet build condition each mark every model tool
+    they name off and say how to turn the flag on, while the server instructions name no `model` family. With the
+    flag on, each names `model.build` plainly and none says off."""
+    world = replace(world, flags=_flags(world.tmp_path, kernel_tools=kernel_tools))
+    _initialised(world, served)
+    with (world.lamp / "benchhand.toml").open("a", encoding="utf-8") as settings:
+        settings.write('\n[flow]\nstage = "parts"\n')
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    client = server.client
+
+    listed = _listed(client)
+    analysis = _guide(client, "analysis", "lead")
+    texts = {
+        "map": str(_ok(client.call("flow.guide", {"overview": True}))["overview"]),
+        "analysis steps": _served_text(analysis)[0],
+        "analysis notes": _served_text(analysis)[1],
+        **{
+            topic: str(_ok(client.call("flow.guide", {"topic": topic}))["text"])
+            for topic in ("analysis", "fea")
+        },
+    }
+    live = client.call("flow.guide", {})
+    [build] = [each for each in live["payload"]["conditions"] if each["next"].startswith("model.build")]
+    unmet = [each for each in live["findings"] if each["code"] == "flow.condition_unmet"]
+    instructions = str(client.initialized["result"]["instructions"])
+
+    assert ("model.build" in listed) is kernel_tools
+    assert ("`model`" in instructions) is kernel_tools
+    offered = {action["tool"] for action in live["next_actions"]} | {
+        tool["tool"] for tool in analysis["tools"]
+    }
+    assert ("model.build" in offered) is kernel_tools
+    assert build["result"] != "pass" and build["next"] in {each["action"] for each in unmet}
+    for name, text in texts.items():
+        mentions = _model_mentions(text)
+        assert ("model.build", not kernel_tools) in mentions or name == "analysis notes", name
+        assert all(off is not kernel_tools for _, off in mentions), (name, mentions)
+        assert (TURNED_OFF in text) is (bool(mentions) and not kernel_tools), name
+    if kernel_tools:
+        assert build["next"] == "model.build"
+    else:
+        assert build["next"].startswith("model.build (off): ") and TURNED_OFF in build["next"]
+        assert not {name for name in listed if name.startswith("model.")}
 
 
 @pytest.mark.parametrize(
@@ -206,11 +301,9 @@ def test_tools_md_holds_a_note_only_for_a_tool_the_server_lists(
         "unknown-name-in-a-note",
     ],
 )
-def test_a_planted_name_in_a_step_or_a_note_is_reported(
-    where: str, planted: str, guides: tuple[set[str], dict[tuple[str, str], Any]]
-) -> None:
-    listed, served = guides
-    payload = served[("analysis", "lead")]
+def test_a_planted_name_in_a_step_or_a_note_is_reported(where: str, planted: str, guides: Guides) -> None:
+    listed = guides.listed
+    payload = guides.stages[("analysis", "lead")]
     steps, notes = _served_text(payload)
     if where == "steps":
         steps = f"{steps}\n{planted}"

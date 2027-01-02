@@ -122,7 +122,7 @@ def test_the_shipped_flow_is_within_the_text_cap() -> None:
 def _missing_fragments(stages: Mapping[str, Mapping[str, str]], package: GuidePackage) -> list[str]:
     """Each guide fragment the flow names that the package's guide reader can't resolve to a file and a heading,
     as `stage.role: fragment`."""
-    reader = GuideReader(package, lambda _read: None)
+    reader = GuideReader(package, lambda _read: None, ())
     missing: list[str] = []
     for stage, guides in stages.items():
         for role, fragment in guides.items():

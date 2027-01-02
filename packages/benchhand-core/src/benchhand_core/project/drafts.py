@@ -186,7 +186,10 @@ def _draft(store: Store, state: WorktreeState, opened: Opened) -> Drafted | Find
     head_ref = state.ref("head")
     reference = store.repo.references.get(head_ref)
     head = None if reference is None else store.repo[reference.target].peel(pygit2.Commit)
-    captured = capture(store.repo, opened.folder, opened.project_path, None if head is None else head.tree)
+    # A draft takes what is there: no bound on the glob matches keeps a user from an autosave (a named save's is).
+    captured = capture(
+        store.repo, opened.folder, opened.project_path, None if head is None else head.tree, bounded=False
+    )
     if isinstance(captured, Finding):
         return captured
     if captured_project_id(store.repo, captured, opened.project_path) not in (None, opened.project_id):

@@ -21,6 +21,7 @@ from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.service import NoProject, guide
 from benchhand_core.harness.agents import PROFILES, Profile, profile_file, render
 from benchhand_core.harness.shapes import shape_of
+from benchhand_core.middleware.registry import v8_tool_names
 
 ENTRY = {"command": "/x/benchhand", "args": ["mcp"]}
 
@@ -36,7 +37,11 @@ def test_each_profile_is_a_role_the_shipped_flow_names(profile: Profile) -> None
     """A role the flow doesn't name is refused by ``flow.guide`` (``guide.role_unknown``), so a profile that
     named one would send its agent to a call that fails."""
     name = profile.name
-    envelope = guide(GuideRequest(role=name), NoState(), GuideReader(GuidePackage.shipped(), lambda _: None))
+    envelope = guide(
+        GuideRequest(role=name),
+        NoState(),
+        GuideReader(GuidePackage.shipped(), lambda _: None, v8_tool_names()),
+    )
 
     assert [finding.code for finding in envelope.findings] == []
     assert envelope.status is EnvelopeStatus.ok
@@ -44,7 +49,9 @@ def test_each_profile_is_a_role_the_shipped_flow_names(profile: Profile) -> None
 
 def test_a_role_the_flow_does_not_name_is_still_refused_so_the_check_above_can_fail() -> None:
     envelope = guide(
-        GuideRequest(role="cad-nobody"), NoState(), GuideReader(GuidePackage.shipped(), lambda _: None)
+        GuideRequest(role="cad-nobody"),
+        NoState(),
+        GuideReader(GuidePackage.shipped(), lambda _: None, v8_tool_names()),
     )
 
     assert [finding.code for finding in envelope.findings] == ["guide.role_unknown"]

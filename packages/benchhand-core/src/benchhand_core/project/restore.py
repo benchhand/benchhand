@@ -257,6 +257,7 @@ def _planned(
         site.project_path,
         None if head is None else head.tree,
         Widened(also=tuple(sorted(target.owned)), history=(target.commit.tree,)),
+        bounded=False,  # a recovery plan takes what is there, however much was added since the version
     )
     if isinstance(captured, Finding):
         return captured
