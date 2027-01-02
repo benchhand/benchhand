@@ -8,12 +8,13 @@
 // status of its checks, in that status's own colour, and otherwise the compare paints every part by its change:
 // added, removed, changed, unchanged or not compared, each in its own colour with a legend that names only the kinds
 // on screen. A stand-in (a bought, existing or environment part's geometry) is drawn translucent in every mode.
-// Selected parts take the selection colour on every tab unless that is turned off. Hidden parts are left out of
+// Selected parts take the selection colour on every tab unless that is turned off. X-ray draws every part see-through
+// (a selected one less so), keeping each part's colour and outline, so inner parts and the fit between parts show. Hidden parts are left out of
 // every pane and its labels. Part labels (labels.ts) name the compare's changed parts, and with no compare, or on
 // Checks, every part shown; a click on one selects and frames its part.
 
 import * as THREE from "three";
-import { getChecks, getParts, modelUrl } from "./adapter/api";
+import { getParts, modelUrl } from "./adapter/api";
 import type { CheckResult, ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
 import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus } from "./dom";
@@ -23,7 +24,9 @@ import { bindPicking } from "./pick";
 import {
   byLabel,
   changesBetween,
+  type CompareKind,
   hasModel,
+  keptChecks,
   numberOf,
   nearestModel,
   type PartChange,
@@ -60,6 +63,9 @@ let lastSide = false;
 let labelled = false;
 /** The version whose model has loaded and shows, or null while none does: a part's geometry is known only then. */
 let shownModel: string | null = null;
+/** The kept build whose model shows, read off the record when its load began: a rebuild under the same label is
+ * another model. */
+let shownBuild: string | null = null;
 let prevSelected: string[] = [];
 let fromViewer = false;
 const model = (): RecordModel => {
@@ -95,12 +101,21 @@ type Colours = ReturnType<typeof paintColours>;
 
 /** What the compare says of a part: its change, `same` when the compare judged it unchanged, `uncompared` when it
  * could not judge it. Null with no compare. */
-type CompareKind = "changed" | "added" | "removed" | "same" | "uncompared";
 function compareKind(pn: string): CompareKind | null {
   if (!state.base) return null;
   // Only a part the compare judged unchanged reads as the same: one it gave no answer for, or no row, is not compared.
   return changes.get(pn)?.change ?? (same.has(pn) ? "same" : "uncompared");
 }
+
+/** The opacity every part is drawn at in x-ray: low enough to see the parts behind it, high enough to keep its own
+ * colour and outline. A selected part keeps more of it, so it stands out from the rest. */
+const XRAY_OPACITY = 0.22;
+const XRAY_SELECTED_OPACITY = 0.7;
+/** A paint in x-ray: the part's own paint, at most as opaque as x-ray allows. */
+const seeThrough = (spec: PaintSpec | null | undefined): PaintSpec => ({
+  ...spec,
+  opacity: Math.min(spec?.opacity ?? 1, XRAY_OPACITY),
+});
 
 /** The opacity a stand-in is drawn at: see-through, so it reads as a shape standing in for a part, never as one. */
 const STAND_IN_OPACITY = 0.55;
@@ -155,10 +170,11 @@ function look(viewIndex: number, side: boolean, v: View, marks: Map<string, Resu
         color: c.select,
         emissive: c.select,
         glow: 0.3,
-        ...(isStandIn(pn, v) ? { opacity: STAND_IN_OPACITY } : {}),
+        ...(state.xray ? { opacity: XRAY_SELECTED_OPACITY } : isStandIn(pn, v) ? { opacity: STAND_IN_OPACITY } : {}),
       };
     const paint = own(pn);
-    return marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
+    const spec = marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
+    return state.xray ? seeThrough(spec) : spec;
   };
 }
 
@@ -234,11 +250,13 @@ function paintView(v: View, index: number, side: boolean): void {
   const paint = look(index, side, v, marks.marks);
   const tinted: string[] = [];
   const painted: string[] = [];
+  const opacity: string[] = [];
   v.paint((pn) => {
     const spec = paint(pn);
     const kind = changes.get(pn)?.change;
     if (kind && state.base && state.tab !== "checks" && spec?.color === c[kind]) tinted.push(`${pn}:${kind}`);
     if (spec?.visible !== false) {
+      opacity.push(`${pn}:${spec?.opacity ?? 1}`);
       const as = paintedAs(paintKind(pn, v, marks.marks), spec, c);
       painted.push(`${pn}:${as}`);
       drawnKinds.add(as);
@@ -249,6 +267,10 @@ function paintView(v: View, index: number, side: boolean): void {
   // Every shown part with the colour it is drawn in, named by the legend's kind, so the paint and the legend can be
   // compared without reading pixels.
   v.renderer.domElement.dataset.paint = painted.sort().join(" ");
+  // Every shown part with the opacity it is drawn at, and whether x-ray is on, so the see-through can be read without
+  // reading pixels.
+  v.renderer.domElement.dataset.opacity = opacity.sort().join(" ");
+  v.renderer.domElement.dataset.xray = state.xray ? "on" : "off";
 }
 
 function repaint(): void {
@@ -368,6 +390,22 @@ function labelsToggle() {
     h("span", {}, copy.viewer.labelsShort),
   );
 }
+/** X-ray on or off, remembered in localStorage: every part see-through, so inner parts and fits show. */
+function xrayToggle() {
+  return h(
+    "button.btn.view-toggle",
+    {
+      type: "button",
+      id: "xray-toggle",
+      "data-key": "xray",
+      "aria-pressed": String(state.xray),
+      title: copy.viewer.xrayTip,
+      onClick: () => set({ xray: !state.xray }),
+    },
+    icon("scan"),
+    h("span", {}, copy.viewer.xray),
+  );
+}
 /** The selection colour on or off, remembered in localStorage. Off, a selection shows in the panel only. */
 function selectToggle() {
   return h(
@@ -435,6 +473,7 @@ function drawViewControls(): void {
     labels.setAttribute("aria-pressed", String(state.labels));
   }
   document.getElementById("select-toggle")?.setAttribute("aria-pressed", String(state.selectColour));
+  document.getElementById("xray-toggle")?.setAttribute("aria-pressed", String(state.xray));
   const note = document.getElementById("hidden-note");
   if (note) keepFocus(note, () => fill(note, hiddenNote()));
 }
@@ -545,6 +584,14 @@ export function modelGeometry(pn: string): { drawn: boolean; standIn: boolean } 
   return { drawn: !!view?.parts.get(pn)?.length, standIn: isStandIn(pn, view) };
 }
 
+/** The instance paths of the parts the shown model draws (instance path -> PN), for the lists that place a pair's
+ * results on its parts: only while the model of `v`'s own kept build shows, whatever its paint read, else null. */
+export function shownOccurrences(v: ServeVersion): ReadonlyMap<string, string> | null {
+  const view = stage?.views.at(-1);
+  if (!view || shownModel !== v.version || !v.build || shownBuild !== v.build.build_commit) return null;
+  return view.occurrences;
+}
+
 /** What the model paints from: the compare's changes, the shown version's part titles and its check results. */
 interface PaintData {
   changes: Map<string, PartChange>;
@@ -559,8 +606,8 @@ const noPaint = (): PaintData => ({ changes: new Map(), same: new Set(), titles:
  * pane then shows no check, and the rest of the viewer still paints. */
 async function baseChecks(v: ServeVersion): Promise<BaseChecks> {
   try {
-    const [checks, parts] = await Promise.all([getChecks(v.version), getParts(v.version)]);
-    return { results: checks.checks.checks, titles: new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title])) };
+    const [results, parts] = await Promise.all([keptChecks(v), getParts(v.version)]);
+    return { results, titles: new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title])) };
   } catch {
     return null;
   }
@@ -577,7 +624,7 @@ async function readPaint(
   const [changed, parts, checks, base] = await Promise.all([
     want ? changesBetween(model(), want, cur) : null,
     getParts(cur.version),
-    hasModel(cur) ? getChecks(cur.version) : null,
+    hasModel(cur) ? keptChecks(cur) : null,
     sideBase ? baseChecks(sideBase) : null,
   ]);
   const titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
@@ -585,7 +632,7 @@ async function readPaint(
     changes: new Map((changed?.parts ?? []).map((p) => [p.pn, p])),
     same: new Set(changed?.same ?? []),
     titles,
-    checks: checks?.checks.checks ?? [],
+    checks: checks ?? [],
     base,
   };
 }
@@ -602,6 +649,7 @@ export async function drawViewer(force = false): Promise<void> {
   }
   loadedKey = key;
   shownModel = null;
+  shownBuild = null;
   drawn += 1;
   const gen = drawn;
   let paintFailure: string | null = null;
@@ -630,7 +678,9 @@ export async function drawViewer(force = false): Promise<void> {
           {},
           baseSelect(cur),
           modeControl(!!withModel && built),
-          built ? [labelsToggle(), selectToggle(), h("span.hidden-note", { id: "hidden-note" }, hiddenNote())] : null,
+          built
+            ? [labelsToggle(), selectToggle(), xrayToggle(), h("span.hidden-note", { id: "hidden-note" }, hiddenNote())]
+            : null,
         ),
       ),
       paintFailure ? errorState(copy.viewer.paintError(cur.version), paintFailure, () => void drawViewer(true)) : null,
@@ -647,6 +697,7 @@ export async function drawViewer(force = false): Promise<void> {
     if (gen !== drawn) return;
     document.getElementById("views")?.removeAttribute("aria-busy");
     shownModel = cur.version;
+    shownBuild = cur.build?.build_commit ?? null;
     drawPartsFold();
     for (const fn of shownListeners) fn(cur.version);
   } catch (err) {
@@ -788,7 +839,7 @@ export function initViewer(record: RecordModel): void {
   subscribe((_s, patch) => {
     if ("version" in patch || "base" in patch || "mode" in patch) {
       void drawViewer();
-    } else if (["tab", "selected", "labels", "hidden", "selectColour", "stale"].some((k) => k in patch)) {
+    } else if (["tab", "selected", "labels", "hidden", "selectColour", "xray", "stale"].some((k) => k in patch)) {
       const added = patch.selected?.find((pn) => !prevSelected.includes(pn));
       if (added && !isHidden(added) && !fromViewer) stage?.focus(added);
       repaint();

@@ -179,7 +179,7 @@ test("a resync that shows an offered build is gone withdraws the offer and its m
 test("a refresh whose body breaks its contract says it didn't load, drops the old tally and reads again on the next event", async ({
   page,
 }) => {
-  // 0.6.0 starts with a build whose checks all passed.
+  // 0.6.0 starts with a build whose checks all passed: the fixture's own kept build, so its checks are that build's.
   const fixed = (await fixture("versions")) as { versions: Record<string, unknown>[] };
   const withBuild = (counts: Record<string, number>, keepTagObject: boolean): string =>
     JSON.stringify({
@@ -187,7 +187,10 @@ test("a refresh whose body breaks its contract says it didn't load, drops the ol
       versions: fixed.versions.map((v) => {
         if (v.version !== "0.6.0") return v;
         const { tag_object, ...rest } = v;
-        return { ...(keepTagObject ? { ...rest, tag_object } : rest), build: { build_commit: "6".repeat(40), counts } };
+        return {
+          ...(keepTagObject ? { ...rest, tag_object } : rest),
+          build: { build_commit: "6c".repeat(20), counts },
+        };
       }),
     });
   const pass = { pass: 3, fail: 0, warn: 0, unknown: 0, not_applicable: 0 };

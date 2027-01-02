@@ -8,8 +8,26 @@
 // contracts of `serve` carry; what they leave out (a part's parameters, the check's evidence, the phases) is M6.2b's
 // and M6.2c's, and has no slot here.
 
-import { fileUrl, getChecks, getFiles, getPart, getParts } from "./adapter/api";
+import { fileUrl, getFiles, getPart, getParts } from "./adapter/api";
 import type { CheckResult, PartFile, ServeFile, ServePartRow, ServeVersion } from "./adapter/contract";
+import {
+  arrangeChecks,
+  arrangeParts,
+  CHECK_GROUPS,
+  CHECK_SORTS,
+  type CheckGroup,
+  type CheckItem,
+  type CheckSort,
+  type Group,
+  NO_PART,
+  NONE,
+  PART_GROUPS,
+  PART_SORTS,
+  type PartGroup,
+  type PartItem,
+  type PartSort,
+} from "./arrange";
+import { arrangeBar, type Choice, groupBar, syncGroupEyes } from "./arrangebar";
 import { copy } from "./copy";
 import {
   announce,
@@ -23,25 +41,32 @@ import {
   icon,
   skeleton,
   status,
+  term,
   type UiEvent,
 } from "./dom";
 import {
   byLabel,
   type Changes,
   changesBetween,
+  compareKinds,
+  countsOf,
+  keptChecks,
   type ParameterDelta,
   parameterLabel,
   type PartChange,
   projectName,
   type RecordChange,
   type RecordModel,
+  type ResultMark,
+  resultMarks,
+  subjectParts,
   valueText,
   versionOf,
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
 import { geometryNote } from "./partsfold";
 import { STATUS_KIND } from "./status";
-import { modelGeometry } from "./viewer";
+import { modelGeometry, shownOccurrences } from "./viewer";
 import { fetchFile, RecordFetchError } from "./url";
 import { packAll, save } from "./zip";
 
@@ -122,8 +147,12 @@ const recordChange = (c: RecordChange) =>
     h(
       "p.row-head",
       {},
-      h("code", {}, `${c.kind} ${c.key}`),
-      c.field ? h("span.muted", {}, c.index === undefined ? c.field : `${c.field}[${c.index}]`) : null,
+      h("span.change-kind", {}, Object.hasOwn(copy.changes.kind, c.kind) ? copy.changes.kind[c.kind] : c.kind),
+      " ",
+      h("code", {}, c.key),
+      c.field
+        ? h("span.muted", {}, copy.changes.inField(c.index === undefined ? c.field : `${c.field}[${c.index}]`))
+        : null,
       h("span.muted", {}, copy.changes.recordOp[c.op]),
     ),
     c.op === "changed" || c.before !== undefined || c.after !== undefined
@@ -143,12 +172,17 @@ async function changesTab(cur: ServeVersion): Promise<Child[]> {
     return [emptyState(state.noCompare ? copy.changes.off(cur.version) : copy.changes.noBase(cur.version))];
   }
   const [d, ,]: [Changes, ServePartRow[]] = await Promise.all([changesBetween(model(), base, cur), partsOf(cur)]);
-  const out: Child[] = [h("h3.panel-heading", {}, copy.changes.heading(base.version, cur.version))];
+  const out: Child[] = [
+    h("h3.panel-heading", {}, copy.changes.heading(base.version, cur.version)),
+    h("p.counts.changes-summary", {}, copy.changes.summary(d.parts.length, d.record.length, d.uncompared.length)),
+  ];
   if (d.parts.length) {
     out.push(h("h4.group-heading", {}, copy.changes.parts), h("ul.rows", {}, d.parts.map(partChange)));
   } else if (d.complete && !d.uncompared.length && !d.record.length) {
     // Only a compare that answered for every part can say nothing changed.
-    out.push(emptyState(copy.changes.noChange(base.version, cur.version)));
+    const none = emptyState(copy.changes.noChange(base.version, cur.version));
+    none.dataset.outcome = "unchanged";
+    out.push(none);
   }
   if (d.record.length) {
     out.push(
@@ -176,9 +210,15 @@ async function changesTab(cur: ServeVersion): Promise<Child[]> {
 
 /* ---- Checks ---- */
 
+/** How each list of the record column is arranged. The choice outlives a redraw and a change of version. */
+const checksView: { group: CheckGroup; sort: CheckSort } = { group: "status", sort: "check" };
+const partsView: { group: PartGroup; sort: PartSort } = { group: "kind", sort: "number" };
+
 /** One result of a check, as the kept build recorded it: the check, its subject, its status in its own word and
- * shape, what it measured and what it says. Only a `pass` result takes the pass colour (status.ts). */
-function checkRow(r: CheckResult) {
+ * shape, what it measured and what it says. Only a `pass` result takes the pass colour (status.ts). A group that names
+ * the check leaves it out of its rows; a group of a part leaves out only a subject that is the part's number itself, so a
+ * load case, the other end of a pair or a subject that names no part still shows. */
+function checkRow(r: CheckResult, group: CheckGroup, key: string) {
   const kind = STATUS_KIND[r.status];
   return h(
     `li.check.check-${kind}`,
@@ -186,8 +226,12 @@ function checkRow(r: CheckResult) {
     h(
       "div.row-head",
       {},
-      h("span.check-name", {}, h("code", {}, r.check)),
-      titles.has(r.subject) ? partRef(r.subject) : h("span.muted", {}, r.subject),
+      group === "check" ? null : h("span.check-name", {}, h("code", {}, r.check)),
+      group === "part" && r.subject === key
+        ? null
+        : titles.has(r.subject)
+          ? partRef(r.subject)
+          : h("span.muted", {}, r.subject),
       h("span.row-end", {}, status(kind)),
     ),
     r.measured
@@ -199,16 +243,95 @@ function checkRow(r: CheckResult) {
   );
 }
 
+const choices = <T extends string>(words: Record<T, string>, values: readonly T[]): Choice<T>[] =>
+  values.map((value) => ({ value, label: words[value] }));
+
+/** The group's name and its heading: a status as its badge, a check as its code, a part as its number, title and mark. */
+function checkGroupHeading(group: CheckGroup, key: string, marks: ReadonlyMap<string, ResultMark>) {
+  if (group === "status") {
+    const kind = STATUS_KIND[key as keyof typeof STATUS_KIND];
+    return { name: copy.status[kind], heading: status(kind) };
+  }
+  if (group === "check") return { name: key, heading: h("code", {}, key) };
+  if (key === NO_PART) return { name: copy.arrange.noPart, heading: term(copy.arrange.noPart, copy.arrange.noPartTip) };
+  const mark = marks.get(key);
+  return {
+    name: key,
+    heading: [
+      partRef(key),
+      " ",
+      h("span.row-title", {}, titles.get(key) ?? ""),
+      mark ? status(STATUS_KIND[mark]) : null,
+    ],
+  };
+}
+
+function checkGroup(g: Group<CheckItem>, marks: ReadonlyMap<string, ResultMark>) {
+  const { group } = checksView;
+  const list = h(
+    "ul.rows",
+    {},
+    g.items.map((i) => checkRow(i.result, group, g.key)),
+  );
+  if (group === "none") return list;
+  const { name, heading } = checkGroupHeading(group, g.key, marks);
+  // A group stands for the parts of the version the model draws; a part the subject names that the version lacks is none.
+  const pns = g.pns.filter((pn) => titles.has(pn));
+  const count = [
+    copy.arrange.results(g.items.length),
+    pns.length && group !== "part" ? copy.arrange.parts(pns.length) : "",
+  ];
+  return h(
+    "section.arranged-group",
+    { dataset: { group: g.key } },
+    groupBar({ key: g.key || "none", name, heading, count: count.filter(Boolean).join(" · "), pns }),
+    list,
+  );
+}
+
 async function checksTab(cur: ServeVersion): Promise<Child[]> {
   if (!cur.build) return [emptyState(copy.checks.notBuilt(cur.version))];
   // The tally comes from a record the page could not read again: it is not shown as current.
   if (state.stale) return [errorState(copy.tabs.checks, state.stale)];
-  const [checks] = await Promise.all([getChecks(cur.version), partsOf(cur)]);
-  const results = checks.checks.checks;
-  return [
+  const [results] = await Promise.all([keptChecks(cur), partsOf(cur)]);
+  const head = [
     h("h3.panel-heading", {}, copy.checks.heading(cur.version)),
-    h("p.counts", {}, copy.checks.counts(cur.build.counts)),
-    results.length ? h("ul.rows", {}, results.map(checkRow)) : emptyState(copy.checks.none(cur.version)),
+    // The tally is the rows' own, so it never disagrees with the list under it.
+    h("p.counts", {}, copy.checks.counts(countsOf(results))),
+  ];
+  if (!results.length) return [...head, emptyState(copy.checks.none(cur.version))];
+  // The marks come from these rows alone; the shown model only places a pair's two ends on their parts, and only when
+  // it is the model of this same build. A group's eye then hides the parts the model paints in the group's colour.
+  const known = new Set(titles.keys());
+  const occurrences = shownOccurrences(cur) ?? new Map<string, string>();
+  const marks = resultMarks(results, known, occurrences);
+  const items: CheckItem[] = results.map((result) => ({
+    result,
+    parts: subjectParts(result.subject, known, occurrences),
+  }));
+  const groups = arrangeChecks(items, marks.marks, checksView.group, checksView.sort);
+  return [
+    ...head,
+    arrangeBar({
+      groups: choices(copy.arrange.checksGroup, CHECK_GROUPS),
+      group: checksView.group,
+      onGroup: (group) => {
+        checksView.group = group;
+        void drawBody(true);
+      },
+      sorts: choices(copy.arrange.checksSort, CHECK_SORTS),
+      sort: checksView.sort,
+      onSort: (sort) => {
+        checksView.sort = sort;
+        void drawBody(true);
+      },
+    }),
+    marks.unplaced ? h("p.note", {}, copy.viewer.paint.unplaced(marks.unplaced)) : null,
+    // A pair's result is listed under each of its two parts, so the parts' counts add up to more than the results.
+    checksView.group === "part" && items.some((i) => i.parts.length > 1)
+      ? h("p.note", {}, copy.arrange.pairNote)
+      : null,
+    groups.map((g) => checkGroup(g, marks.marks)),
   ];
 }
 
@@ -294,47 +417,106 @@ function parameterDetail(cur: ServeVersion, base: ServeVersion | null, pn: strin
   return box;
 }
 
+/** Each part's mark for the Parts tab's status group and sort, from the rows of the version's kept build as the Checks
+ * tab reads them. None, and the reason, when the version has no kept build, the record can't be read again, or the
+ * checks don't load. */
+async function marksForParts(cur: ServeVersion): Promise<{ marks: Map<string, ResultMark>; note: string | null }> {
+  if (!cur.build) return { marks: new Map(), note: copy.parts.noBuild(cur.version) };
+  if (state.stale) return { marks: new Map(), note: copy.parts.statusStale };
+  try {
+    const results = await keptChecks(cur);
+    const marks = resultMarks(results, new Set(titles.keys()), shownOccurrences(cur) ?? new Map());
+    return { marks: marks.marks, note: null };
+  } catch (err) {
+    const why = err instanceof RecordFetchError ? err.why : err instanceof Error ? err.message : String(err);
+    return { marks: new Map(), note: copy.parts.statusUnavailable(why) };
+  }
+}
+
+/** A part group's name and heading: a kind as its word, a status as its badge, a change as its word. */
+function partGroupHeading(group: PartGroup, key: string) {
+  const words: Record<string, string> = {
+    make: copy.parts.made,
+    buy: copy.parts.bought,
+    existing: copy.parts.existing,
+    ...copy.changes.change,
+    same: copy.viewer.paint.same,
+    uncompared: copy.viewer.paint.uncompared,
+  };
+  if (group === "status") {
+    const kind = key === NONE ? "nodata" : STATUS_KIND[key as keyof typeof STATUS_KIND];
+    return { name: copy.status[kind], heading: status(kind) };
+  }
+  const name = key === NONE ? copy.arrange.noChange : (words[key] ?? key);
+  return { name, heading: name };
+}
+
+function partRow(
+  p: ServePartRow,
+  cur: ServeVersion,
+  base: ServeVersion | null,
+  change: PartChange["change"] | undefined,
+) {
+  const pnRef = partRef(p.pn);
+  pnRef.dataset.key = `ref:${p.pn}`;
+  pnRef.title = copy.parts.selectTip(p.title);
+  const classes = [
+    isSelected(p.pn) ? ".is-selected" : "",
+    isHidden(p.pn) ? ".is-hidden" : "",
+    change ? `.change-${change}` : "",
+  ].join("");
+  return h(
+    `li.row.part-row${classes}`,
+    {
+      dataset: { pn: p.pn },
+      onClick: (e) => {
+        const onControl = e
+          .composedPath()
+          .some((el) => el instanceof Element && el.matches("button, a, input, summary"));
+        if (!onControl) set({ selected: picked(p.pn, adds(e)) });
+      },
+    },
+    h(
+      "div.row-head.part-head",
+      {},
+      visibilityBox(p.pn),
+      pnRef,
+      h("span.row-title", {}, p.title),
+      h("span.muted", {}, p.material ?? ""),
+      geometryNote(modelGeometry(p.pn)) ? h("span.part-note", {}, geometryNote(modelGeometry(p.pn))) : null,
+      expander(p.pn),
+    ),
+    opened.has(p.pn) ? parameterDetail(cur, base, p.pn) : null,
+  );
+}
+
 async function partsTab(cur: ServeVersion): Promise<Child[]> {
   const parts = await partsOf(cur);
   const base = (state.base ? byLabel(model(), state.base) : null) ?? null;
-  const changed = new Map((base ? (await changesBetween(model(), base, cur)).parts : []).map((p) => [p.pn, p.change]));
-  const groups = [
-    ["made", parts.filter((p) => p.supply === "make")],
-    ["bought", parts.filter((p) => p.supply === "buy")],
-    ["existing", parts.filter((p) => p.supply === "existing")],
-  ] as const;
-  const row = (p: ServePartRow) => {
-    const pnRef = partRef(p.pn);
-    pnRef.dataset.key = `ref:${p.pn}`;
-    pnRef.title = copy.parts.selectTip(p.title);
-    const change = changed.get(p.pn);
-    const classes = [
-      isSelected(p.pn) ? ".is-selected" : "",
-      isHidden(p.pn) ? ".is-hidden" : "",
-      change ? `.change-${change}` : "",
-    ].join("");
+  const compare = base ? await changesBetween(model(), base, cur) : null;
+  const changed = new Map((compare?.parts ?? []).map((p) => [p.pn, p.change]));
+  const kindOf = compareKinds(compare);
+  const byStatus = partsView.group === "status" || partsView.sort === "status";
+  const { marks, note } = byStatus ? await marksForParts(cur) : { marks: new Map<string, ResultMark>(), note: null };
+  const items: PartItem[] = parts.map((row) => ({
+    row,
+    mark: marks.get(row.pn) ?? null,
+    change: kindOf(row.pn),
+  }));
+  const groups = arrangeParts(items, partsView.group, partsView.sort);
+  const group = (g: Group<PartItem>) => {
+    const list = h(
+      "ul.rows",
+      {},
+      g.items.map((i) => partRow(i.row, cur, base, changed.get(i.row.pn))),
+    );
+    if (partsView.group === "none") return list;
+    const { name, heading } = partGroupHeading(partsView.group, g.key);
     return h(
-      `li.row.part-row${classes}`,
-      {
-        dataset: { pn: p.pn },
-        onClick: (e) => {
-          const onControl = e
-            .composedPath()
-            .some((el) => el instanceof Element && el.matches("button, a, input, summary"));
-          if (!onControl) set({ selected: picked(p.pn, adds(e)) });
-        },
-      },
-      h(
-        "div.row-head.part-head",
-        {},
-        visibilityBox(p.pn),
-        pnRef,
-        h("span.row-title", {}, p.title),
-        h("span.muted", {}, p.material ?? ""),
-        geometryNote(modelGeometry(p.pn)) ? h("span.part-note", {}, geometryNote(modelGeometry(p.pn))) : null,
-        expander(p.pn),
-      ),
-      opened.has(p.pn) ? parameterDetail(cur, base, p.pn) : null,
+      "section.arranged-group",
+      { dataset: { group: g.key } },
+      groupBar({ key: g.key, name, heading, count: copy.arrange.parts(g.items.length), pns: g.pns }),
+      list,
     );
   };
   return [
@@ -349,13 +531,22 @@ async function partsTab(cur: ServeVersion): Promise<Child[]> {
       ),
     ),
     visibilityAll(parts.map((p) => p.pn)),
-    h(
-      "div.parts-list",
-      { onKeydown: listKey },
-      groups
-        .filter(([, list]) => list.length)
-        .map(([g, list]) => [h("h4.group-heading", {}, copy.parts[g]), h("ul.rows", {}, list.map(row))]),
-    ),
+    arrangeBar({
+      groups: choices(copy.arrange.partsGroup, PART_GROUPS),
+      group: partsView.group,
+      onGroup: (g) => {
+        partsView.group = g;
+        void drawBody(true);
+      },
+      sorts: choices(copy.arrange.partsSort, PART_SORTS),
+      sort: partsView.sort,
+      onSort: (s) => {
+        partsView.sort = s;
+        void drawBody(true);
+      },
+    }),
+    byStatus && note ? h("p.note", {}, status("warn", note)) : null,
+    h("div.parts-list", { onKeydown: listKey }, groups.map(group)),
   ];
 }
 
@@ -485,7 +676,8 @@ function packStatus() {
 }
 
 function downloadAll(cur: ServeVersion, files: ServeFile[]) {
-  const name = copy.files.allName(projectName(model().project), cur.version);
+  const { project } = model();
+  const name = copy.files.allName(project.ok ? projectName(project.value) : copy.product, cur.version);
   const total = files.reduce((s, f) => s + f.size, 0);
   const busy = isBusy(packing);
   return h(
@@ -590,6 +782,20 @@ const RENDER: Record<Tab, (cur: ServeVersion) => Promise<Child[]>> = {
   files: filesTab,
 };
 
+/** Fill `el` later, with focus back on the control of it that has focus now, by its key, only while focus hasn't moved:
+ * still on that control, or dropped to the page when the placeholder took the control away. A person who moved on
+ * while the draw ran keeps their place. */
+function fillKeepingFocus(el: HTMLElement): (content: Child[]) => void {
+  const active = document.activeElement;
+  const key = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
+  return (content) => {
+    const now = document.activeElement;
+    const unmoved = now === active || now === null || now === document.body;
+    fill(el, content);
+    if (key && unmoved) el.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus();
+  };
+}
+
 async function drawBody(force = false): Promise<void> {
   const cur = versionOf(model(), state.version);
   const key = `${state.tab}|${cur.version}|${state.base}`;
@@ -611,13 +817,11 @@ async function drawBody(force = false): Promise<void> {
   const slow = setTimeout(() => {
     if (current()) fill(el, skeleton(4));
   }, 120);
-  const active = document.activeElement;
-  const focusKey = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
+  const put = fillKeepingFocus(el);
   try {
     const content = await RENDER[tab](cur);
     if (!current()) return;
-    fill(el, content);
-    if (focusKey) el.querySelector<HTMLElement>(`[data-key="${focusKey}"]`)?.focus();
+    put(content);
   } catch (err) {
     if (current()) {
       fill(
@@ -647,6 +851,7 @@ function markSelected(): void {
     fill(btn, icon(shown ? "eye" : "eye-off"));
     btn.closest("li.row")?.classList.toggle("is-hidden", !shown);
   }
+  syncGroupEyes(body());
   const all = document.getElementById("vis-all");
   if (all) syncAll(all, (all.dataset.pns ?? "").split(","));
   const count = body().querySelector(".selected-count");
@@ -697,7 +902,8 @@ export function initPanel(record: RecordModel): void {
   byId("tabs").setAttribute("aria-label", copy.tabs.label);
   subscribe((_s, patch) => {
     if ("tab" in patch) drawTabs();
-    if ("stale" in patch && state.tab === "checks") void drawBody(true);
+    // A refresh, good or failed, invalidates both lists that show check status: they read the record again.
+    if ("stale" in patch && (state.tab === "checks" || state.tab === "parts")) void drawBody(true);
     if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch || "hidden" in patch) {
       void drawBody();
     }

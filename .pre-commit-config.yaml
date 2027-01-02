@@ -101,6 +101,13 @@ repos:
         language: system
         pass_filenames: false
         files: \.toml$
+      # Biome on the staged TypeScript and JSON of ui/, so a lint or format error shows before a push; CI's `task
+      # lint-ui` still checks the whole of ui/. Biome reads ui/biome.json from ui/, so the paths lose their `ui/`.
+      - id: biome
+        name: biome (staged ui/ files)
+        entry: bash -c 'cd ui && exec pnpm exec biome check --no-errors-on-unmatched --files-ignore-unknown=true "${@#ui/}"' --
+        language: system
+        files: ^ui/.*\.(ts|mts|js|mjs|json)$
       - id: workflows
         name: actionlint, zizmor and pinact (offline)
         entry: task lint-workflows

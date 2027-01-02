@@ -11,10 +11,21 @@
 // to it; a step is not a control, so it is drawn as a point on the line, never as a button.
 
 import { copy } from "./copy";
-import { announce, byId, fill, h, icon, keepFocus, term } from "./dom";
-import { CONDITION_UNMET, currentStage, evaluated, type Phase, phasesOf, stageTitle, unmet } from "./flow";
+import type { ServeFlow, ServeProject } from "./adapter/contract";
+import { announce, byId, fill, h, icon, keepFocus, status, term } from "./dom";
+import {
+  CONDITION_UNMET,
+  currentStage,
+  evaluated,
+  PHASES,
+  type Phase,
+  type PhaseStages,
+  phasesOf,
+  stageTitle,
+  unmet,
+} from "./flow";
 import { pageTitle } from "./pages";
-import { projectName, type RecordModel } from "./record";
+import { projectName, type RecordModel, type Section } from "./record";
 import { type Page, set, state, subscribe } from "./state";
 import { show } from "./timeline";
 
@@ -24,13 +35,29 @@ const model = (): RecordModel => {
   return rec;
 };
 
+/** Asks for the record to be read again: the band's Try again on a body that didn't load. */
+let retry: () => void = () => undefined;
+
 /** Whether the popover of unmet conditions is open. */
 let unmetOpen = false;
 
+/** What a body that failed its contract shows in the band, in the place it is read: which body, the route and the
+ * field that broke, and that the rest of the record still shows. */
+function bandError(what: string, failure: string, className: string) {
+  return h(
+    `div.band-error.${className}`,
+    { role: "alert", "data-failed": what },
+    status("fail", copy.load.error(what)),
+    h("span.muted.band-error-why", {}, failure),
+    h("span.muted", {}, copy.load.restShown),
+    h("button.btn", { type: "button", "data-key": `retry:${className}`, onClick: retry }, copy.load.retry),
+  );
+}
+const failure = <T>(s: Section<T>): string | null => (s.ok ? null : s.error);
+
 /** What the current stage is and what it needs, for the Stage term's definition: its phase, what it writes, and
  * how many conditions out of it are unmet, as far as the read evaluated them. */
-function stageDefinition(): string {
-  const { flow } = model();
+function stageDefinition(flow: ServeFlow): string {
   const at = currentStage(flow);
   const b = copy.band;
   if (!at) return b.noStageTip;
@@ -40,13 +67,12 @@ function stageDefinition(): string {
     .join(" ");
 }
 
-function stage() {
-  const { flow } = model();
+function stage(flow: ServeFlow) {
   const at = currentStage(flow);
   return h(
     "p.stage",
-    {},
-    term(h("span.muted", {}, copy.band.stage), stageDefinition(), "stage"),
+    { tabindex: "-1" },
+    term(h("span.muted", {}, copy.band.stage), stageDefinition(flow), "stage"),
     " ",
     h("span.stage-title", {}, at ? at.title : copy.band.noStage),
   );
@@ -61,8 +87,7 @@ function closeUnmet(refocus: boolean): void {
 /** "N conditions unmet", which opens a popover of each condition out of the current stage that fails or is unknown:
  * its code, the stage it leads to, its message and its next action, as flow.guide gave them. Nothing shows when every
  * condition is met, and "Conditions not known" when the read didn't evaluate each of them (flow.ts `evaluated`). */
-function unmetItem() {
-  const { flow } = model();
+function unmetItem(flow: ServeFlow) {
   const u = copy.unmet;
   if (!evaluated(flow)) return h("p.unmet-item.unmet-unknown", {}, term(u.notEvaluated, u.notEvaluatedTip, "unmet"));
   const list = unmet(flow);
@@ -153,9 +178,8 @@ const PAGE_OF: Partial<Record<Phase, Page>> = { brief: "brief", design: "design"
 
 /** The flow's timeline: the phases that hold a stage of the flow, each with its stages in flow order as its steps, the
  * current one marked. A phase with no stage in this flow is left out, unless it has a page of its own to open. */
-function phases() {
-  const { flow } = model();
-  const at = currentStage(flow);
+function phases(flow: ServeFlow | null) {
+  const at = flow ? currentStage(flow) : undefined;
   const p = copy.phases;
   return h(
     "div.phases-row",
@@ -163,7 +187,7 @@ function phases() {
     h(
       "ol.phases",
       { "aria-label": p.label },
-      phasesOf(flow)
+      (flow ? phasesOf(flow) : PHASES.map((phase): PhaseStages => ({ phase, stages: [] })))
         .filter(({ phase, stages }) => stages.length > 0 || PAGE_OF[phase])
         .map(({ phase, stages }) => {
           const title = p.titles[phase];
@@ -178,7 +202,7 @@ function phases() {
                   "ol.phase-stages",
                   {},
                   stages.map((s) => {
-                    const current = s.id === flow.current;
+                    const current = s.id === flow?.current;
                     return h(
                       `li.phase-stage${current ? ".is-current" : ""}`,
                       { "data-stage": s.id, "aria-current": current ? "step" : null },
@@ -279,26 +303,51 @@ function themeSwitch() {
   );
 }
 
+/** The project's name, or the failure of its read in the place the name would be. */
+function brand(project: Section<ServeProject>) {
+  return h(
+    "div.brand",
+    {},
+    h("span.product", {}, copy.product),
+    project.ok
+      ? h("span.project", { tabindex: "-1" }, projectName(project.value))
+      : bandError(copy.load.project, project.error, "project-error"),
+  );
+}
+
+/** Where focus goes when a retry succeeds and its button goes with the error: to what the retry brought back. */
+const RECOVERED: Record<string, string> = {
+  "retry:flow-error": "#band .stage",
+  "retry:project-error": "#band .project",
+};
+
 export function drawBand(): void {
   const band = byId("band");
+  const { project, flow } = model();
+  const active = document.activeElement;
+  const was = active instanceof HTMLElement && band.contains(active) ? active.dataset.key : undefined;
   keepFocus(band, () =>
     fill(
       band,
       h(
         "div.band-top",
         {},
-        h("p.brand", {}, h("span.product", {}, copy.product), h("span.project", {}, projectName(model().project))),
-        stage(),
-        unmetItem(),
+        brand(project),
+        flow.ok
+          ? [stage(flow.value), unmetItem(flow.value)]
+          : bandError(copy.load.flow, failure(flow) ?? "", "flow-error"),
         h("div.band-end", {}, live(), themeSwitch()),
       ),
-      phases(),
+      phases(flow.ok ? flow.value : null),
     ),
   );
+  const recovered = was ? RECOVERED[was] : undefined;
+  if (recovered && !band.contains(document.activeElement)) document.querySelector<HTMLElement>(recovered)?.focus();
 }
 
-export function initBand(record: RecordModel): void {
+export function initBand(record: RecordModel, reread: () => void): void {
   rec = record;
+  retry = reread;
   subscribe((_s, patch) => {
     if (
       [

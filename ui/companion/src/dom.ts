@@ -204,15 +204,22 @@ export function bindTermEscape(): void {
   });
 }
 
-/** Redraw a region and put focus back on the control that had it, found by its `data-key` or id. */
-export function keepFocus(region: Element, draw: () => void): void {
+/** Redraw a region and put focus back on the control that had it, found by its `data-key` or id. A control that the
+ * redraw left disabled can't take focus, and focus would fall to the body: `next` names the control that gets it
+ * instead (WCAG 2.4.3), given the disabled one. */
+export function keepFocus(
+  region: Element,
+  draw: () => void,
+  next?: (disabled: HTMLElement) => HTMLElement | null,
+): void {
   const active = document.activeElement;
   const key =
     active instanceof HTMLElement && region.contains(active) ? (active.dataset.key ?? (active.id || null)) : null;
   draw();
   if (!key) return;
   const again = region.querySelector<HTMLElement>(`[data-key="${key}"]`) ?? document.getElementById(key);
-  again?.focus();
+  if (again?.matches(":disabled")) next?.(again)?.focus();
+  else again?.focus();
 }
 
 /** A loading row that holds the shape of what it waits for. */

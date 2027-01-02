@@ -18,13 +18,14 @@ export const copy = {
   band: {
     stage: "Stage",
     noStage: "None set",
-    noStageTip: "The flow names no stage it is at, so no stage shows as current.",
-    stageIs: (title: string, phase: string) => `${title}, in ${phase}: where the flow stands.`,
-    writes: (outputs: readonly string[]) => (outputs.length ? `It writes ${outputs.join(", ")}.` : ""),
-    needs: (n: number) => `To move on, ${n} ${n === 1 ? "condition is" : "conditions are"} unmet.`,
-    needsNone: "Every condition out of it is met.",
-    needsUnknown: "What it still needs isn't known: the flow's read didn't evaluate every condition out of it.",
-    advice: "It is advice: no stage blocks the next.",
+    noStageTip: "The flow doesn't say which stage the project is at, so no stage is marked as current.",
+    stageIs: (title: string, phase: string) => `The project is at ${title}, in ${phase}.`,
+    writes: (outputs: readonly string[]) =>
+      outputs.length ? `The flow declares these outputs for this stage: ${outputs.join(", ")}.` : "",
+    needs: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"} for moving on ${n === 1 ? "is" : "are"} unmet.`,
+    needsNone: "Every condition for moving on is met.",
+    needsUnknown: "Which conditions are unmet isn't known: the server didn't check every one.",
+    advice: "Conditions are advice. An unmet one never blocks the next stage.",
   },
 
   phases: {
@@ -46,16 +47,16 @@ export const copy = {
     /** The count of conditions out of the current stage that are unmet. Conditions are advice, so the words never
      * say the next stage is closed. */
     status: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"} unmet`,
-    title: (stage: string) => `Unmet on the way out of ${stage}`,
-    note: "Advice only: the flow can move on with these unmet.",
-    to: (stage: string) => `To ${stage}`,
-    next: "Next",
+    title: (stage: string) => `Unmet conditions for leaving ${stage}`,
+    note: "Advice only. The project can move on with these unmet.",
+    to: (stage: string) => `Leads to ${stage}`,
+    next: "Next step",
     result: { fail: "Not met", unknown: "Not known" },
     /** The band's words when the flow's read didn't evaluate every condition out of the current stage: what is unmet
      * isn't known, so the band never shows a count, or none. */
     notEvaluated: "Conditions not known",
     notEvaluatedTip:
-      "The server's flow didn't evaluate every condition out of the current stage, so what is unmet isn't known.",
+      "The server didn't check every condition for leaving the current stage, so which are unmet isn't known.",
   },
 
   page: {
@@ -191,8 +192,8 @@ export const copy = {
     base: "Compare with",
     noModel: (v: string) => `No 3D model for ${v}`,
     noModelNext: (v: string) => `Show ${v}`,
-    noModelHint: (v: string) => `${v} is the nearest version with a model.`,
-    paintError: (v: string) => `What paints ${v} (its compare and checks) didn't load`,
+    noModelHint: (v: string) => `${v} is the closest version that has one.`,
+    paintError: (v: string) => `The colors for ${v} (its comparison and checks) didn't load`,
     loading: (v: string) => `Loading ${v}`,
     error: (v: string) => `The ${v} model didn't load`,
     retry: "Try again",
@@ -204,6 +205,9 @@ export const copy = {
     full: "Full screen",
     fullOn: "Full screen (F)",
     fullOff: "Leave full screen (F or Esc)",
+    xray: "X-ray",
+    xrayTip:
+      "See through every part, so inner parts and the fit between parts show. Off, parts are drawn at their usual opacity.",
     selectColour: "Selection color",
     selectColourTip: "Highlight selected parts on the model. Off, they keep their own paint.",
     hiddenCount: (n: number) => `${n} hidden`,
@@ -236,10 +240,10 @@ export const copy = {
       warn: "Warning",
       pass: "All checks passed",
       select: "Selected",
-      withheld: "No check colors: the record couldn't be read again, so its checks aren't shown as current.",
+      withheld: "Check colors are hidden because the record couldn't be refreshed, so its checks may be out of date.",
       unplaced: (n: number) =>
-        `No part shows all checks passed: ${n} ${n === 1 ? "check that didn't pass names" : "checks that didn't pass name"} no single part. See the Checks tab.`,
-      noBaseChecks: "The compared build's checks couldn't be read, so its pane shows no check colors.",
+        `No part is marked passed: ${n} ${n === 1 ? "check" : "checks"} that didn't pass can't be placed on a part of the model. See the Checks tab.`,
+      noBaseChecks: "The checks of the compared build didn't load, so its pane has no check colors.",
     },
     change: { added: "added", removed: "removed" },
     volume: (kind: "added" | "removed", mm3: string) => `${kind === "added" ? "Added" : "Removed"} ${mm3}`,
@@ -269,18 +273,34 @@ export const copy = {
   tabs: { label: "Record of the shown version", changes: "Changes", checks: "Checks", parts: "Parts", files: "Files" },
 
   changes: {
-    heading: (from: string, to: string) => `${from} → ${to}`,
-    parts: "Parts",
-    noChange: (from: string, to: string) => `No part changed between ${from} and ${to}`,
-    noBase: (v: string) => `No version before ${v}`,
-    off: (v: string) => `${v} on its own. Choose a version in Compare with to see what changed.`,
+    heading: (from: string, to: string) => `Changes from ${from} to ${to}`,
+    /** What changed and where, in one line: the parts, then the changes that belong to no part. */
+    summary: (parts: number, other: number, uncompared: number) =>
+      [
+        `${parts} ${parts === 1 ? "part" : "parts"} changed`,
+        `${other} other ${other === 1 ? "change" : "changes"}`,
+        ...(uncompared ? [`${uncompared} ${uncompared === 1 ? "part" : "parts"} not compared`] : []),
+      ].join(" · "),
+    parts: "Parts that changed",
+    noChange: (from: string, to: string) => `Nothing changed between ${from} and ${to}.`,
+    noBase: (v: string) => `No earlier version has a 3D model, so ${v} has nothing to compare with.`,
+    off: (v: string) => `Showing ${v} on its own. Pick a version under Compare with to see what changed.`,
     change: { changed: "Changed", added: "Added", removed: "Removed" },
     uncompared: "Not compared",
-    uncomparedNote: "The compare could not judge these parts. They are not shown as unchanged.",
-    incomplete: "The compare is not complete: some parts have no answer.",
+    uncomparedNote: "These parts couldn't be compared, so they aren't counted as unchanged.",
+    incomplete: "The comparison is incomplete: some parts weren't compared.",
     mm3: (n: number) => `${Number(n.toFixed(1))} mm³`,
-    record: "Record",
-    recordNote: "Changes of the record that no part above holds.",
+    record: "Other changes",
+    recordNote:
+      "Changes that belong to no single part above, such as requirements, decisions and machine settings. Each line names what changed and in which field.",
+    /** What a change of the record is about, for the entity kinds the record has; any other kind is shown as it is. */
+    kind: {
+      parameter: "Parameter",
+      requirement: "Requirement",
+      decision: "Decision",
+      machine: "Machine",
+    } as Record<string, string>,
+    inField: (field: string) => `in ${field}`,
     recordOp: { added: "added", removed: "removed", changed: "changed" },
     paramOp: { added: "added", removed: "removed" },
     arrow: "→",
@@ -289,7 +309,7 @@ export const copy = {
 
   checks: {
     heading: (v: string) => `Checks on ${v}`,
-    notBuilt: (v: string) => `${v} has no kept build, so no check has a result.`,
+    notBuilt: (v: string) => `${v} has no kept build, so the record holds no check results for it.`,
     counts: (c: { pass: number; fail: number; warn: number; unknown: number; not_applicable: number }) =>
       [
         `${c.pass} passed`,
@@ -298,7 +318,7 @@ export const copy = {
         `${c.unknown} not verified`,
         `${c.not_applicable} not applicable`,
       ].join(" · "),
-    none: (v: string) => `No check ran on ${v}`,
+    none: (v: string) => `The kept build of ${v} records no check results.`,
     milestone: { save: "Save", build: "Build", release: "Release" },
     measured: (quantity: string, value: number, unit: string) =>
       `Measured ${quantity} ${Number(value.toFixed(4))} ${unit}`,
@@ -341,12 +361,36 @@ export const copy = {
     notHeld: (v: string) => `not in ${v}`,
     parameter: "Parameter",
     couldNot: (pn: string, why: string) => `The parameters of ${pn} didn't load: ${why}`,
+    statusStale: "Check results are hidden because the record couldn't be refreshed, so no part has a status.",
+    statusUnavailable: (why: string) => `The checks didn't load, so no part has a status: ${why}`,
+    noBuild: (v: string) => `${v} has no kept build, so no part has a status.`,
+  },
+
+  /** The Group by and Sort by choices of the Checks and Parts lists, and the eye of each group. */
+  arrange: {
+    label: "Arrange the list",
+    group: "Group by",
+    sort: "Sort by",
+    checksGroup: { status: "Status", check: "Check", part: "Part", none: "No grouping" },
+    checksSort: { check: "Check", part: "Part", status: "Status" },
+    partsGroup: { kind: "Kind", status: "Check status", change: "Change", none: "No grouping" },
+    partsSort: { number: "Part number", title: "Title", status: "Check status", change: "Change" },
+    results: (n: number) => `${n} ${n === 1 ? "result" : "results"}`,
+    parts: (n: number) => `${n} ${n === 1 ? "part" : "parts"}`,
+    noPart: "Not about one part",
+    noPartTip: "These checks are about a joint, the project or a pair the model can't place.",
+    pairNote:
+      "A check of a pair of parts is listed under each of the two, so the groups' counts add up to more results than there are.",
+    noChange: "No comparison",
+    eye: (group: string) => `Show ${group} on the model`,
+    hideTip: (group: string, n: number) => `Hide ${n} ${n === 1 ? "part" : "parts"}: ${group}`,
+    showTip: (group: string, n: number) => `Show ${n} ${n === 1 ? "part" : "parts"}: ${group}`,
   },
 
   files: {
     heading: (v: string) => `Files of ${v}`,
     download: (name: string, size: string) => `Download ${name}, ${size}`,
-    none: (v: string) => `No files recorded for ${v}`,
+    none: (v: string) => `No files for ${v}.`,
     all: "Download all",
     allTip: (n: number, v: string, size: string) => `${n} files of ${v} in one zip, ${size} before packing`,
     allName: (project: string, v: string) => `${project}-${v}.zip`,
@@ -375,7 +419,7 @@ export const copy = {
     hideAll: "Hide all",
     pickTip: (pn: string) => `Select ${pn}. Shift-click adds it to the selection.`,
     standIn: "Stand-in",
-    noGeometry: "No geometry in this model",
+    noGeometry: "Not in the 3D model",
     none: "This version has no parts.",
   },
 
@@ -389,6 +433,10 @@ export const copy = {
 
   load: {
     record: "The record",
+    project: "The project's name",
+    flow: "The flow",
+    /** A body that failed its contract blanks only the part of the page that reads it. */
+    restShown: "The rest of the record still shows.",
     error: (what: string) => `${what} didn't load`,
     retry: "Try again",
   },
