@@ -25,6 +25,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.1.0",
+      note: """
+        `provider/manifest.schema.json` 2.1.0 lets a hook of `hooks` declare `idempotent` (provider protocol 2.41.0; ADR-0028 decision 5, ADR-0036; bead `bhn-u2v0i`): the hook may run again in a fresh process after the process that ran it died without a reply. The field is optional, so the change is additive and raises the minor version.\n
+        Migration note: every 2.0.0 manifest validates unchanged, and a hook without `idempotent` isn't idempotent: nothing replays it. The host takes a hook as idempotent only when the manifest and the provider's `initialize` reply both declare it. In `benchhand_contracts.models.provider.manifest_schema`, `HookDecl` gains `idempotent`.
+        """,
+    },
+    #{
       version: "2.0.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `provider/manifest.schema.json` moves from 1.2.2 to 2.0.0.
@@ -75,7 +82,7 @@ namespace Provider.Manifest;
 /** A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI. */
 @summary("benchhand-provider.toml")
 @id("${ID_PREFIX}provider/manifest.schema.json")
-@extension("x-version", "2.0.0")
+@extension("x-version", "2.1.0")
 @extension("x-keyword-order", #["additionalProperties", "required"])
 model Manifest {
   name: ProviderName;

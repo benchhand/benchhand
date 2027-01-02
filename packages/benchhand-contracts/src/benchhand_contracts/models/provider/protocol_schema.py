@@ -40,6 +40,10 @@ class HookDecl(ContractModel):
     )
     kind: HookKind
     id: Annotated[str, Field(pattern="^[a-z][a-z0-9-]{0,63}$")]
+    idempotent: bool | None = None
+    """
+    The hook may run again, in a fresh process, after the process that ran it died without a reply (ADR-0028 decision 5, ADR-0036). Absent means false, so a hook that doesn't declare it is never replayed. The host takes a hook as idempotent only when the manifest and the initialize reply both declare it
+    """
 
 
 class Code(Enum):
@@ -245,6 +249,23 @@ class HookParamsBase(ContractModel):
     Absolute POSIX path.
     """
     input: dict[str, Any]
+    deadline_seconds: Annotated[float | None, Field(alias="deadlineSeconds", gt=0.0)] = None
+    """
+    The seconds left on the host's deadline for this request as its first byte went out: a slot wait has taken its share (ADR-0028 decision 5, ADR-0036). The host sends it only to a provider that lists the feature `deadline`, so a provider that doesn't list it gets none
+    """
+
+
+class HookWarm(ContractModel):
+    """
+    Whether a hook's job ran on a warm process (ADR-0028 decision 7, ADR-0036). `reason`, required when `warm` is false, says why the job ran cold. The list of reasons is open. A result without `warm` reads as cold: the host credits no warm run that the provider didn't report
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    warm: bool
+    reason: Annotated[str | None, Field(max_length=200, min_length=1)] = None
 
 
 class HookResultBase(ContractModel):
@@ -256,6 +277,10 @@ class HookResultBase(ContractModel):
     artifacts: list[Artifact]
     nondeterministic: bool | None = None
     output: dict[str, Any] | None = None
+    warm: HookWarm | None = None
+    """
+    Whether the job ran on a warm process, and why not when it didn't. Absent reads as cold
+    """
 
 
 class KernelBuildPart(ContractModel):
@@ -3594,6 +3619,10 @@ class CliRunParams(ContractModel):
     out_dir: Annotated[str, Field(alias="outDir", min_length=2, pattern="^/")]
     """
     Absolute POSIX path.
+    """
+    deadline_seconds: Annotated[float | None, Field(alias="deadlineSeconds", gt=0.0)] = None
+    """
+    The seconds left on the host's deadline for this request as its first byte went out: a slot wait has taken its share (ADR-0028 decision 5, ADR-0036). The host sends it only to a provider that lists the feature `deadline`, so a provider that doesn't list it gets none
     """
     input: CliRunInput
 

@@ -363,6 +363,9 @@ class Connection:
         it fails with `provider-timeout` and gives its slot on, whether it waits for a slot, for the write lock or
         for room in the pipe. No caller code runs as the request is sent, apart from its `watch`'s `sent()`.
 
+        A provider that listed the feature `deadline` gets the seconds left on that deadline, read off the clock at
+        the same point, in the params' `deadlineSeconds` (schema 2.41.0; ADR-0036); any other provider gets none.
+
         `watch`, when given, hears `queued()` when the request finds no free slot and waits for one, `admitted()`
         once a request that waited took a slot, and `sent()` as the first bytes of any request go out, under the
         lock that registers it, so before its reply can be read. A request that never gets a slot, as one stopped or
@@ -391,6 +394,7 @@ class Connection:
             headroom=reply_headroom,
             cap=budget_cap,
             watch=watch,
+            deadline=negotiation.DEADLINE in self.negotiated.features,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
         waiter.queued_at = time.monotonic()

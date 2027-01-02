@@ -72,6 +72,13 @@ export type Coverage = {
   reason?: string;
 };
 /**
+ * Whether the job ran on a warm process, and why not when it didn't. Absent reads as cold
+ */
+export type HookWarm1 = {
+  warm: boolean;
+  reason?: string;
+};
+/**
  * A part number, as `KernelBuildPart` has it
  */
 export type KernelPartNumber = string;
@@ -833,6 +840,10 @@ export interface ErrorObject {
 export interface HookDecl {
   kind: HookKind;
   id: HookId;
+  /**
+   * The hook may run again, in a fresh process, after the process that ran it died without a reply (ADR-0028 decision 5, ADR-0036). Absent means false, so a hook that doesn't declare it is never replayed. The host takes a hook as idempotent only when the manifest and the initialize reply both declare it
+   */
+  idempotent?: boolean;
 }
 export interface Limits {
   maxMessageBytes?: number;
@@ -936,6 +947,14 @@ export interface HookParamsBase {
   input: {
     [k: string]: unknown;
   };
+  /**
+   * The seconds left on the host's deadline for this request as its first byte went out: a slot wait has taken its share (ADR-0028 decision 5, ADR-0036). The host sends it only to a provider that lists the feature `deadline`, so a provider that doesn't list it gets none
+   */
+  deadlineSeconds?: number;
+}
+export interface HookWarm {
+  warm: boolean;
+  reason?: string;
 }
 export interface HookResultBase {
   coverage: Coverage;
@@ -944,6 +963,7 @@ export interface HookResultBase {
   output?: {
     [k: string]: unknown;
   };
+  warm?: HookWarm1;
 }
 export interface KernelBuildPart {
   pn: string;
@@ -7665,6 +7685,10 @@ export interface CliRunInput {
 export interface CliRunParams {
   projectRoot: AbsPath;
   outDir: AbsPath;
+  /**
+   * The seconds left on the host's deadline for this request as its first byte went out: a slot wait has taken its share (ADR-0028 decision 5, ADR-0036). The host sends it only to a provider that lists the feature `deadline`, so a provider that doesn't list it gets none
+   */
+  deadlineSeconds?: number;
   input: CliRunInput;
 }
 export type KernelBuildParams = HookParamsBase;

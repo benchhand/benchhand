@@ -1044,7 +1044,7 @@ def test_a_root_model_input_is_built_and_reaches_the_body() -> None:
     assert result.status is EnvelopeStatus.ok
     [call] = seen
     assert isinstance(call.input, KernelBuildParams)
-    assert call.input.model_dump(mode="json", by_alias=True) == instance
+    assert call.input.model_dump(mode="json", by_alias=True, exclude_none=True) == instance
 
 
 def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(

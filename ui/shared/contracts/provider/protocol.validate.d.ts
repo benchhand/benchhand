@@ -24,6 +24,7 @@ export declare const validateLogParams: ValidateFunction;
 export declare const validateArtifact: ValidateFunction;
 export declare const validateCoverage: ValidateFunction;
 export declare const validateHookParamsBase: ValidateFunction;
+export declare const validateHookWarm: ValidateFunction;
 export declare const validateHookResultBase: ValidateFunction;
 export declare const validateKernelBuildPart: ValidateFunction;
 export declare const validateKernelBuildParams: ValidateFunction;

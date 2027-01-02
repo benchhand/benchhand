@@ -56,6 +56,9 @@ scalar CliCommandName extends string;
 model HookDecl {
   kind: HookKind;
   id: HookId;
+
+  /** The hook may run again, in a fresh process, after the process that ran it died without a reply (ADR-0028 decision 5, ADR-0036). Absent means false, so a hook that doesn't declare it is never replayed. The host takes a hook as idempotent only when the manifest and the initialize reply both declare it */
+  idempotent?: boolean;
 }
 
 model ErrorObject {
@@ -202,6 +205,28 @@ model HookParamsBase {
   input: {
     ...Record<unknown>;
   };
+
+  /** The seconds left on the host's deadline for this request as its first byte went out: a slot wait has taken its share (ADR-0028 decision 5, ADR-0036). The host sends it only to a provider that lists the feature `deadline`, so a provider that doesn't list it gets none */
+  @minValueExclusive(0)
+  deadlineSeconds?: float64;
+}
+
+/** Whether a hook's job ran on a warm process (ADR-0028 decision 7, ADR-0036). `reason`, required when `warm` is false, says why the job ran cold. The list of reasons is open. A result without `warm` reads as cold: the host credits no warm run that the provider didn't report */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ warm: #{ `const`: false } } },
+      then: #{ required: #["reason"] },
+    }
+  ]
+)
+model HookWarm {
+  warm: boolean;
+
+  @minLength(1)
+  @maxLength(200)
+  reason?: string;
 }
 
 model HookResultBase {
@@ -211,9 +236,14 @@ model HookResultBase {
   output?: {
     ...Record<unknown>;
   };
+
+  /** Whether the job ran on a warm process, and why not when it didn't. Absent reads as cold */
+  warm?: HookWarm;
 }
 
 @@example(HookDecl, #{ kind: "kernel", id: "build123d" });
+
+@@example(HookDecl, #{ kind: "kernel", id: "inspect", idempotent: true });
 
 @@example(
   ErrorObject,
@@ -333,6 +363,10 @@ model HookResultBase {
   }
 );
 
+@@example(HookWarm, #{ warm: true });
+
+@@example(HookWarm, #{ warm: false, reason: "no fork on the platform" });
+
 @@example(
   HookResultBase,
   #{
@@ -347,5 +381,15 @@ model HookResultBase {
       }
     ],
     output: #{},
+  }
+);
+
+@@example(
+  HookResultBase,
+  #{
+    coverage: #{ status: "pass" },
+    artifacts: #[],
+    output: #{},
+    warm: #{ warm: false, reason: "forced cold run" },
   }
 );

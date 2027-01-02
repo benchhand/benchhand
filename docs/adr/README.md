@@ -35,3 +35,4 @@
 - [ADR-0033: A flow condition reads a rule list's output as `rules.outputs.<name>`](0033-flow-rule-outputs-spelling.md), accepted 2026-12-23
 - [ADR-0034: The environment store records each provider's last environment](0034-environment-record.md), accepted
 - [ADR-0035: Metrics are local by default and OTLP is opt-in; the profilers are dev-only](0035-local-metrics-dev-profilers.md), accepted
+- [ADR-0036: A single-threaded zygote forks every kernel job worker and part worker](0036-resident-providers.md), proposed; amends ADR-0028 decisions 2 and 6

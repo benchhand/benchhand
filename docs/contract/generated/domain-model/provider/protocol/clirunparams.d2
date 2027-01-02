@@ -1,25 +1,6 @@
 ...@../../classes
 direction: right
 
-"aggregate__provider_protocol__DynamicsHoldOutput": {
-  class: aggregate
-  label: "DynamicsHoldOutput"
-  "provider_protocol__DynamicsHoldOutput": {
-    class: owned
-    label: "DynamicsHoldOutput  «type»"
-    shape: sql_table
-    "case": "KernelSlug" { constraint: "req" }
-    "drift": "DynamicsDrift[1..64]" { constraint: "req" }
-  }
-  "provider_protocol__DynamicsDrift": {
-    class: owned
-    label: "DynamicsDrift  «type»"
-    shape: sql_table
-    "joint": "KernelSlug" { constraint: "req" }
-    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
-    "value": "number" { constraint: "req" }
-  }
-}
 "aggregate__provider_protocol__CliRunParams": {
   class: aggregate
   label: "CliRunParams"
@@ -36,16 +17,9 @@ direction: right
     shape: sql_table
     "projectRoot": "AbsPath" { constraint: "req" }
     "outDir": "AbsPath" { constraint: "req" }
+    "deadlineSeconds": "number"
     "input": "CliRunInput" { constraint: "req" }
   }
-}
-"provider_protocol__HookParamsBase": {
-  class: owned
-  label: "HookParamsBase  «type»"
-  shape: sql_table
-  "projectRoot": "AbsPath" { constraint: "req" }
-  "outDir": "AbsPath" { constraint: "req" }
-  "input": "object" { constraint: "req" }
 }
 "provider_protocol__CancelParams": {
   class: owned
@@ -111,6 +85,33 @@ direction: right
   "elements": "integer"
   "libraryVersion": "string" { constraint: "req" }
 }
+"provider_protocol__SolverRenderOutput": {
+  class: owned
+  label: "SolverRenderOutput  «type»"
+  shape: sql_table
+  "solvedSha256": "Sha256" { constraint: "req" }
+  "scaleFactor": "number" { constraint: "req" }
+  "caption": "string[4]" { constraint: "req" }
+  "width": "integer" { constraint: "req" }
+  "height": "integer" { constraint: "req" }
+}
+"provider_protocol__SolverElasticMaterial": {
+  class: owned
+  label: "SolverElasticMaterial  «type»"
+  shape: sql_table
+  "eMpa": "number" { constraint: "req" }
+  "nu": "number" { constraint: "req" }
+}
+"provider_protocol__KernelReachInterval": {
+  class: owned
+  label: "KernelReachInterval  «type»"
+  shape: sql_table
+  "from": "number" { constraint: "req" }
+  "to": "number" { constraint: "req" }
+  "status": "KernelReachIntervalStatus = clear|unbounded|collision" { constraint: "req" }
+  "obstacles": "KernelInstancePath[0..5000]" { constraint: "req" }
+  "obstacles_omitted": "integer"
+}
 "stub__provider_protocol__KernelDiameterRange": {
   class: stub
   label: "KernelDiameterRange"
@@ -118,5 +119,4 @@ direction: right
 }
 
 "provider_protocol__KernelFitFeatures"."hole_diameter_mm" -> "stub__provider_protocol__KernelDiameterRange": "hole_diameter_mm [0..1]" { class: composition }
-"aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsHoldOutput"."drift" -> "aggregate__provider_protocol__DynamicsHoldOutput"."provider_protocol__DynamicsDrift": "drift [1..64]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

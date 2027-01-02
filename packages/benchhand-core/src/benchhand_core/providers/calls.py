@@ -300,8 +300,10 @@ def send_hook(  # noqa: PLR0913 - the request and its keyword-only options, each
     reply_headroom: float | None = None,
     budget_cap: float | None = None,
     watch: SlotWatch | None = None,
+    heard: Callable[[dict[str, Any]], None] | None = None,
 ) -> Future[HookOutcome]:
-    """`connection.call` with the host's outcome as the future's value, `watch` hearing its wait for a slot. Raises
+    """`connection.call` with the host's outcome as the future's value, `watch` hearing its wait for a slot and
+    `heard` the validated result, on the reader's thread before the future completes (`HookReply.heard`). Raises
     a `ProviderFailure`, with nothing sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`,
     `kernel_parameters.py`, `density.py`, `render_input.py`). One snapshot of the params is what is checked, what is sent and what the result's artifacts are
     verified against; with `reply_headroom`, the host adds the send budget as it sends (`Connection.call`), which
@@ -320,13 +322,27 @@ def send_hook(  # noqa: PLR0913 - the request and its keyword-only options, each
     return connection.call(
         sent,
         progress=progress,
-        on_result=lambda result: under_selection(
-            outcome_of(result, sent), sent, connection.environment_kind, connection.selection
-        ),
+        on_result=lambda result: _heard_outcome(result, sent, connection, heard),
         reply_headroom=reply_headroom,
         budget_cap=budget_cap,
         watch=watch,
     )
+
+
+def _heard_outcome(
+    result: dict[str, Any],
+    sent: HookRequest,
+    connection: Connection,
+    heard: Callable[[dict[str, Any]], None] | None,
+) -> HookOutcome:
+    """The host's outcome of the validated `result`; `heard` gets the result only once the outcome stands, so a
+    result the host refuses reports no warm run."""
+    outcome = under_selection(
+        outcome_of(result, sent), sent, connection.environment_kind, connection.selection
+    )
+    if heard is not None:
+        heard(result)
+    return outcome
 
 
 def _send(connection: Connection, request: HookRequest, progress: ProgressCallback | None) -> PendingCall:

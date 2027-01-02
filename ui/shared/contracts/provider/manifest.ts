@@ -134,6 +134,10 @@ export interface HookDecl {
     | "policy"
     | "cli";
   id: string;
+  /**
+   * The hook may run again, in a fresh process, after the process that ran it died without a reply (ADR-0028 decision 5, ADR-0036). Absent means false, so a hook that doesn't declare it is never replayed. The host takes a hook as idempotent only when the manifest and the initialize reply both declare it
+   */
+  idempotent?: boolean;
 }
 /**
  * The hashed lock of the resolved dependency set, so a rebuild installs the same versions

@@ -46,6 +46,7 @@ from benchhand_core.providers import (
 )
 from benchhand_core.providers.connection import HookRequest
 from benchhand_core.providers.diagnostics import PROVIDER_SPAWN_FAILED, host_failure
+from benchhand_core.providers.hook_warm import NO_WARM_REPORT
 from benchhand_core.providers.process import Cancellation
 from job_support import Pids, running, wait_until
 from middleware.conftest import encoded
@@ -72,15 +73,22 @@ FREECAD_RUNTIME = {
 
 
 def manifest(
-    *, resident: bool, timeouts: dict[str, int] | None = None, hook: tuple[str, str] = ("kernel", "build")
+    *,
+    resident: bool,
+    timeouts: dict[str, int] | None = None,
+    hook: tuple[str, str] = ("kernel", "build"),
+    idempotent: bool | None = None,
 ) -> ProviderManifest:
+    declared: dict[str, Any] = {"kind": hook[0], "id": hook[1]}
+    if idempotent is not None:
+        declared["idempotent"] = idempotent
     return ProviderManifest.model_validate(
         {
             "name": "synthetic",
             "version": "1.0.0",
             "protocol": {"min": 1, "max": 1},
             "kinds": [hook[0]],
-            "hooks": [{"kind": hook[0], "id": hook[1]}],
+            "hooks": [declared],
             "resident": resident,
             "command": ["python", "synthetic_provider.py"],
             "environment": {"kind": "system"},
@@ -105,6 +113,7 @@ class Starter:
         self.pids = pids
         self.config = config
         self.processes: list[ProviderProcess] = []
+        self.connections: list[Connection] = []  # each start's, once it negotiated
         self.release_dir = tmp_path / "release"
         self.release_dir.mkdir()
         self.gate: threading.Event | None = None  # when set, a start waits for it once its process is ready
@@ -140,6 +149,7 @@ class Starter:
         except ProviderFailure as failure:
             connection.close()
             return failure
+        self.connections.append(connection)
         if self.gate is not None:
             self.at_gate.set()
             assert self.gate.wait(WAIT_SECONDS), "the test never opened the gate"
@@ -190,9 +200,10 @@ def starter_for(tmp_path: Path, pids: Pids) -> Iterator[Callable[..., Starter]]:
         resident: bool,
         timeouts: dict[str, int] | None = None,
         hook: tuple[str, str] = ("kernel", "build"),
+        idempotent: bool | None = None,
         **config: Any,
     ) -> tuple[Starter, ManagedProvider]:
-        declared = manifest(resident=resident, timeouts=timeouts, hook=hook)
+        declared = manifest(resident=resident, timeouts=timeouts, hook=hook, idempotent=idempotent)
         folder = tmp_path / f"provider-{len(made)}"
         folder.mkdir()
         starter = Starter(folder, declared, pids, **config)
@@ -1162,17 +1173,92 @@ def test_residency_a_call_that_started_the_provider_gives_warm_false_naming_it(
     assert envelope.warm_reason == "the synthetic provider started cold"
 
 
-def test_residency_a_call_on_a_running_provider_gives_warm_true_with_no_reason(
-    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
-) -> None:
-    _, managed = starter_for(resident=True)
+def second_call_envelope(starter_for: Callable[..., tuple[Starter, ManagedProvider]], **config: Any) -> Any:
+    """The envelope of the second call on a resident synthetic provider with ``config``, whose process was up."""
+    _, managed = starter_for(resident=True, **config)
     lease = managed.lease()
     lease.call(*build(1)).result(WAIT_SECONDS)
     call = lease.call(*build(2))
     call.result(WAIT_SECONDS)
-    envelope = build_envelope(ResultParts(status=EnvelopeStatus.ok, provider_uses=call.uses))
+    return build_envelope(ResultParts(status=EnvelopeStatus.ok, provider_uses=call.uses))
+
+
+def test_residency_a_call_on_a_running_provider_that_says_warm_gives_warm_true_with_no_reason(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    envelope = second_call_envelope(starter_for, result={"warm": {"warm": True}})
     assert envelope.warm is True
     assert envelope.warm_reason is None
+
+
+def test_residency_a_running_provider_whose_hook_ran_cold_gives_warm_false_with_its_reason(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    """ADR-0036: the process was up, but the hook's job ran cold; the envelope says so and why, through the host."""
+    envelope = second_call_envelope(
+        starter_for, result={"warm": {"warm": False, "reason": "forced cold run"}}
+    )
+    assert envelope.warm is False
+    assert envelope.warm_reason == "the synthetic provider ran cold: forced cold run"
+
+
+def test_residency_a_running_provider_that_sends_no_warm_reads_as_cold(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    """Fail closed: a provider that predates `HookResultBase.warm` takes no warm credit."""
+    envelope = second_call_envelope(starter_for)
+    assert envelope.warm is False
+    assert envelope.warm_reason == f"the synthetic provider ran cold: {NO_WARM_REPORT}"
+
+
+# ---- ADR-0028 decision 5, ADR-0036: the deadline goes to the provider, and a hook declares idempotent
+
+
+def received(outcome: Any) -> dict[str, Any]:
+    """The params the synthetic provider received, as it echoes them in its output."""
+    assert outcome.coverage == "pass", outcome
+    return dict(outcome.result["output"]["received"])
+
+
+def test_residency_a_provider_that_lists_deadline_gets_the_seconds_left_on_its_deadline(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, managed = starter_for(
+        resident=True,
+        timeouts={"kernel/build": 90},
+        reply={"features": {"required": [], "optional": ["deadline"]}},
+    )
+    params = received(serve(managed.lease(), 1))
+    assert 0 < params["deadlineSeconds"] <= 90  # noqa: PLR2004 - the manifest's timeout
+
+
+def test_residency_a_provider_that_doesnt_list_deadline_gets_none(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    _, managed = starter_for(resident=True)
+    assert "deadlineSeconds" not in received(serve(managed.lease(), 1))
+
+
+@pytest.mark.parametrize(
+    ("in_manifest", "in_reply", "idempotent"),
+    [(True, True, True), (True, None, False), (None, True, False), (True, False, False), (None, None, False)],
+    ids=["both", "manifest-only", "reply-only", "reply-false", "neither"],
+)
+def test_residency_a_hook_is_idempotent_only_when_the_manifest_and_the_reply_both_declare_it(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+    in_manifest: bool | None,
+    in_reply: bool | None,
+    idempotent: bool,
+) -> None:
+    """Fail closed: a hook that either side leaves out, or declares false, isn't idempotent, so nothing replays it."""
+    hook: dict[str, Any] = {"kind": "kernel", "id": "build"}
+    if in_reply is not None:
+        hook["idempotent"] = in_reply
+    starter, managed = starter_for(resident=True, idempotent=in_manifest, reply={"hooks": [hook]})
+    with managed.lease() as lease:
+        assert serve(lease, 1).coverage == "pass"
+    [connection] = starter.connections
+    assert (("kernel", "build") in connection.negotiated.idempotent) is idempotent
 
 
 # ---- CAD-libraries D-44 as amended 2026-12-16: a leased cad-app/unfold call gets the host's unfold checks
