@@ -12,8 +12,8 @@ importers:
         specifier: 12.2.0
         version: 12.2.0(puppeteer@25.19.0)(tailwindcss@4.3.5)
       '@sourcemeta/jsonschema':
-        specifier: 17.3.3
-        version: 17.3.3
+        specifier: 17.3.4
+        version: 17.3.4
       '@typespec/compiler':
         specifier: 1.18.0
         version: 1.18.0
@@ -315,8 +315,8 @@ packages:
       '@types/react':
         optional: true
 
-  '@sourcemeta/jsonschema@17.3.3':
-    resolution: {integrity: sha512-rbmCCnWfJoClMdbayxonrqpcVTgGk1bcFYfNcCfUPkICZ2AlAFzVu0VJI4AJxzhihqKpadR6F2Hfy7Rb6WIYUA==}
+  '@sourcemeta/jsonschema@17.3.4':
+    resolution: {integrity: sha512-7+dozKbxxjkwVoxNnjHwLGy+ozY3vgLBZFBRamZzEGMw4Vl0pmbysuJbrBlQMQ0l10z4aTFWgLrBJtomAWIT0g==}
     engines: {node: '>=16'}
     cpu: [x64, arm64]
     os: [darwin, linux, win32]
@@ -1340,7 +1340,7 @@ snapshots:
     dependencies:
       react: 19.3.1
 
-  '@sourcemeta/jsonschema@17.3.3': {}
+  '@sourcemeta/jsonschema@17.3.4': {}
 
   '@swc/helpers@0.5.24': {}
 
