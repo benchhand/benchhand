@@ -22,10 +22,12 @@ passing, and the project's stage at `release`.
 
 ## Steps
 ### S1 — Open the lamp's folder in the user's repository {#S1}
-- **Do:** open the folder and set it up as a project, then let benchhand adopt the enclosing repository it names.
-- **Expect:** the first open is refused with `git.enclosing_repo`. The open with the adoption is ok and names the
-  folder as the project's root, and `benchhand.toml` keeps the title "Lamp arm".
-- **Expect (negative):** the refused open leaves `benchhand.toml` byte for byte as it was.
+- **Do:** open the folder and set it up as a project. When benchhand asks for the owner's yes to the setup, give it
+  with the confirmation its refusal carries. Then let benchhand adopt the enclosing repository it names.
+- **Expect:** the first open is refused with `project.init_unconfirmed`, and its next action carries the
+  confirmation. The confirmed open is refused with `git.enclosing_repo`. The open with the adoption is ok and names
+  the folder as the project's root, and `benchhand.toml` keeps the title "Lamp arm".
+- **Expect (negative):** both refused opens leave `benchhand.toml` byte for byte as it was.
 
 ### S2 — Ask where the flow stands {#S2}
 - **Do:** ask for the flow's guidance.
@@ -77,7 +79,7 @@ passing, and the project's stage at `release`.
 ## Success criteria
 - SC1: all 11 steps pass on one fresh copy, through the relay, in one run (S1 to S4, S6 to S12).
 - SC2: the project ends at stage `release` with one zip of 0.1.0 in `exports/` (S9, S11).
-- SC3: the three refusals (S1's open, S4's jump, S7's unbuilt release) give their code and leave `benchhand.toml`
+- SC3: the four refusals (S1's two opens, S4's jump, S7's unbuilt release) give their code and leave `benchhand.toml`
   as it was (S1, S4, S7).
 
 ## Known gaps

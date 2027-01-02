@@ -18,9 +18,9 @@
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/op_id",
+          "pointer": "/id",
           "instance": {
-            "id": "DR-003",
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WZ",
             "decision_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
             "status": "accepted",
             "by": "Sjors",

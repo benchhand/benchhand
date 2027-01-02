@@ -45,6 +45,7 @@ from release_eval.boundary import (
     intended_or_named_refusal,
     record_changed,
     refused_with,
+    without_minted,
     worst,
 )
 from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within
@@ -350,16 +351,17 @@ class PathCell:
         results[OracleId.O4] = self._refused(value, envelope)
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
-            results[OracleId.O6] = self._twin(envelopes, no_twin)
+            results[OracleId.O6] = self._twin(envelopes, no_twin, self.dispatched(value))
         results[OracleId.O7] = worst(escaped, sentinel_escape(self.copies.sentinel.judge(runs)))
         if record_changed(before, after):
             self.copies.reset()
         return first_failure(results, CaseSite(self.case_id, "F5", tool), run, first_code(envelope))
 
-    def _twin(self, envelopes: list[dict[str, Any] | None], no_twin: str) -> OracleResult:
+    def _twin(self, envelopes: list[dict[str, Any] | None], no_twin: str, sent: Any = None) -> OracleResult:
         if len(envelopes) < 2:
             return OracleResult(OracleId.O6, Outcome.incomplete, no_twin)
-        return deterministic(envelopes[0], envelopes[1], self.volatile)
+        first, second = (without_minted(each, sent) for each in envelopes[:2])
+        return deterministic(first, second, self.volatile)
 
     def _refused(self, value: Any, envelope: Mapping[str, Any] | None) -> OracleResult:
         """O4: a probe into the sentinel that the tool doesn't refuse with its own code is a wrong pass."""

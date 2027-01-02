@@ -43,7 +43,7 @@ from typing import Any
 import pytest
 from benchhand.flags import FLAGS, decide, file_provider
 from benchhand_core.middleware import findings as codes
-from conftest import fallback_strategy, write_exploration_arguments
+from conftest import confirmed_init, fallback_strategy, write_exploration_arguments
 from jsonschema import Draft202012Validator
 from release_eval import debug_worker
 from release_eval.boundary import (
@@ -407,7 +407,7 @@ def init_project(lane: Lane, scratch_root: Path, copies: ProjectCopies) -> None:
     no cell runs unopened."""
     caller = stdio_caller(lane, scratch_root)
     try:
-        _, envelope = caller.call_envelope(copies.work, "project.open", json.dumps({"init": True}), 60.0)
+        envelope = confirmed_init(caller.call_envelope, copies.work)
     finally:
         caller.close()
     assert envelope is not None, "project.open gave no envelope over stdio"
@@ -446,7 +446,8 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
         ["machine.not_found"],
     ),  # the saved project names a machine the empty library lacks
     "write.replay": ("error", ["write.not_interrupted"]),  # no write was interrupted on the fresh copy
-    "record.approve_decision": ("refused", ["decision.reference"]),  # the example's decision doesn't exist
+    # Over MCP no record.read delivered the example's digest, which is checked before the decision is looked up.
+    "record.approve_decision": ("refused", ["decision.unread"]),
     "record.write_decision": ("ok", []),
     "record.write_exploration": ("ok", []),
     "flow.advance": ("refused", ["flow.no_transition"]),
@@ -495,6 +496,9 @@ IN_PROCESS_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     # The v8 seed is a committed git repository, which the stdio copy isn't: the save also leaves its branch, index
     # and worktree as they were, and says so.
     "version.save": ("ok", ["machine.not_found", "git.branch_skipped"]),
+    # The debug surface is the user's own command, which approves with no read first; the example's decision doesn't
+    # exist.
+    "record.approve_decision": ("refused", ["decision.reference"]),
 }
 """Where the in-process seed's result differs from the stdio one: the debug worker's host, not the tool, differs."""
 BUILT_SEED_RESULTS = {**STDIO_SEED_RESULTS, **IN_PROCESS_SEED_RESULTS}

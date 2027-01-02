@@ -19,11 +19,12 @@ strategy built by construction, as ``write_exploration_arguments`` is."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 import sys
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -401,6 +402,25 @@ def v8_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
     worker.close()
 
 
+INIT_UNCONFIRMED = "project.init_unconfirmed"
+
+
+def confirmed_init(
+    call_envelope: Callable[[Path, str, str, float], tuple[Any, dict[str, Any] | None]], root: Path
+) -> dict[str, Any] | None:
+    """``project.open`` with ``init`` on ``root`` through a server's edge, as an agent whose user said yes makes it:
+    the first call is refused with ``project.init_unconfirmed``, which is checked here, and the call its next action
+    names carries the confirmation. The second call's envelope comes back, or the first's when it wasn't that
+    refusal, so the caller's own check reports it (bead bhn-4qttp)."""
+    _, refused = call_envelope(root, "project.open", '{"init": true}', 60.0)
+    if refused is None or [finding["code"] for finding in refused.get("findings", [])] != [INIT_UNCONFIRMED]:
+        return refused
+    [action] = refused["next_actions"]
+    assert (action["tool"], action["needs_user"]) == ("project.open", True), action
+    _, envelope = call_envelope(root, "project.open", json.dumps(action["arguments"]), 60.0)
+    return envelope
+
+
 @pytest.fixture(scope="session")
 def v8_seed_project(tmp_path_factory: pytest.TempPathFactory, v8_worker: DebugWorker) -> Path:
     """The v8 seed of F6, F7 and F8: ``tests/fixtures/lamp-fdm`` in a repository of its own, opened with ``init``
@@ -413,7 +433,7 @@ def v8_seed_project(tmp_path_factory: pytest.TempPathFactory, v8_worker: DebugWo
     shutil.copytree(V8_FIXTURE, root)
     git(root, "init", "-q")
     (root / ".git" / "info" / "exclude").write_text(".benchhand/\n", encoding="utf-8")
-    _, envelope = v8_worker.call_envelope(root, "project.open", '{"init": true}', 60.0)
+    envelope = confirmed_init(v8_worker.call_envelope, root)
     if envelope is None or envelope.get("status") != "ok" or envelope.get("findings"):
         pytest.fail(f"the init of the v8 seed gave {envelope}")
     for argv in (["add", "-A"], ["commit", "-q", "-m", "seed"]):

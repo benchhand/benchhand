@@ -12,11 +12,17 @@ steps:
     calls:
       - tool: project.open
         arguments: {folder: "${project}", init: true}
+        bind: {init_confirmation: /next_actions/0/arguments/init_confirmation}
+        oracle:
+          - event: {status: refused, finding: {code: project.init_unconfirmed}}
+          - unchanged: benchhand.toml
+      - tool: project.open
+        arguments: {folder: "${project}", init: true, init_confirmation: "${init_confirmation}"}
         oracle:
           - event: {status: refused, finding: {code: git.enclosing_repo}}
           - unchanged: benchhand.toml
       - tool: project.open
-        arguments: {folder: "${project}", init: true, adopt_repository: true}
+        arguments: {folder: "${project}", init: true, adopt_repository: true, init_confirmation: "${init_confirmation}"}
         oracle:
           - event: {status: ok, where: [{pointer: /payload/root, equals: "${project}"}]}
           - record: {glob: benchhand.toml, where: [{pointer: /project/title, equals: Lamp arm}]}

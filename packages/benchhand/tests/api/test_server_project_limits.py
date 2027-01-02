@@ -178,7 +178,7 @@ def test_an_open_whose_limit_is_out_of_range_binds_nothing_writes_nothing_and_a_
     assert (refused["status"], _codes(refused)) == ("error", [OUT_OF_RANGE])
     assert tree(bad) == before
     assert not (bad / ".benchhand").exists()
-    assert "root" not in unbound["payload"]
+    assert _codes(unbound) == ["project.not_bound"]
     assert opened["status"] == "ok", _codes(opened)
     assert opened["payload"]["root"] == str(good)
 
@@ -258,7 +258,7 @@ def test_a_client_root_whose_limit_is_out_of_range_leaves_the_session_unbound(tm
         client.end_input()
         edge.close()
 
-    assert "root" not in reported["payload"]
+    assert _codes(reported) == ["project.not_bound"]
     assert (refused["status"], _codes(refused)) == ("error", [OUT_OF_RANGE])
 
 
@@ -356,7 +356,7 @@ def test_env_doctor_reports_the_discovery_refusal_of_a_root_and_the_session_stay
     facts = {fact["name"]: fact["value"] for fact in config.get("facts", [])}
     assert config["status"] != "pass"
     assert (facts.get("code"), facts.get("pointer")) == (OUT_OF_RANGE, "/chain/max_arguments_bytes")
-    assert "root" not in reported["payload"]
+    assert _codes(reported) == ["project.not_bound"]
 
 
 def test_a_discovery_refusal_is_cleared_when_a_valid_project_binds(tmp_path: Path) -> None:

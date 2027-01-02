@@ -109,21 +109,26 @@ class Project:
     session: SessionSlot
     folder: Path
 
-    def call(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    def call(self, tool: str, arguments: Mapping[str, Any], surface: Surface = Surface.mcp) -> dict[str, Any]:
         binding = self.session.binding()
         context = CallContext(
             project_root=None if binding is None else binding.root,
             session_id="s",
             call_id="c",
             benchhand_version="0.0.0",
-            surface=Surface.mcp,
+            surface=surface,
         )
         result = self.chain.call(tool, json.dumps(dict(arguments)).encode(), context)
         return result.model_dump(mode="json", exclude_none=True)
 
     def write(self, op_id: str | None = None, **arguments: Any) -> dict[str, Any]:
-        """``record.write_decision`` with ``arguments`` and a new ``op_id`` unless one is given."""
-        return self.call(WRITE, {"op_id": op_id or new_ulid(), **arguments})
+        """``record.write_decision`` with ``arguments`` and a new ``op_id`` unless one is given. A decision it wrote
+        is then read through ``record.read``, as the user reads it before an approval: over MCP an approval takes only
+        a digest that a read delivered (bead bhn-dkzc5)."""
+        written = self.call(WRITE, {"op_id": op_id or new_ulid(), **arguments})
+        if written["status"] == "ok":
+            self.call(READ, {"path": written["payload"]["path"]})
+        return written
 
     def create(self, title: str, **arguments: Any) -> dict[str, Any]:
         """Create a decision and give its payload; the call must succeed."""

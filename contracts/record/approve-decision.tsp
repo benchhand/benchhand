@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `record/approve-decision.schema.json` 0.3.0 makes `op_id` optional on `record.approve_decision` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. On a server, `record.approve_decision` also refuses a `decision_sha256` that no `record.read` reply delivered to the session whole, with the decision's text, with `decision.unread` (bead `bhn-dkzc5`): the tool text already said the digest is the one `record.read` returned, and a write's own reply gave the same digest, so an agent could approve what it had just written with no read and no user between. The arguments are unchanged by that. Its `idempotentHint` is now false: a call that leaves `op_id` out and is sent again runs as a new write, so only a caller that gives its own `op_id` before the first attempt can retry safely. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.1",
       note: """
         `record/approve-decision.schema.json` 0.2.1 changes a description only (bead `bhn-t7y8r`): `channel` now says which value to record when the user answered outside benchhand, such as in a third-party inbox or a message tool. No shape changes. Migration note: none.
@@ -43,7 +49,7 @@ namespace Records.ApproveDecision;
 const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.approve_decision",
   title: "Record the user's approval of a decision",
-  description: "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+  description: "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision's whole text, in this session: a digest no such reply delivered, such as the one a write's reply gives, or one whose text the result bound withheld, is refused with decision.unread and writes nothing, so read the decision and show it to the user first; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id of an approval that finished returns the first reply and writes nothing, even after the session's reads are gone.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -52,7 +58,7 @@ const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: #{
     read_only: false,
     destructive: false,
-    idempotent: true,
+    idempotent: false,
     open_world: false,
   },
 };
@@ -60,13 +66,13 @@ const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it (by may be omitted, see by): a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload */
 @summary("benchhand record.approve_decision arguments, provisional")
 @id("${ID_PREFIX}record/approve-decision.schema.json")
-@extension("x-version", "0.2.1")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordApproveDecisionTool)
 @extension("x-tool-payload", RecordApproveDecisionPayload)
 model RecordApproveDecisionArguments {
-  /** The call's id, a ULID: a retry with the same op_id returns the first reply */
-  op_id: Store.OnePathPlan.OpUlid;
+  /** The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write */
+  op_id?: Store.OnePathPlan.OpUlid;
 
   /** The decision approved */
   id: Project.Decision.ProjectDecisionId;

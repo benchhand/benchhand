@@ -51,9 +51,9 @@ export interface VersionSaveInput {
    */
   message: string;
   /**
-   * A ULID you make for each new save; a retry with the same op_id returns the first reply
+   * The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write
    */
-  op_id: string;
+  op_id?: string;
   /**
    * The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold
    */

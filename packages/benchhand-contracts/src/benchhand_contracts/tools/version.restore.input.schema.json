@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.restore.input.schema.json",
-  "x-version": "0.2.2",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/restore.schema.json",
-    "version": "0.2.2"
+    "version": "0.3.0"
   },
   "title": "benchhand version.restore arguments, provisional",
   "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now",
@@ -12,8 +12,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "version",
-    "op_id"
+    "version"
   ],
   "properties": {
     "version": {
@@ -22,7 +21,7 @@
       "$ref": "#/$defs/store.manifest.ManifestSemver"
     },
     "op_id": {
-      "description": "A ULID you make now for each new call; a retry with the same op_id returns the first reply",
+      "description": "The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write",
       "$ref": "#/$defs/version.save.OperationId"
     }
   },
