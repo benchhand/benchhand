@@ -552,8 +552,9 @@ def test_a_refused_fallback_keeps_a_reason_that_fits_and_else_the_fixed_one(reas
     assert schema_violations(sent) == []
     assert sent.reason == (reason if kept else FALLBACK_REASON)
     assert len(to_json(FALLBACK_REASON)) <= FALLBACK_REASON_BYTES
-    assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
-    assert sent.next_actions[0].arguments == {"handle": HANDLE_A}
+    assert sent.next_actions[:-1] == whole.next_actions  # bhn-x46xh: the whole's own next actions survive
+    assert sent.next_actions[-1].tool == RETRIEVE_TOOL
+    assert sent.next_actions[-1].arguments == {"handle": HANDLE_A}
 
 
 def test_a_pending_fallback_carries_the_largest_job_handle_whole_and_the_follow_up_call() -> None:
@@ -565,7 +566,12 @@ def test_a_pending_fallback_carries_the_largest_job_handle_whole_and_the_follow_
 
     assert schema_violations(sent) == []
     assert sent.job == handle
-    assert [action.tool for action in sent.next_actions] == ["jobs.status", RETRIEVE_TOOL]
+    assert [action.tool for action in sent.next_actions] == [
+        "jobs.status",
+        *["flow.guide"] * 5,
+        RETRIEVE_TOOL,
+    ]
+    assert sent.next_actions[1:-1] == whole.next_actions
     follow_up = sent.next_actions[0]
     assert follow_up.arguments == {"job_id": handle.job_id}
     assert len(handle.job_id) == 64
@@ -607,15 +613,15 @@ def left_findings() -> list[Finding]:
 
 def test_the_over_bound_finding_names_the_left_out_findings_by_code_with_counts_and_first_paths() -> None:
     """bhn-s8kp4: a fallback still says why the result failed: each code, its count, its first paths."""
-    left = [*left_findings(), finding(4), finding(5)]
+    left = [finding(n, Severity.warning) for n in range(5)] + [finding(5, Severity.info)]
     whole = saved_for(EnvelopeStatus.ok, verdict=Verdict.fail, findings=left)
 
-    sent = fallback(whole, counts(error=5, info=1), RESULT_BOUND_BYTES, left=left)
+    sent = fallback(whole, counts(warning=5, info=1), RESULT_BOUND_BYTES, left=left)
 
     assert [(item.code, item.message) for item in sent.findings] == [
         (
             findings.RESULT_OVER_BOUND,
-            "The result is too large to send. The part left out holds 5 errors, 0 warnings and 1 information "
+            "The result is too large to send. The part left out holds 0 errors, 5 warnings and 1 information "
             f"finding. The whole result is saved. By code: check.interference 6 ({_PART}, {_PART}, {_PART} and 3 "
             "more).",
         )
@@ -666,15 +672,18 @@ def test_the_fallback_through_the_chain_validates_and_fits_after_every_later_ste
     assert sent.warm is True
     assert sent.warm_reason == "no provider ran"
     assert sent.provenance is not None
-    assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
-    assert sent.next_actions[0].arguments == {"handle": sent_handle(sent)}
+    assert {action.tool for action in sent.next_actions[:-1]} <= {"flow.guide"}
+    assert sent.next_actions[-1].tool == RETRIEVE_TOOL
+    assert sent.next_actions[-1].arguments == {"handle": sent_handle(sent)}
     assert sent.truncated is not None
-    assert sent.truncated.left_out.findings.model_dump() == {"error": 1, "warning": 1, "info": 1}
+    # bhn-x46xh: the one error is shown; the warning and the information finding are counted
+    assert sent.truncated.left_out.findings.model_dump() == {"error": 0, "warning": 1, "info": 1}
     shown = [item for item in sent.findings if not item.after_cut]
-    assert [item.code for item in shown] == [findings.RESULT_OVER_BOUND]
-    assert shown[0].synthetic is True
-    assert shown[0].action is not None
-    assert RETRIEVE_TOOL in shown[0].action
+    assert [item.code for item in shown] == ["check.interference", findings.RESULT_OVER_BOUND]
+    assert shown[0].severity is Severity.error
+    assert shown[1].synthetic is True
+    assert shown[1].action is not None
+    assert RETRIEVE_TOOL in shown[1].action
 
 
 def test_the_fallback_carries_a_200_character_warm_reason() -> None:
@@ -693,7 +702,7 @@ def test_the_fallback_carries_a_200_character_warm_reason() -> None:
     assert_sound(sent)
     assert (sent.warm, sent.warm_reason) == (False, "w" * 200)
     assert sent.truncated is not None
-    assert codes_of(sent)[0] == findings.RESULT_OVER_BOUND
+    assert codes_of(sent)[:2] == ["check.interference", findings.RESULT_OVER_BOUND]
 
 
 def test_the_fallback_handle_returns_the_left_out_findings_in_order(tmp_path: Path) -> None:
@@ -742,7 +751,9 @@ def test_a_refused_result_gets_a_fallback_through_the_chain(tmp_path: Path, long
     assert_sound(sent)
     assert sent.status is EnvelopeStatus.refused
     assert sent.reason == (FALLBACK_REASON if long_reason else reason)
-    assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
+    kept = sent.next_actions[:-1]  # bhn-x46xh: the longest prefix of the whole's own actions that fits
+    assert kept and kept == whole.next_actions[: len(kept)]
+    assert sent.next_actions[-1].tool == RETRIEVE_TOOL
     assert saved_whole(store, ctx, sent_handle(sent)).reason == reason
 
 
@@ -756,7 +767,10 @@ def test_a_pending_result_gets_a_fallback_with_its_job_and_the_follow_up_call(tm
     assert_sound(sent)
     assert sent.status is EnvelopeStatus.pending
     assert sent.job == handle
-    assert [action.tool for action in sent.next_actions] == ["jobs.status", RETRIEVE_TOOL]
+    assert sent.next_actions[0].tool == "jobs.status"
+    kept = sent.next_actions[1:-1]  # bhn-x46xh: the longest prefix of the whole's own actions that fits
+    assert kept and kept == whole.next_actions[1 : len(kept) + 1]
+    assert sent.next_actions[-1].tool == RETRIEVE_TOOL
     assert sent.next_actions[0].arguments == {"job_id": handle.job_id}
     assert sent.next_actions[0].needs_user is False
     assert rfc8785_size(largest_handle_wire()) <= JOB_HANDLE_MAX_BYTES
@@ -781,9 +795,13 @@ def test_a_stamp_too_large_for_the_fallback_stays_in_the_saved_result_with_a_sta
     assert_sound(sent)
     assert sent.provenance is None
     shown = [item for item in sent.findings if not item.after_cut]
-    assert [item.code for item in shown] == [findings.RESULT_OVER_BOUND, findings.PROVENANCE_STAMP_SAVED]
-    assert shown[1].severity is Severity.warning
-    assert shown[1].synthetic is True
+    assert [item.code for item in shown] == [
+        "check.interference",
+        findings.RESULT_OVER_BOUND,
+        findings.PROVENANCE_STAMP_SAVED,
+    ]
+    assert shown[2].severity is Severity.warning
+    assert shown[2].synthetic is True
     saved = saved_whole(store, ctx, sent_handle(sent))
     assert saved.provenance is not None
     assert len(saved.provenance.inputs) == 70

@@ -443,8 +443,8 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "version.restore": ("error", ["op.expired"]),  # the example's operation id is a fixed one from the past
     "version.save": (
         "ok",
-        ["machine.not_found", "save.documents_left_out"],
-    ),  # the saved project names a machine the empty library lacks, and its README.md is in no capture glob
+        ["machine.not_found", "save.check_not_passed", "save.documents_left_out"],
+    ),  # the saved project names a machine the empty library lacks, so a save check doesn't pass; its README.md is in no capture glob
     "write.replay": ("error", ["write.not_interrupted"]),  # no write was interrupted on the fresh copy
     # Over MCP no record.read delivered the example's digest, which is checked before the decision is looked up.
     "record.approve_decision": ("refused", ["decision.unread"]),
@@ -495,7 +495,7 @@ IN_PROCESS_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "machine.show": ("error", ["machine.library_unavailable"]),
     # The v8 seed is a committed git repository, which the stdio copy isn't: the save also leaves its branch, index
     # and worktree as they were, and says so.
-    "version.save": ("ok", ["machine.not_found", "save.documents_left_out", "git.branch_skipped"]),
+    "version.save": ("ok", ["machine.not_found", "save.check_not_passed", "save.documents_left_out", "git.branch_skipped"]),
     # The debug surface is the user's own command, which approves with no read first; the example's decision doesn't
     # exist.
     "record.approve_decision": ("refused", ["decision.reference"]),

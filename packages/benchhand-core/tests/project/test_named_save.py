@@ -39,7 +39,14 @@ from benchhand_core.project import capture, entities, git_locks, named_save, pen
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.job import Job, open_job
-from benchhand_core.project.named_save import Saved, SaveRequest, SaveStopped, save_version
+from benchhand_core.project.named_save import (
+    Checked,
+    Saved,
+    SaveRequest,
+    SaveStopped,
+    check_version,
+    save_version,
+)
 from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.plan import Replayed
 from benchhand_core.project.plan_records import result_ref
@@ -218,6 +225,41 @@ def test_a_git_commit_during_the_hold_fails_and_succeeds_when_rerun_after_the_re
     assert refused.returncode != 0
     assert "cannot lock ref 'HEAD'" in refused.stderr
     assert run_git(bracket.root, "commit", "--allow-empty", "-qm", "after").returncode == 0
+
+
+def _other_commit(bracket: World) -> None:
+    """A branch ``other`` whose spec.md differs, with ``main`` checked out again."""
+    bracket.git("switch", "-q", "-c", "other")
+    (bracket.folder / "spec.md").write_text("Another bracket.\n")
+    bracket.git("commit", "-qam", "other")
+    bracket.git("switch", "-q", "main")
+
+
+def _dry(bracket: World) -> Checked | SaveStopped:
+    return check_version(bracket.open(), SaveRequest("a check", new_ulid(), library=bracket.library))
+
+
+def test_a_dry_run_whose_checkout_changes_during_each_capture_is_checkout_changed_and_judges_nothing(
+    bracket: World,
+) -> None:
+    """PR #1818 r1: the dry run took no ``HEAD.lock`` and didn't check its pin after the capture, so a git command
+    during it could give a mix of two checkouts to judge. It captures again once, then declines."""
+    _other_commit(bracket)
+    branches = iter(("other", "main"))
+    with _at("capture.started", lambda: bracket.git("read-tree", "-m", "-u", next(branches))):
+        refused = _dry(bracket)
+    assert isinstance(refused, SaveStopped), refused
+    assert (refused.finding.code, refused.published, refused.draft) == ("save.checkout_changed", False, None)
+    assert tags(bracket.root) == []
+
+
+def test_a_dry_run_whose_checkout_changes_during_the_first_capture_judges_the_second(bracket: World) -> None:
+    _other_commit(bracket)
+    changes = [lambda: bracket.git("read-tree", "-m", "-u", "other")]
+    with _at("capture.started", lambda: changes.pop()() if changes else None):
+        checked = _dry(bracket)
+    assert isinstance(checked, Checked), checked
+    assert tags(bracket.root) == []
 
 
 def test_a_read_tree_of_another_commit_during_capture_gives_checkout_changed(bracket: World) -> None:
@@ -1662,15 +1704,21 @@ def test_a_drawn_project_s_version_fits_the_rev_cell_at_1_8_mm_or_is_refused(
 ) -> None:
     """The title block's Rev. cell holds the version's semver: 8 characters at 3.5 mm, and 17 shrunk to 1.8 mm, the
     smallest size (bead bhn-h3q4z). A project with a part sheet takes a version of 17; one of 18 is refused before
-    anything is published, naming the cell and the length."""
+    anything is published, naming the cell and the length. Its dry run gives the same outcome first, and names no
+    version the save refuses."""
     drawn = world(tmp_path, source=SHEET_PROJECT)
     version = _version_of(length)
+    dry = check_version(
+        drawn.open(), SaveRequest("a check", new_ulid(), version=version, library=drawn.library)
+    )
 
     outcome = drawn.save(version=version)
 
     if code is None:
+        assert isinstance(dry, Checked) and dry.version == version, dry
         assert (saved(outcome).version, tags(drawn.root)) == (version, [f"v{version}"])
         return
+    assert isinstance(dry, SaveStopped) and (dry.finding.code, dry.published) == (code, False), dry
     refused = stopped(outcome)
     assert (refused.finding.code, refused.finding.subject, refused.published) == (code, "revision", False)
     assert "18 characters" in refused.finding.message

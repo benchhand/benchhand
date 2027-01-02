@@ -22,6 +22,24 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.5.0 to 0.6.0 (bead `bhn-69j78`). The description of `jobs.result` says what its reply holds for a `model/build` job that succeeded and whose evidence holds: the job's `succeeded` status means only that the build ran to its end, so the envelope's verdict is the one the build's checks give (`fail` with a failing check, `unknown` with a `warn` or `unknown` one, `pass` when every judged check passes), with a `build.check_failed` error for each failing check, the first 50, and one `build.checks_counted` information finding that counts them by status. No input or payload changes. Migration note: a consumer that read `succeeded` as a clean build reads the envelope's verdict and findings.
+        """,
+    },
+    #{
+      version: "0.5.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.4.0 to 0.5.0 (owner's walkthrough: a failed build's failure was known at +508 s and reported at +1,445 s, because its findings appeared only in its final result; bead `bhn-8uino`). The payload of `jobs.status` is the new `JobStatusPayload`: the job's handle, every field of `JobHandle` as before, and the optional `provisional`, a `JobSoFar`. A build this server runs sets it while the job is queued or running: the findings each top-level stage found, each with its stage, as that stage ended, at most 50, with `left_out` counting the rest, the stages ended and the stages still to run, and `fails`, true once the build recorded a condition that fails it (a part that didn't build, a stage that stopped or an attach that refused); an error finding alone says only that errors were found so far. The findings are bounded before they are sent (at most 8,000 bytes, each message and action cut to 300 characters), and the payload's progress is the one the build reported with them. Nothing credits them and the job's final result is unchanged: it is the only outcome. Once the job ends the payload carries no `provisional`. The job's progress message and its log say the same as each stage ends. The change is additive, so the minor version goes up. Migration note: none. A consumer pinned to 0.2.2's closed `JobHandle` refuses a status payload that carries `provisional`.
+        """,
+    },
+    #{
+      version: "0.4.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.3.0 to 0.4.0 (owner's timing report, 2027-01-02; bead `bhn-b6npy`). `JobResult`, the payload of `jobs.result`, gains `timing`, a `JobTiming`: the seconds between the job's recorded lifecycle times, whole seconds as the journal writes them: creation to start (`created_to_started_s`) and start to the reap that finished it (`started_to_finished_s`), each absent when its times read backwards; the seconds its timed stages span (`stages_s`), the build's top-level stages as each ran in total, in the order a build runs them (`top_level`, each a `StageTotal`), its slowest stages of any level (`slowest`, at most 5, each a `TimedStage` as the payload's `stages` lists it) and `cache_reused`, which names what the build's cache supplied instead of doing it and which no build fills yet, so it is absent. A job whose kept result lists no stages has the lifecycle fields and empty lists; a stage row that fails `TimedStage`'s schema is left out. A build leaves out a stage that had nothing to do. No input changes, and `timing` is a new field of an output that a client reads by name. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's rc.11 walkthrough, timing pass 2: the agent learnt a build had finished 1,724 s late over five builds; bead `bhn-etzaf`). `JobStatusInput` gains the optional `wait_s`, 0 to 60 seconds, none by default: on the MCP server a call with `wait_s` above 0 answers once the job's status or progress changed since the call began, or the job ended, or `wait_s` passed, whichever is first, and a job that already ended, or that this server doesn't run, answers at once. A call that gives a `progressToken` gets the job's progress changes as `notifications/progress` of that token instead, and answers once the job ended or `wait_s` passed. The server keeps a job's latest change alone, so changes in quick succession coalesce into one notification of the latest; the job's end ends the call, whose answer is the job's final status. Another surface answers at once. The `jobs.status` descriptor's description says so. Migration note: a client that sends no `wait_s` sees no change.
@@ -89,7 +107,7 @@ const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
 const jobsResultTool: Tool.Descriptor.ToolDescriptor = #{
   name: "jobs.result",
   title: "Job result",
-  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. A build job's succeeded status says only that the build ran to its end: for a build, the verdict is its checks' (fail with any failing check), each failing check, up to the first 50, is an error finding, and one information finding counts the checks by status, the failures past the 50 included.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -118,7 +136,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("${ID_PREFIX}jobs/tools.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;
