@@ -16,8 +16,11 @@ into a temporary folder outside the project, as a job stages it; no part-cache e
 
 Refusals, each with nothing returned but the finding: ``release.version_unknown`` for a name this project saved no
 version under, ``release.version_deleted`` for a version whose tag object a tombstone holds, ``release.not_built``
-when no whole build of it is kept, ``release.record_unreadable`` when its save or build records can't be read, and
-``release.unplanned_entry`` for a §10 entry the build planned no role for."""
+when no whole build of it is kept, ``release.record_unreadable`` when its save or build records can't be read,
+and ``release.unplanned_entry`` for a §10 entry the build planned no role for. A view whose version's decisions record
+a reviewer finding with no disposition the user accepted (:mod:`~benchhand_core.release.findings`) is prepared all the
+same, so its checks stay readable as evidence, and carries ``release.findings_open`` in ``unanswered``, which
+``release.approve`` refuses with."""
 
 from __future__ import annotations
 
@@ -62,6 +65,7 @@ from benchhand_core.project.versions import VersionTag, read_manifest, saved_ver
 from benchhand_core.record.finding import error
 from benchhand_core.release.archive import ZIP_NAME_MAX, zip_name_size, zip_stem
 from benchhand_core.release.checks import ReleaseFacts, Sorted, release_checks, sort_pairs
+from benchhand_core.release.findings import open_findings
 from benchhand_core.release.payload import (
     UNPLANNED_ENTRY,
     SourceUnreadable,
@@ -109,11 +113,13 @@ class Pinned:
 
 @dataclass(frozen=True)
 class Prepared:
-    """A gate view, its digest and the version it pins."""
+    """A gate view, its digest and the version it pins, with ``release.findings_open`` when a reviewer finding its
+    decisions record is open: ``release.prepare`` shows it beside the view, and ``release.approve`` refuses with it."""
 
     view: ReleaseView
     view_sha256: str
     pinned: Pinned
+    unanswered: Finding | None = None
 
 
 class _Stop(Exception):
@@ -375,4 +381,4 @@ def prepare(opened: Opened, version: str) -> Prepared | Finding:
         view = _view(site.store, opened, pinned)
     except _Stop as stopped:
         return stopped.finding
-    return Prepared(view, view_digest(view), pinned)
+    return Prepared(view, view_digest(view), pinned, open_findings(pinned.tree, pinned.tag.version))

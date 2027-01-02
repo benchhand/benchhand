@@ -2,7 +2,7 @@
 // Source: contracts/record/write-decision.tsp
 
 /**
- * Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
+ * Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
  */
 export interface RecordWriteDecisionArguments {
   /**
@@ -46,9 +46,36 @@ export interface RecordWriteDecisionArguments {
    */
   affects?: string[];
   /**
+   * The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them
+   *
+   * @maxItems 100
+   *
+   * Items: The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
+   */
+  findings?: string[];
+  /**
+   * The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision
+   *
+   * @maxItems 100
+   */
+  dispositions?: ProjectDisposition[];
+  /**
    * The file name's slug, lowercase letters and digits joined by -
    */
   slug?: string;
+}
+/**
+ * A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
+ */
+export interface ProjectDisposition {
+  /**
+   * The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
+   */
+  finding: string;
+  /**
+   * How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
+   */
+  disposition: "resolved" | "declined" | "accepted_risk";
 }
 /**
  * What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)

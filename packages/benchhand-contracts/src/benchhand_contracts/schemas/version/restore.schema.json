@@ -4,7 +4,7 @@
   "title": "benchhand version.restore arguments, provisional",
   "description": "Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now",
   "x-status": "provisional",
-  "x-version": "0.2.2",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -20,6 +20,10 @@
     "op_id": {
       "description": "A ULID you make now for each new call; a retry with the same op_id returns the first reply",
       "$ref": "save.schema.json#/$defs/OperationId"
+    },
+    "remove_newly_managed": {
+      "description": "True only when the user asks to remove the files the version never managed, because it was saved before their path was source; without it the restore keeps them and names them in restore.paths_kept",
+      "type": "boolean"
     }
   },
   "examples": [

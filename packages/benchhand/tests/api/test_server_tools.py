@@ -48,6 +48,8 @@ ARGUMENT_INVALID = "chain.validation.argument_invalid"
 BOGUS: dict[str, Any] = {"bogus": 1}
 """An argument no tool takes: the schema refuses it before the tool runs."""
 
+LEFT_OUT = "save.documents_left_out"
+
 
 @dataclass
 class Session:
@@ -418,16 +420,19 @@ CASES: dict[str, Case] = {
         Call(_restore, "ok", present=("version",), saved=True),
         Call(lambda _s: {"version": "9.9.9", "op_id": new_ulid()}, "error", ("restore.version_unknown",)),
     ),
+    # The lamp fixture's README.md and MAPPING.md lie beside benchhand.toml, outside every capture glob, so each save
+    # names them in save.documents_left_out (bead bhn-lnuka).
     "version.save": Case(
         Call(
             _after(Session.machine, {"message": "The lamp", "op_id": new_ulid()}),
             "ok",
+            (LEFT_OUT,),
             payload={"version": "0.1.0", "tag": "v0.1.0"},
         ),
         Call(
             lambda _s: {"message": "Again", "op_id": new_ulid()},
             "error",
-            ("save.no_change",),
+            ("save.no_change", LEFT_OUT),
             payload={"published": False},
             saved=True,
         ),
