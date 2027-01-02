@@ -60,6 +60,14 @@ direction: right
     "version": "ManifestSemver" { constraint: "req" }
     "reason": "FindingCode" { constraint: "req" }
   }
+  "serve_events__BuildCancelledEvent": {
+    class: owned
+    label: "BuildCancelledEvent  «type»"
+    shape: sql_table
+    "type": "const build.cancelled" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+  }
   "serve_events__ReleaseComposedEvent": {
     class: owned
     label: "ReleaseComposedEvent  «type»"
@@ -96,6 +104,7 @@ direction: right
 "aggregate__serve_events"."serve_events__BuildFinishedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__BuildAttachedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__BuildFailedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
+"aggregate__serve_events"."serve_events__BuildCancelledEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__ReleaseComposedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__FlowStageChangedEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }
 "aggregate__serve_events"."serve_events__ResyncEvent" -> "aggregate__serve_events"."serve_events": { class: inheritance }

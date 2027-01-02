@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.input.schema.json",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
@@ -40,11 +40,19 @@
     "fresh": {
       "description": "true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false",
       "type": "boolean"
+    },
+    "supersede": {
+      "description": "Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison",
+      "type": "boolean"
     }
   },
   "examples": [
     {
       "version": "0.1.0"
+    },
+    {
+      "version": "0.3.0",
+      "supersede": false
     },
     {
       "version": "0.2.1",

@@ -247,6 +247,24 @@ def test_a_build_of_an_older_version_never_stands_in_for_the_newest_version_s(
     _unknown_on_both(server)
 
 
+def test_a_succeeded_build_of_some_parts_of_the_newest_version_never_counts_as_its_build(
+    server: Server,
+) -> None:
+    """Over 1 s: two builds through a provider process; nightly. A build of one part succeeds and keeps checks of
+    that part alone, so crediting it would let ``build.checks.all(...)`` pass on one part's checks: the newest
+    attempt is not a build of the whole version, so ``build`` is unknown until one is (bead bhn-fv377)."""
+    _at(server, "parts", CREDITED)
+    _built(server, {"version": server.version, "parts": ["LMP-0003"]})
+
+    assert _guided(server) == ("unknown", UNMET)
+
+    _built(server)
+    assert _guided(server) == ("pass", [])
+    _built(server, {"version": server.version, "parts": ["LMP-0003"]})
+
+    _unknown_on_both(server)
+
+
 def _database(server: Server) -> Path:
     return server.folder / ".benchhand" / "jobs.sqlite"
 

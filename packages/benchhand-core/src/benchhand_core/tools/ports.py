@@ -414,7 +414,8 @@ class NoClientState:
 
 
 class QueuedBuilds(Protocol):
-    """The runner of the versions Open queues for a build (design-v8.7 §5 Open step 5, Build)."""
+    """The runner of the versions Open queues for a build (design-v8.7 §5 Open step 5, Build). Each build it starts
+    is keyed :func:`open_build_key`."""
 
     def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> Mapping[str, str]:
         """Start a build job of each of ``versions``, the name of each with the commit its tag names, of the project
@@ -422,6 +423,21 @@ class QueuedBuilds(Protocol):
         started, or that already ran and that the call follows, by the version's name.
         It never raises: a build that can't start stays queued, and the next open queues it again."""
         ...
+
+
+OPEN_BUILD_KEY_PREFIX = "open-attach:"
+"""The idempotency key prefix of the builds Open starts on its own (:func:`open_build_key`). The edge's
+``QueuedBuilds`` writes it and ``model.build`` reads it, to leave those builds out of supersession (bead
+bhn-fv377), so both take it from here."""
+
+
+def open_build_key(commit: str) -> str:
+    """The idempotency key of the build Open starts of a version whose tag names ``commit``: a fixed length, so every
+    valid version name fits the key's bound, and a tag moved to another commit starts a new build rather than replay
+    the old commit's (PR #1381 delta review, P2). Before M4.3 the key was ``open-build:<version>``, and a build under
+    it succeeded with no attach; a key of its own keeps an open from replaying such a job, so a version still queued
+    is built and attached (design-v8.7 §5 Attach)."""
+    return f"{OPEN_BUILD_KEY_PREFIX}{commit}"
 
 
 class NoQueuedBuilds:

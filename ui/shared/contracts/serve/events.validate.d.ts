@@ -10,6 +10,7 @@ export declare const validateBuildStartedEvent: ValidateFunction;
 export declare const validateBuildFinishedEvent: ValidateFunction;
 export declare const validateBuildAttachedEvent: ValidateFunction;
 export declare const validateBuildFailedEvent: ValidateFunction;
+export declare const validateBuildCancelledEvent: ValidateFunction;
 export declare const validateReleaseComposedEvent: ValidateFunction;
 export declare const validateFlowStageChangedEvent: ValidateFunction;
 export declare const validateResyncEvent: ValidateFunction;

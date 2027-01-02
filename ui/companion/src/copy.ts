@@ -174,6 +174,7 @@ export const copy = {
     building: (v: string) => `Building ${v}`,
     announceBuild: (v: string) => `Building ${v}`,
     failed: (v: string, reason: string) => `The build of ${v} failed: ${reason}`,
+    cancelled: (v: string) => `The build of ${v} stopped: it was cancelled`,
     saved: (v: string) => `${v} saved`,
     ready: (v: string) => `${v} ready`,
     released: (v: string) => `${v} is ready`,

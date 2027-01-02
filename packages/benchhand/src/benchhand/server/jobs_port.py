@@ -40,6 +40,7 @@ from benchhand_core.middleware import (
     LimitsRefused,
     ProjectSession,
     RegisteredProvider,
+    open_build_key,
 )
 from benchhand_core.providers import ProviderHost
 
@@ -49,7 +50,7 @@ if TYPE_CHECKING:
     from benchhand_core.jobs.service import JobService
     from benchhand_core.middleware import Chain
 
-__all__ = ["BUILD_KEY_PREFIX", "BUILD_TOOL", "ChainBuilds", "ServerRuntime", "SessionHosts", "SessionJobs"]
+__all__ = ["BUILD_TOOL", "ChainBuilds", "ServerRuntime", "SessionHosts", "SessionJobs"]
 
 log = logging.getLogger("benchhand.server")
 
@@ -58,12 +59,6 @@ CATCH_UP_S = (0.5, 1.0, 2.0, 4.0, 8.0)
 after the last, the next call about any job writes it, as it did before the watcher."""
 
 BUILD_TOOL = "model.build"
-BUILD_KEY_PREFIX = "open-attach:"
-"""The idempotency key of the build Open starts of a version is this prefix and the commit the version's tag names:
-a fixed length, so every valid version name fits the key's bound, and a tag moved to another commit starts a new
-build rather than replay the old commit's (PR #1381 delta review, P2). Before M4.3 the key was
-``open-build:<version>``, and a build under it succeeded with no attach; a key of its own keeps an open from
-replaying such a job, so a version still queued is built and attached (design-v8.7 §5 Attach)."""
 CLOSE_WAIT_S = 30.0
 
 
@@ -258,7 +253,7 @@ class ChainBuilds:
         for version, commit in versions.items():
             arguments: dict[str, Any] = {
                 "version": version,
-                "idempotency_key": f"{BUILD_KEY_PREFIX}{commit}",
+                "idempotency_key": open_build_key(commit),
             }
             call = replace(
                 context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots

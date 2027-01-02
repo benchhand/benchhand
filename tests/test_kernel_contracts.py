@@ -1451,6 +1451,14 @@ def test_the_model_build_descriptor_names_idempotency_key_and_its_input_declares
         for value in (True, None, 1)
     ]
     assert fresh == [[], ["type"], ["type"]]
+    assert sorted(bundled["properties"]) == [
+        "fresh",
+        "idempotency_key",
+        "kernel",
+        "parts",
+        "supersede",
+        "version",
+    ]
     assert violations(BUILD, {"version": "0.1.0", "idempotency_key": "build:2026-12-18:01"}) == []
     assert _paths(BUILD, {"version": "0.1.0", "idempotency_key": "has space"}) == [
         ("/idempotency_key", f"{CONTRACTS}jobs/job.schema.json#/$defs/IdempotencyKey/pattern")

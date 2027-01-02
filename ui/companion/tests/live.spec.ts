@@ -69,6 +69,19 @@ test("a finished build is no longer shown as building, even when its attachment 
   await expect(page.locator(".live-build")).toHaveCount(0);
 });
 
+test("a cancelled build is no longer shown as building, and the newer one it gave way to is", async ({ page }) => {
+  await page.goto(site.url);
+  await expect.poll(() => site.streams()).toBe(1);
+  site.emit({ type: "build.started", version: "0.7.0", job: "job-1" });
+  await expect(page.locator(".live-build")).toHaveText("Building 0.7.0");
+  site.emit({ type: "build.started", version: "0.8.0", job: "job-2" });
+  site.emit({ type: "build.cancelled", version: "0.7.0", job: "job-1" });
+  await expect(page.locator("#announce")).toHaveText("The build of 0.7.0 stopped: it was cancelled");
+  await expect(page.locator(".live-build")).toHaveText("Building 0.8.0");
+  site.emit({ type: "build.cancelled", version: "0.8.0", job: "job-2" });
+  await expect(page.locator(".live-build")).toHaveCount(0);
+});
+
 test("a build is over when its own job is: another build of the same version stays shown", async ({ page }) => {
   await page.goto(site.url);
   await expect.poll(() => site.streams()).toBe(1);

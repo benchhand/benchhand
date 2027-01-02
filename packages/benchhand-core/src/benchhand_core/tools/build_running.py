@@ -1,0 +1,206 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The builds this server's ``model.build`` started while they may still run: coalescing and supersession (beads
+bhn-2folh and bhn-fv377).
+
+:class:`Running` keeps each build job this body started, by its job id, with what it builds (:class:`Builds`). A
+call for the same version commit, parts and kernel as one that is still queued or running follows that job
+(``build.coalesced``). Only a start that made a job registers it: a replay of a key names a job already held, or
+one that ended, and its call supersedes nothing.
+
+A build of the project's newest mainline version supersedes this server's queued or running builds of older mainline
+versions of the same project: once the new job started, each is cancelled through the job service, and the new
+call's pending answer carries the info finding ``build.superseded`` for each, saying whether its cancel was the
+one accepted, whether another cancel came first, or whether it was past its commit point, where the service doesn't
+accept the cancel: it then waits for the work to end, and a build stopped before its attach fails with
+``build.attach_stopped`` (``tools.model_build``). The new build is offered as the reason of its cancel
+(:class:`Supersedable`), bound in one step with the cancel's acceptance, so only a build whose cancel was this one
+names the new job and version in its payload's ``superseded_by``. Left alone:
+
+- a call with ``supersede: false``, to keep an older build running for a comparison;
+- the builds ``project.open`` starts on its own, whose idempotency key starts with
+  :data:`~benchhand_core.tools.ports.OPEN_BUILD_KEY_PREFIX`: they neither supersede nor are superseded, as catch-up
+  isn't stage work;
+- a build of a version that was not the project's newest mainline version when it started, such as a hotfix or a
+  pre-release: it neither supersedes nor is superseded later, whatever is saved after it;
+- another server's builds, which this registry never holds: ``jobs.cancel`` would refuse them anyway."""
+
+from __future__ import annotations
+
+import threading
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
+
+from benchhand_core.jobs.errors import JobError
+from benchhand_core.jobs.operations import Answered, cancel_job
+from benchhand_core.jobs.work import WaitTimedOut
+from benchhand_core.middleware import JobServicePort, JobServiceUnavailable
+from benchhand_core.project.open import Opened, handle_site
+from benchhand_core.project.suggest import semver_core
+from benchhand_core.project.versions import saved_versions
+from benchhand_core.record.finding import info
+
+if TYPE_CHECKING:
+    from benchhand_core.jobs.operations import JobOutcome
+    from benchhand_core.jobs.service import JobService
+
+__all__ = ["SUPERSEDED", "Builds", "Running", "Supersedable", "Superseder", "newest_mainline"]
+
+SUPERSEDED = "build.superseded"
+_TOOL = "model.build"
+_RUNNING = frozenset({JobStatus.queued, JobStatus.running})
+_CANCELLED = "was cancelled, and it is never credited"
+_STOPPING = "was cancelled and is still stopping, and it is never credited"
+_ALREADY = "had already been cancelled by another cancel, and it is never credited"
+_STILL_RUNS = "was past its commit point, so the cancel didn't take and it runs on to its own result"
+
+
+@dataclass(frozen=True)
+class Superseder:
+    """The newer build that supersedes an older one: its job and version."""
+
+    job_id: str
+    version: str
+
+
+class Supersedable(Protocol):
+    """A build's work that a newer build may cancel."""
+
+    def superseding(self, by: Superseder) -> AbstractContextManager[None]:
+        """Offer ``by`` as the reason of a cancel the job service accepts while this holds."""
+        ...
+
+    def superseded_by(self) -> Superseder | None:
+        """The superseder whose cancel the job service accepted first, else None."""
+        ...
+
+
+@dataclass(frozen=True)
+class Builds:
+    """What a build builds, as far as two builds of it would differ: the project's folder, the commit of the
+    version, the parts asked in their order, None for every part, and the kernel asked."""
+
+    folder: Path
+    version_commit: str
+    parts: tuple[str, ...] | None
+    kernel: str | None
+
+
+@dataclass(frozen=True)
+class _Entry:
+    builds: Builds
+    version: str
+    work: Supersedable
+    supersedable: bool
+
+
+class Running:
+    """The build jobs this server's ``model.build`` started, by job id, while each may still run. ``lock`` is held
+    from the lookup to the start and the supersession, so two calls for the same build, such as the agent's and the
+    one a ``project.open`` started, start one job. Each lookup drops every job it finds ended, not only the one it
+    asks for, so this holds only the builds that may still run and the one just started."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self._jobs: dict[str, _Entry] = {}
+
+    def running(self, builds: Builds, jobs: JobServicePort) -> JobHandle | None:
+        """The handle of a job that builds ``builds`` while it is queued or running, else None."""
+        found = None
+        for job_id, entry in list(self._jobs.items()):
+            handle = _status(jobs, job_id)
+            if handle is None:
+                del self._jobs[job_id]
+            elif found is None and entry.builds == builds:
+                found = handle
+        return found
+
+    def started(
+        self, builds: Builds, handle: JobHandle, version: str, work: tuple[Supersedable, bool]
+    ) -> None:
+        """Keep the job of ``handle``, which a start just made, a build of ``version`` by ``work``, that a newer
+        build may supersede when ``work``'s flag says so."""
+        if handle.status in _RUNNING:
+            self._jobs[handle.job_id] = _Entry(builds, version, work[0], work[1])
+
+    def supersede(self, folder: Path, by: Superseder, jobs: JobServicePort) -> list[Finding]:
+        """Cancel each supersedable build of ``folder`` of a version older than ``by``'s, other than ``by``'s job;
+        a ``build.superseded`` finding for each whose cancel was answered."""
+        core = semver_core(by.version)
+        notes: list[Finding] = []
+        for job_id, entry in list(self._jobs.items()):
+            if entry.builds.folder != folder or job_id == by.job_id or not entry.supersedable:
+                continue
+            older = semver_core(entry.version)
+            if core is None or older is None or older >= core:
+                continue
+            outcome = _cancel(jobs, job_id, entry.work, by)
+            if outcome is not None:
+                del self._jobs[job_id]
+                notes.append(_note(job_id, entry.version, by, outcome))
+        return notes
+
+
+def newest_mainline(opened: Opened, version: str) -> bool:
+    """Whether ``version`` is the project's newest mainline version: none newer, and no pre-release suffix."""
+    core = semver_core(version)
+    if core is None or "-" in version:
+        return False
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return False
+    saved = saved_versions(site.store.repo, opened.project_id, opened.project_path)
+    return all(
+        (semver_core(tag.version) or (-1, -1, -1)) <= core for tag in saved.tags if "-" not in tag.version
+    )
+
+
+def _cancel(jobs: JobServicePort, job_id: str, work: Supersedable, by: Superseder) -> str | None:
+    """Cancel ``job_id`` with ``by`` offered as the reason, and say what became of it: cancelled by this cancel,
+    cancelled by another one first, or past its commit point. None when the cancel was refused or failed: the
+    build is then not superseded."""
+
+    def operation(service: JobService) -> JobOutcome:
+        with work.superseding(by):
+            return cancel_job(service, job_id)
+
+    try:
+        outcome = jobs.run(operation)
+    except WaitTimedOut:  # the stop outlasted its wait: the work runs on, cancelled or to its own result
+        return _STOPPING if work.superseded_by() == by else _STILL_RUNS
+    except (JobError, JobServiceUnavailable):
+        return None
+    if not isinstance(outcome, Answered):
+        return None
+    status = outcome.handle.status
+    if work.superseded_by() == by:
+        return _CANCELLED
+    if status is JobStatus.cancelled:
+        return _ALREADY
+    if status in _RUNNING:
+        return None
+    return f"was past its commit point, so the cancel didn't take and it ended {status.value}"
+
+
+def _note(job_id: str, version: str, by: Superseder, what: str) -> Finding:
+    message = (
+        f"this build of {by.version} as job {by.job_id} supersedes the build of {version} as job {job_id}, "
+        f"which {what}"
+    )
+    return info(SUPERSEDED, _TOOL, message, subject=version)
+
+
+def _status(jobs: JobServicePort, job_id: str) -> JobHandle | None:
+    """The handle of the job ``job_id`` while it is queued or running, else None."""
+    try:
+        handle = jobs.run(lambda service: service.status(job_id))
+    except (JobError, JobServiceUnavailable):  # its row is gone or unreadable: no job to follow
+        return None
+    return handle if handle.status in _RUNNING else None

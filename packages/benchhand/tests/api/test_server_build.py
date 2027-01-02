@@ -1168,6 +1168,53 @@ def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follo
     assert handle["status"] == "succeeded", handle
 
 
+def test_a_build_an_open_started_is_never_superseded_by_a_newer_version_s_build(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-fv377: the build ``project.open`` starts of a queued version is catch-up, not stage work, so a build of a
+    newer version leaves it running: the open's own ``QueuedBuilds`` keys it, and ``model.build`` reads the same
+    key prefix (PR #1885 review r1, P2: the test built the key itself, and the edge and the body each kept a copy).
+
+    Over 1 s: two servers and two builds through a provider process; nightly (tests/heavy-tests.txt)."""
+    _initialised(world, served)
+    first = _serve(world, world.lamp, served)
+    _ok(first.call("project.open", {}))
+    _save(first)
+    first.end()
+    assembling, release = threading.Event(), threading.Event()
+    assemble = build_job._assemble
+
+    def held(*args: Any) -> None:
+        if not assembling.is_set():  # the open's build only: the newer one runs through
+            assembling.set()
+            assert release.wait(WAIT_S), "the test never released the assemble stage"
+        assemble(*args)
+
+    monkeypatch.setattr(build_job, "_assemble", held)
+    second = _serve(world, world.lamp, served)
+    try:
+        _ok(second.call("project.open", {}))
+        assert assembling.wait(WAIT_S), "the open's build never reached its assemble stage"
+        (row,) = _builds(world.lamp)
+        part = world.lamp / "parts" / "LMP-0004" / "part.toml"
+        part.write_text(part.read_text().replace("knuckle_r = 9.0", "knuckle_r = 9.5"))
+        saved = _ok(
+            second.call(
+                "version.save", {"message": "A larger knuckle", "op_id": "01JH0000000000000000000002"}
+            )
+        )
+        newer = second.call("model.build", {"version": saved["version"]})
+        still = _ok(second.call("jobs.status", {"job_id": row["jobId"]}))["status"]
+    finally:
+        release.set()
+
+    assert newer["status"] == "pending", newer
+    assert [each["code"] for each in newer.get("findings", [])] == [], newer
+    assert still == "running"
+    assert _finished(second, row["jobId"])["status"] == "succeeded"
+    assert _finished(second, newer["job"]["jobId"])["status"] == "succeeded"
+
+
 class _Entered(JobChanges):
     """The server's job changes, setting ``release``, when there is one, once a wait of ``jobs.status`` began."""
 

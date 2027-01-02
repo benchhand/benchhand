@@ -48,6 +48,7 @@ from benchhand_core.middleware.step import (
 from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, TelemetryRecord
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
 from benchhand_core.tools.ports import (
+    OPEN_BUILD_KEY_PREFIX,
     BindRefused,
     BoundProject,
     ClientState,
@@ -63,6 +64,7 @@ from benchhand_core.tools.ports import (
     ProjectSession,
     QueuedBuilds,
     ServerSession,
+    open_build_key,
 )
 
 __all__ = [
@@ -98,6 +100,7 @@ __all__ = [
     "NoClientState",
     "NoJobService",
     "NoQueuedBuilds",
+    "OPEN_BUILD_KEY_PREFIX",
     "OneShotSession",
     "ServerSession",
     "PlaceholderBody",
@@ -128,6 +131,7 @@ __all__ = [
     "ToolSchemas",
     "ValidationStep",
     "build_chain",
+    "open_build_key",
     "parse_arguments",
     "stampable",
 ]

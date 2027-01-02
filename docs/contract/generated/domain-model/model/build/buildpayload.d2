@@ -15,6 +15,7 @@ direction: right
     "assembly": "BuildAssemblyState = built|reused|not_run" { constraint: "req" }
     "attach": "BuildAttach"
     "stages": "BuildStage[0..10000]"
+    "superseded_by": "BuildSupersededBy"
   }
   "model_build__BuildPartRow": {
     class: owned
@@ -52,6 +53,13 @@ direction: right
     "source": "const reused"
     "reused_from": "CheckResultReusedFrom"
   }
+  "model_build__BuildSupersededBy": {
+    class: owned
+    label: "BuildSupersededBy  «type»"
+    shape: sql_table
+    "job_id": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+  }
 }
 "stub__process_check_result__CheckResultReusedFrom": {
   class: stub
@@ -64,3 +72,4 @@ direction: right
 "aggregate__model_build__BuildPayload"."model_build__BuildPayload"."attach" -> "aggregate__model_build__BuildPayload"."model_build__BuildAttach": "attach [0..1]" { class: composition }
 "aggregate__model_build__BuildPayload"."model_build__BuildStage"."reused_from" -> "stub__process_check_result__CheckResultReusedFrom": "reused_from [0..1]" { class: association }
 "aggregate__model_build__BuildPayload"."model_build__BuildPayload"."stages" -> "aggregate__model_build__BuildPayload"."model_build__BuildStage": "stages [0..10000]" { class: composition }
+"aggregate__model_build__BuildPayload"."model_build__BuildPayload"."superseded_by" -> "aggregate__model_build__BuildPayload"."model_build__BuildSupersededBy": "superseded_by [0..1]" { class: composition }

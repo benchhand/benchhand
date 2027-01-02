@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `serve/events.schema.json` moves from 0.3.0 to 0.4.0 (bead `bhn-fv377`: a cancelled build kept showing as building until a reload). `build.cancelled` is new, the eleventh event: a `model/build` job was cancelled, by `jobs.cancel` or because a build of a newer version superseded it. It carries the job and its version, and is told once, after `build.queued` for a job first seen cancelled, as a cancelled job may never have started. A client that shows the job as building stops doing so. Migration note: a client that doesn't know `build.cancelled` keeps showing the job as running until it reads the routes again, as before; one that does clears it.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `serve/events.schema.json` moves from 0.2.0 to 0.3.0 (bead `bhn-86eah`, the r1 P0 of #1563). `feed.degraded` is new, the tenth event: the feed can no longer read the project's version tags or build refs (the project holds more tags or refs than one poll reads), so it tells no `version.saved`, `build.attached`, `build.failed` of a ref or `release.composed` until it reads them again. A client that gets it must not claim live updates, nor that a build is running, until it reads the routes again; the stream ends the degradation with `resync`, and it sends `feed.degraded` again to a stream that opens, or that gets a `resync`, while the feed is degraded. Migration note: additive; a consumer that ignores a type it doesn't know goes on showing live updates the feed no longer has, so it should handle `feed.degraded`.
@@ -45,7 +51,7 @@ namespace Serve.Events;
 /** Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches */
 @summary("ServeEvent")
 @id("${ID_PREFIX}serve/events.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/events (text/event-stream)")
 @oneOf
@@ -56,6 +62,7 @@ union ServeEvent {
   BuildFinishedEvent,
   BuildAttachedEvent,
   BuildFailedEvent,
+  BuildCancelledEvent,
   ReleaseComposedEvent,
   FlowStageChangedEvent,
   ResyncEvent,
@@ -104,6 +111,13 @@ model BuildFailedEvent {
   job: Jobs.Job.JobId;
   version: Store.Manifest.ManifestSemver;
   reason: Common.Finding.FindingCode;
+}
+
+/** A build's job was cancelled, by jobs.cancel or a build of a newer version that superseded it; it never counts as the version's build */
+model BuildCancelledEvent {
+  type: "build.cancelled";
+  job: Jobs.Job.JobId;
+  version: Store.Manifest.ManifestSemver;
 }
 
 /** A release of a version was composed: its release tag exists */
@@ -169,6 +183,14 @@ model FeedDegradedEvent {
     type: "build.attached",
     version: "0.2.0",
     build_commit: "5555555555555555555555555555555555555555",
+  }
+);
+@@example(
+  ServeEvent,
+  #{
+    type: "build.cancelled",
+    job: "01KDG0A1B2C3D4E5F6G7H8J9K0",
+    version: "0.9.0",
   }
 );
 @@example(
