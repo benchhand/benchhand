@@ -187,7 +187,7 @@ def test_open_with_init_binds_the_session_and_reports_the_project(
     assert again["payload"] == payload
 
 
-def test_with_no_project_bound_open_reports_none_and_the_guide_names_project_open(
+def test_with_no_project_bound_open_without_a_folder_is_refused_and_the_guide_names_project_open(
     chain_for: Callable[[ProjectSession], Chain],
 ) -> None:
     chain = chain_for(ServerSession())
@@ -195,7 +195,10 @@ def test_with_no_project_bound_open_reports_none_and_the_guide_names_project_ope
     opened = _sent(_call(chain, "project.open", {}))
     guided = _sent(_call(chain, "flow.guide", {}))
 
-    assert (opened["status"], opened["payload"]) == ("ok", {"read_only": False})
+    assert opened["status"] == "refused"
+    assert [finding["code"] for finding in opened["findings"]] == ["project.not_bound"]
+    assert "payload" not in opened
+    assert [(each["tool"], each["needs_user"]) for each in opened["next_actions"]] == [("project.open", True)]
     assert guided["status"] == "ok"
     assert [(action["tool"], action["arguments"]) for action in guided["next_actions"]] == [
         ("project.open", {})

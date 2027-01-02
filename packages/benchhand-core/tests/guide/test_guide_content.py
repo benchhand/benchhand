@@ -1010,7 +1010,7 @@ def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
     """Spec 014 FR-027 and FR-028: an empty call reports the binding, an explicit bind needs an absolute folder, and
     a folder with no project gets the create action or the statement that creating is not available."""
     text = one_line(OPEN_PROJECT.read_text(encoding="utf-8"))
-    assert re.search(r"no arguments\. It reports the project", text)
+    assert re.search(r"no arguments\. It opens the project", text)
     steps = [
         one_line(step)
         for _, step in numbered(section(OPEN_PROJECT.read_text(encoding="utf-8"), "steps") or "")
@@ -1023,9 +1023,10 @@ def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
     )
     assert create > bind
     assert re.search(
-        r"Follow the create action when that refusal offers one\. Only when it offers none", steps[create]
+        r"only when they say yes call `project.open` again with the arguments of the refusal's create action",
+        steps[create],
     )
-    assert "no arguments. It reports the project" in text
+    assert "`project.not_bound`" in text
 
 
 def test_the_flow_notes_name_the_advisory_moves_and_the_proposed_decision() -> None:

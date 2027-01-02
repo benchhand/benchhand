@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.save.input.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/save.schema.json",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "title": "benchhand version.save arguments, provisional",
   "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
@@ -12,8 +12,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "message",
-    "op_id"
+    "message"
   ],
   "properties": {
     "message": {
@@ -24,7 +23,7 @@
       "pattern": "[^ \\t\\n\\r]"
     },
     "op_id": {
-      "description": "A ULID you make for each new save; a retry with the same op_id returns the first reply",
+      "description": "The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write",
       "$ref": "#/$defs/version.save.OperationId"
     },
     "version": {

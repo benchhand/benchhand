@@ -21,4 +21,5 @@ CODES: Mapping[str, str] = {
     "decision.outcome_unknown": "a kill hid whether a decision write was installed, so a retry of its op_id is refused rather than run again",
     "decision.reference": "a decision reference names no decision, itself, or a value that isn't a decision id",
     "decision.stale": "an approval names a digest that isn't the decision's content as it reads now",
+    "decision.unread": "an approval over MCP names a digest that no record.read reply delivered to this session with the decision's whole text, so the decision wasn't read through it",
 }

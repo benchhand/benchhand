@@ -33,6 +33,7 @@ from benchhand_core.project.open import SettingsWritten
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.stage_moves import LoopBack, Moved, advance, loop_back
 from benchhand_core.record.finding import error
+from benchhand_core.tools.op_ids import op_id_of
 from benchhand_core.tools.record_write_decision import NO_PROJECT as DECISION_NO_PROJECT
 from benchhand_core.tools.record_write_decision import decision_site
 
@@ -95,7 +96,7 @@ def flow_advance_body(
         site = _site(call, session)
         if isinstance(site, Finding):
             return _failed([site])
-        return _answer(advance(site, arguments.op_id, arguments.to, builds, written))
+        return _answer(advance(site, op_id_of(arguments), arguments.to, builds, written))
 
     return body
 
@@ -115,7 +116,7 @@ def flow_loop_back_body(
         site = _site(call, session)
         if isinstance(site, Finding):
             return _failed([site])
-        move = LoopBack(arguments.op_id, arguments.stage, arguments.reason, today())
+        move = LoopBack(op_id_of(arguments), arguments.stage, arguments.reason, today())
         return _answer(loop_back(site, move, written))
 
     return body

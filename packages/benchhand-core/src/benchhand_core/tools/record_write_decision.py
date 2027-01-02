@@ -41,6 +41,7 @@ from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import error
+from benchhand_core.tools.op_ids import op_id_of
 from benchhand_core.tools.write_replay import bound_project, stale_binding
 
 __all__ = ["NO_PROJECT", "TOOL", "answer", "decision_site", "record_write_decision_body"]
@@ -112,7 +113,7 @@ def _failed(findings: Sequence[Finding], tool: str, again: str) -> Envelope:
 
 def _change(arguments: Arguments, decision_id: str) -> DecisionChange:
     return DecisionChange(
-        op_id=arguments.op_id,
+        op_id=op_id_of(arguments),
         decision_id=decision_id,
         sha256=arguments.sha256 or "",
         title=arguments.title,
@@ -127,7 +128,7 @@ def _new(arguments: Arguments, today: datetime.date) -> NewDecision:
     if arguments.title is None:
         raise TypeError("a new decision has the title its contract requires")
     return NewDecision(
-        op_id=arguments.op_id,
+        op_id=op_id_of(arguments),
         title=arguments.title,
         today=today,
         body=arguments.body or "",

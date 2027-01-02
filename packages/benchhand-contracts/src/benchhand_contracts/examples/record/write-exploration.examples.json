@@ -44,9 +44,9 @@
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/op_id",
+          "pointer": "/action",
           "instance": {
-            "action": "create",
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
             "title": "Harness anchor",
             "question": "How the harness anchors to the mount"
           }
@@ -77,9 +77,9 @@
         {
           "example": 1,
           "mutation": "remove-property",
-          "pointer": "/op_id",
+          "pointer": "/action",
           "instance": {
-            "action": "add_round",
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WY",
             "exploration": "EX-001",
             "round": {
               "title": "Clamp study",

@@ -19,9 +19,9 @@ class RecordApproveDecisionArguments(ContractModel):
         title="benchhand record.approve_decision arguments, provisional",
         populate_by_name=True,
     )
-    op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
+    op_id: Annotated[str | None, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")] = None
     """
-    The call's id, a ULID: a retry with the same op_id returns the first reply
+    The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write
     """
     id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
     """

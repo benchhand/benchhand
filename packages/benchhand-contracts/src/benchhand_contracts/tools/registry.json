@@ -237,11 +237,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/flow/advance.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/flow/advance.schema.json#/$defs/FlowAdvancePayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "flow.advance.input.schema.json",
       "output_schema": "flow.advance.output.schema.json"
@@ -314,17 +314,17 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/flow/loop-back.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/flow/loop-back.schema.json#/$defs/FlowLoopBackPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "flow.loop_back.input.schema.json",
       "output_schema": "flow.loop_back.output.schema.json"
@@ -876,7 +876,7 @@
       "descriptor": {
         "name": "project.open",
         "title": "Open a project",
-        "description": "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, or reports that none is bound. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml. When the repository's root lies above the folder, the first open in a worktree asks the user once: it refuses with a finding that names the root until a call with `adopt_repository` true confirms that repository, and the location it then records is the answer. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only. An open starts a build job of each saved version that has no build, by itself, and the payload's builds names each version with its job: jobs.status follows it, and a model.build of that version while it runs follows the same job.",
+        "description": "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, and with none bound it is refused with `project.not_bound`, which asks the user for the folder. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml; a server's session needs the user's yes first: the call is refused with `project.init_unconfirmed` unless it carries `init_confirmation`, which only that refusal gives. When the repository's root lies above the folder, the first open in a worktree asks the user once: it refuses with a finding that names the root until a call with `adopt_repository` true confirms that repository, and the location it then records is the answer. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only. An open starts a build job of each saved version that has no build, by itself, and the payload's builds names each version with its job: jobs.status follows it, and a model.build of that version while it runs follows the same job.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -891,11 +891,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/project-open.schema.json",
-        "version": "0.6.0"
+        "version": "0.7.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/project-open.schema.json#/$defs/ProjectOpenPayload",
-        "version": "0.6.0"
+        "version": "0.7.0"
       },
       "input_schema": "project.open.input.schema.json",
       "output_schema": "project.open.output.schema.json"
@@ -1013,7 +1013,7 @@
       "descriptor": {
         "name": "record.approve_decision",
         "title": "Record the user's approval of a decision",
-        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision's whole text, in this session: a digest no such reply delivered, such as the one a write's reply gives, or one whose text the result bound withheld, is refused with decision.unread and writes nothing, so read the decision and show it to the user first; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id of an approval that finished returns the first reply and writes nothing, even after the session's reads are gone.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1022,17 +1022,17 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json",
-        "version": "0.2.1"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json#/$defs/RecordApproveDecisionPayload",
-        "version": "0.2.1"
+        "version": "0.3.0"
       },
       "input_schema": "record.approve_decision.input.schema.json",
       "output_schema": "record.approve_decision.output.schema.json"
@@ -1161,17 +1161,17 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
-        "version": "0.4.1"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
-        "version": "0.4.1"
+        "version": "0.5.0"
       },
       "input_schema": "record.write_decision.input.schema.json",
       "output_schema": "record.write_decision.output.schema.json"
@@ -1189,17 +1189,17 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/write-exploration.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/write-exploration.schema.json#/$defs/RecordWriteExplorationPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "record.write_exploration.input.schema.json",
       "output_schema": "record.write_exploration.output.schema.json"
@@ -1691,17 +1691,17 @@
         "annotations": {
           "read_only": false,
           "destructive": true,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/restore.schema.json",
-        "version": "0.2.2"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/restore.schema.json#/$defs/VersionRestorePayload",
-        "version": "0.2.2"
+        "version": "0.3.0"
       },
       "input_schema": "version.restore.input.schema.json",
       "output_schema": "version.restore.output.schema.json"
@@ -1720,17 +1720,17 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/save.schema.json",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "version.save.input.schema.json",
       "output_schema": "version.save.output.schema.json"

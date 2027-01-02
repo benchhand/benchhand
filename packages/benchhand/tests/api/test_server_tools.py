@@ -186,10 +186,13 @@ def _model(arguments: Callable[[str], dict[str, Any]]) -> Case:
 
 def _approve(session: Session, *, sha256: str | None = None) -> dict[str, Any]:
     written = session.decision()
+    read = session.ok(
+        "record.read", {"path": written["path"]}
+    )  # the server approves a digest its read returned
     return {
         "op_id": new_ulid(),
         "id": written["decision"],
-        "decision_sha256": sha256 or written["decision_sha256"],
+        "decision_sha256": sha256 or read["decision_sha256"],
         "status": "accepted",
         "by": "The owner",
         "channel": "chat",
@@ -291,7 +294,7 @@ CASES: dict[str, Case] = {
     ),
     "record.approve_decision": Case(
         Call(_approve, "ok", payload={"decision": "DR-001", "status": "accepted"}),
-        Call(lambda s: _approve(s, sha256="0" * 64), "refused", ("decision.stale",)),
+        Call(lambda s: _approve(s, sha256="0" * 64), "refused", ("decision.unread",)),
     ),
     # No session here builds a version, so a saved version's release is refused as not built: tests/release
     # (benchhand-core) approves an attached build's release.

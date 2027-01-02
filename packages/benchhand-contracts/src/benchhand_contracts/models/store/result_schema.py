@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..project import decision_schema
+from ..flow import guide_schema
+from ..common import finding_schema
 
 
 class Kind(Enum):
@@ -20,6 +22,27 @@ class Kind(Enum):
 class Direction(Enum):
     resume = "resume"
     abort = "abort"
+
+
+class AdvanceReply(ContractModel):
+    """
+    The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown. A retry of its op_id returns it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[str, Field(alias="from", pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A stage id or rule-list name
+    """
+    stage: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A stage id or rule-list name
+    """
+    conditions: list[guide_schema.GuideCondition]
+    warnings: list[finding_schema.Finding]
 
 
 class UndeterminedReply(ContractModel):
@@ -182,7 +205,7 @@ class PlanReply(ContractModel):
 
 class ResultRecord(ContractModel):
     """
-    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed
+    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed
     """
 
     model_config = ConfigDict(
@@ -203,4 +226,11 @@ class ResultRecord(ContractModel):
     """
     A date-time in UTC to the second, RFC 3339-shaped: an uppercase T and the offset Z
     """
-    reply: PlanReply | DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply
+    reply: (
+        PlanReply
+        | DecisionReply
+        | UndeterminedReply
+        | ExplorationReply
+        | UndeterminedExplorationReply
+        | AdvanceReply
+    )
