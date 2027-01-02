@@ -845,3 +845,8 @@ path = "tests/test_rc_mcp.py"
 disposition = "keep"
 bead = "bhn-bn3w.9.4"
 reason = "new v8 test module: the wheel tests' stdio client fails within its reply wait on a server that never answers, and kills it"
+
+[[module]]
+path = "tests/test_result_cache_contract.py"
+disposition = "keep"
+reason = "new v8 test module: the result cache's key and entry contracts refuse a stale or incomplete sweep, interference or FEA entry, and a reused result carries its reuse marks"
