@@ -159,3 +159,23 @@ def test_a_host_that_lists_no_cpython_at_all_is_not_taken_for_one_that_has_none(
 
     assert failed.value.message.startswith("no supported CPython")
     assert fake_uv.commands() == ["python find"]
+
+
+def test_a_range_that_met_is_not_listed_again_and_one_that_met_none_is(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """Bead bhn-thd1c: a resolution runs before every launch, and each listed every interpreter on the host, so a
+    build of many parts spent most of its time in ``uv python list``. A range that met is listed once per builder; one
+    that met none is listed on every call, so a CPython installed since is seen."""
+    host_with(tmp_path, fake_uv, ("3.13.0",), ())
+    builder = builder_of(tmp_path, fake_uv)
+
+    builder.resolve(asking("==3.13.*", wheels))
+    builder.resolve(asking("==3.13.*", wheels))
+    assert fake_uv.listings() == 2  # the two lists of the first resolution only
+    assert fake_uv.commands() == ["python find", "python find"]
+
+    for _ in range(2):
+        with pytest.raises(EnvironmentBuildFailure):
+            builder.require_supported_python(asking(">=3.15", wheels))
+    assert fake_uv.listings() == 2 + 2 * 2

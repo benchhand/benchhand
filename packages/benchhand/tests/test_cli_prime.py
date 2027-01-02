@@ -91,6 +91,18 @@ def test_prime_parts_shows_a_model_that_imports_by_name_and_says_why_not_a_star(
     assert "import *" not in text
 
 
+def test_prime_s_map_names_a_build_s_own_job_folder_and_not_a_listing(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-y7jka: an agent took ``ls -d .benchhand/tmp/job-*/ | head -1``, the oldest job, for its rebuild and
+    read stale drawings. The map names the folder by the job id ``model.build`` returned."""
+    code, answer = _json(["prime", "--project", str(project)], capsys)
+    assert (code, answer["status"]) == (0, "ok")
+    overview = answer["payload"]["overview"]
+    assert "`.benchhand/tmp/job-<job_id>/`" in overview
+    assert "Never pick the folder from a listing" in overview
+
+
 def test_prime_outside_a_project_gives_the_map_and_no_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

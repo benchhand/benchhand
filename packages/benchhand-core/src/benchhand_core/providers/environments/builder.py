@@ -354,6 +354,11 @@ class EnvironmentBuilder:
         default_factory=dict, repr=False
     )
     _history_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _supported: set[str] = field(default_factory=set, repr=False)
+    """Each ``requires-python`` a CPython uv can select was found to meet. A resolution runs before every launch,
+    and the two ``uv python list`` calls inspect every interpreter on the host (bead bhn-thd1c), so a range that met
+    once isn't listed again: a CPython removed since is for ``uv python find`` to report. A range that met none is
+    listed again each time, so a CPython installed since is seen."""
 
     def sources(self) -> UvSources:
         """The one default index of a lock that names none, as uv's environment and settings name it. Raises
@@ -435,7 +440,8 @@ class EnvironmentBuilder:
     ) -> None:
         """Raise the ``EnvironmentBuildFailure`` of a ``requires-python`` that no CPython of the supported range
         meets, before the caller prepares a lock or builds a wheel for it. It runs ``uv python list`` twice and
-        nothing else. A list that can't be read leaves the question to uv, which fails on the combined range."""
+        nothing else, once for each range that met (``_supported``). A list that can't be read leaves the question to
+        uv, which fails on the combined range."""
         call, envs = self._begin(None, cancel)
         try:
             self._require_supported_python(request, call, envs)
@@ -445,9 +451,13 @@ class EnvironmentBuilder:
     def _require_supported_python(self, request: BuildRequest, call: _Call, envs: Path) -> None:
         if not request.requires_python.strip():
             return  # the supported range itself: what uv can select within it is for uv to say
+        if request.requires_python in self._supported:
+            return
         versions = self._selectable_cpythons(call, envs)
         if versions and not meets_supported(request.requires_python, versions):
             raise _unsupported_python(request)
+        if versions:
+            self._supported.add(request.requires_python)
 
     def _selectable_cpythons(self, call: _Call, envs: Path) -> list[Version]:
         """The CPython versions uv can select: its downloads and the interpreters found on the host. Empty when

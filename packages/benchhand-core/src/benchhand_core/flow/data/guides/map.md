@@ -51,6 +51,10 @@ Each stage guide shows its file shapes, made from the contracts. The parts guide
 
 A part builds on {{default_kernel}} unless its `part.toml` sets `kernel`, or `kernel` in the `[build]` table of `benchhand.toml` sets the default for every part. The kernels are {{kernels}}. A `model.py` imports the kernel its part builds on. A change to either key counts from the next save and build on a benchhand that reloads its settings for each call; on one that doesn't, it counts after the server restarts, so ask the user to restart it when a build still uses the old kernel.
 
+## Build results
+
+A build's files are in `.benchhand/tmp/job-<job_id>/`, where `job_id` is the one that `model.build` returned and its `jobs.result` repeats. Never pick the folder from a listing: `.benchhand/tmp` keeps the folders of older jobs too, and a listing gives the oldest first.
+
 ## The viewer
 
 `serve.start` returns the URL to give the user. The viewer reads saved versions, never the folder. Its Design page shows the record of a saved version, with each exploration round's concepts and sketches side by side. Its 3D view shows a version that has a kept build, so build a saved version with `model.build` for the user to see it in 3D. Save a version with `version.save` when the user wants one or the flow needs one. A save publishes a tag that stays, so ask the user first.
