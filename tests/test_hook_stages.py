@@ -9,6 +9,7 @@ package used hid an unused argument in another)."""
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -131,3 +132,104 @@ def test_the_push_hook_reports_an_unused_argument_that_another_package_names(
     assert done.returncode == 0, done.stderr
     findings = json.loads(report.read_text(encoding="utf-8"))["findings"]["vulture"]
     assert [(f["file"], f["line"]) for f in findings] == [(f"{solver}/src/solver/m.py", 1)]
+
+
+def _hook(hook_id: str) -> dict[str, object]:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    (hook,) = (h for repo in config["repos"] for h in repo["hooks"] if h["id"] == hook_id)
+    return hook
+
+
+def _prose_repo(tmp_path: Path) -> Path:
+    """A repository with the tasks CI and the hook call, and a recording stand-in `uvx` first on PATH."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for name in ("Taskfile.yml", ".taskrc.yml"):
+        shutil.copy(ROOT / name, repo / name)
+    if (ROOT / ".task").is_dir():  # the remote include, so a warm cache needs no network
+        shutil.copytree(ROOT / ".task", repo / ".task")
+    return repo
+
+
+def _run_prose(task: str, repo: Path, env: dict[str, str], *args: str) -> list[str]:
+    """The arguments the stand-in `uvx` got from `task prose`, none when slopvac wasn't called."""
+    recorded = Path(env["UVX_RECORD"])
+    recorded.unlink(missing_ok=True)
+    done = subprocess.run(
+        [task, *args], cwd=repo, env=env, capture_output=True, text=True, check=False
+    )  # no ceiling of its own: the runner's watchdog ends a hang
+    assert done.returncode == 0, done.stderr
+    return recorded.read_text(encoding="utf-8").split() if recorded.exists() else []
+
+
+def test_the_prose_gate_reads_the_added_and_renamed_markdown_in_both_modes(
+    tmp_path: Path, task_env: TaskEnv
+) -> None:
+    """Bead bhn-7mv3k: the prose gate ran only in CI. The pre-commit hook `prose` runs the task CI's gate calls
+    (`task prose -- FETCH_HEAD`) over the Markdown the change adds or changes, the generated CHANGELOG.md left out as
+    CI leaves it out; a file changed but not staged is not read. A file renamed with a small edit is `R` to git,
+    which the filter on added and modified files dropped, so the gate passed without reading it: it counts as
+    added. A stand-in `uvx` records its arguments."""
+    task = _tool("task")
+    assert "prose" in _hooks_at("pre-commit")
+    argv = shlex.split(str(_hook("prose")["entry"]))
+    assert argv[0] == "task"
+    repo = _prose_repo(tmp_path)
+    (repo / "docs").mkdir()
+    (repo / "kept.md").write_text("# Kept\n", encoding="utf-8")
+    (repo / "edited.md").write_text("# Edited\n", encoding="utf-8")
+    body = "".join(f"Line {n} of a page that was written before the move.\n" for n in range(20))
+    (repo / "docs" / "old.md").write_text(body, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, capture_output=True)
+    _commit(repo, "base")
+    subprocess.run(["git", "-C", str(repo), "mv", "docs/old.md", "docs/renamed.md"], check=True)
+    (repo / "docs" / "renamed.md").write_text(body + "One line added in the move.\n", encoding="utf-8")
+    (repo / "docs" / "new.md").write_text("# New\n", encoding="utf-8")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(repo), "add", "docs/new.md", "docs/renamed.md", "CHANGELOG.md"], check=True
+    )
+    (repo / "edited.md").write_text("# Edited, not staged\n", encoding="utf-8")
+    status = subprocess.run(
+        ["git", "-C", str(repo), "diff", "--cached", "--name-status"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert any(line.startswith("R") and line.endswith("docs/renamed.md") for line in status.splitlines()), (
+        f"the case needs git to see the move as a rename: {status}"
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stand_in = bin_dir / "uvx"
+    stand_in.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$UVX_RECORD"\n', encoding="utf-8")
+    stand_in.chmod(0o755)
+    env = task_env()
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    env["UVX_RECORD"] = str(tmp_path / "uvx-args")
+    wanted = ["slopvac", "docs/new.md", "docs/renamed.md"]
+
+    assert _run_prose(task, repo, env, *argv[1:]) == wanted  # the hook's own command: the staged changes
+
+    _commit_staged(repo)
+    assert (
+        _run_prose(task, repo, env, "prose", "--", "HEAD~1") == wanted
+    )  # CI's mode: against the pull request's base
+
+
+def _commit_staged(repo: Path) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "change"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--", "edited.md"], check=True)
+
+
+def test_task_hooks_skips_the_prose_hook_that_reads_an_index_an_all_files_run_leaves_empty() -> None:
+    """`task hooks` runs the pre-commit stage on every file with nothing staged: the staged-only `prose` hook would
+    pass there having read no file, so the task skips it, as it skips `gitleaks`."""
+    taskfile = yaml.safe_load((ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
+    at_commit = next(cmd for cmd in taskfile["tasks"]["hooks"]["cmds"] if "--stage pre-commit" in cmd)
+    (skipped,) = (word for word in shlex.split(at_commit) if word.startswith("SKIP="))
+    assert {"gitleaks", "prose"} <= set(skipped.removeprefix("SKIP=").split(","))

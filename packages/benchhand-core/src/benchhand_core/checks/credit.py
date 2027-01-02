@@ -6,7 +6,8 @@
 
 A build an older benchhand published may hold a ``pass`` the current checks no longer give: a whole-part
 ``fea.strength`` pass, a ``fea.stiffness`` pass with no displacement limit, or a ``mass_target`` pass on the nominal
-solid mass of an FDM part that doesn't print solid. Every consumer that credits a kept build's ``checks.json`` reads
+solid mass of an FDM part that doesn't print solid, or of a part whose pinned record can't be read to tell (bead
+bhn-aal4t). Every consumer that credits a kept build's ``checks.json`` reads
 its rows through :func:`credited_rows`, so ``release.prepare``, the saved preview and the build facts credit the
 same passes. The receipted bytes aren't touched: each withheld row is a copy."""
 

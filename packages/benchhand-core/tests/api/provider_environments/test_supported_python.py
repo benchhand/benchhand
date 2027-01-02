@@ -159,3 +159,31 @@ def test_a_host_that_lists_no_cpython_at_all_is_not_taken_for_one_that_has_none(
 
     assert failed.value.message.startswith("no supported CPython")
     assert fake_uv.commands() == ["python find"]
+
+
+def test_the_resolution_of_a_range_that_met_does_not_list_again_but_each_preflight_does(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """Bead bhn-thd1c: a resolution runs before every launch, and each listed every interpreter on the host. The
+    preflight a caller prepares locks and wheels on lists afresh, so a CPython removed or installed since is seen
+    there; the resolution that follows in a build trusts what the preflight found."""
+    host_with(tmp_path, fake_uv, ("3.13.0",), ())
+    builder = builder_of(tmp_path, fake_uv)
+    declared = asking("==3.13.*", wheels)
+
+    builder.resolve(declared)
+    builder.resolve(declared)
+    assert fake_uv.listings() == 2  # the two lists of the first resolution only
+    assert fake_uv.commands() == ["python find", "python find"]
+
+    host_with(tmp_path, fake_uv, ("3.12.5",), ())  # the one CPython that met is gone
+    with pytest.raises(EnvironmentBuildFailure) as removed:
+        builder.require_supported_python(declared)
+    assert removed.value.message.startswith(f"{UNSUPPORTED}'==3.13.*'")
+    assert fake_uv.listings() == 2 + 2
+
+    host_with(tmp_path, fake_uv, ("3.13.1",), ())  # another is installed
+    builder.require_supported_python(declared)
+    assert fake_uv.listings() == 4 + 2
+    builder.resolve(declared)
+    assert fake_uv.listings() == 6  # a resolution after the preflight lists nothing
