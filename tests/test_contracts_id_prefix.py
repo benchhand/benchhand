@@ -20,6 +20,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from built_once_support import built_once, inputs_digest
 from contracts_gen.generate import generate
 from contracts_gen.go_types import GO_COMMAND
 from contracts_gen.id_prefix import ecma_pattern, read_id_prefix
@@ -124,12 +125,18 @@ GO_TEST = textwrap.dedent(
 )
 
 
-@pytest.fixture(scope="module")
-def moved(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The outputs generated from a copy of ``contracts/`` whose prefix, and whose scope file's schema ids, are
-    ``ALT_PREFIX``. Generation takes the prefix from that copy and nothing else: the version metadata (``x-version``
-    and ``x-history``) is the tree's own, since generation checks only that each contract's history is coherent."""
-    root = tmp_path_factory.mktemp("moved-prefix")
+def _contract_sources() -> list[Path]:
+    """Every file of ``contracts/`` the generation reads, but the installed packages."""
+    found: list[Path] = []
+    for folder, directories, files in os.walk(CONTRACTS):
+        directories[:] = [each for each in directories if each != "node_modules"]
+        found += [Path(folder) / name for name in files]
+    return found
+
+
+def _generate_moved(root: Path) -> None:
+    """Generate into ``root``, from a copy of ``contracts/`` that holds ``ALT_PREFIX``."""
+    root.mkdir()
     contracts = root / "contracts"
     shutil.copytree(CONTRACTS, contracts, ignore=shutil.ignore_patterns("node_modules"))
     (contracts / "node_modules").symlink_to(CONTRACTS / "node_modules")
@@ -139,9 +146,20 @@ def moved(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
     scopes = contracts / "cel" / "scopes.yaml"
     scopes.write_text(scopes.read_text(encoding="utf-8").replace(old, ALT_PREFIX), encoding="utf-8")
-    out = root / "out"
-    generate(out, contracts)
-    return out
+    generate(root / "out", contracts)
+
+
+@pytest.fixture(scope="module")
+def moved(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The outputs generated from a copy of ``contracts/`` whose prefix, and whose scope file's schema ids, are
+    ``ALT_PREFIX``. Generation takes the prefix from that copy and nothing else: the version metadata (``x-version``
+    and ``x-history``) is the tree's own, since generation checks only that each contract's history is coherent.
+
+    Built once per run, not once per xdist worker: the tests of this module land on different workers, and each
+    worker's own generation (the TypeSpec compile, datamodel-codegen, the tool registry) took about 90 s when four
+    of them shared a four-core runner, past the 120 s limit. The outputs are read-only; the tests only read them."""
+    digest = inputs_digest(CONTRACTS, _contract_sources())
+    return built_once(tmp_path_factory, f"moved-prefix-{digest}", _generate_moved) / "out"
 
 
 @needs_tsp
