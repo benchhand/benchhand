@@ -86,12 +86,15 @@ def test_each_manifest_loads_as_a_kernel_provider_with_three_hooks_its_pins_and_
 ) -> None:
     manifest = load_manifest(MANIFESTS / file)
     assert manifest.name == file.removesuffix(".toml")
-    assert [kind.value for kind in manifest.kinds] == ["kernel"]
+    assert [kind.value for kind in manifest.kinds] == ["kernel", "cli"]
     assert [(hook.kind.value, hook.id) for hook in manifest.hooks] == [
         ("kernel", "build"),
         ("kernel", "export"),
         ("kernel", "inspect"),
+        ("cli", "run"),
     ]
+    assert manifest.cli is not None
+    assert [entry.name for entry in manifest.cli] == ["probe"]
     assert manifest.resident is False
     assert "resident" not in tomllib.loads((MANIFESTS / file).read_text(encoding="utf-8"))
     environment = manifest.environment

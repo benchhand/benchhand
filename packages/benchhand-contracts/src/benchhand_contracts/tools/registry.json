@@ -1011,6 +1011,34 @@
     },
     {
       "descriptor": {
+        "name": "provider.list",
+        "title": "List the providers",
+        "description": "Lists the providers the project selects, or with all every provider found, each with its state, missing or unknown, and its subcommands, and whether they are mounted. The state is what can be read without running a program: missing needs a prerequisite that isn't there, and unknown says why nothing showed more. It starts no provider, runs no program, builds nothing and changes no record file, sealed output, release or flow state. `benchhand <provider> probe` starts the provider and checks it",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "cli_command": "benchhand providers",
+        "phase": 4,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/provider/listing.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/provider/listing.schema.json#/$defs/ProviderListing",
+        "version": "0.1.0"
+      },
+      "input_schema": "provider.list.input.schema.json",
+      "output_schema": "provider.list.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "record.approve_decision",
         "title": "Record the user's approval of a decision",
         "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",

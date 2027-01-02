@@ -6,6 +6,7 @@
 
 import typer
 
+from benchhand.cli.completion import completion
 from benchhand.cli.config import config
 from benchhand.cli.debug import debug
 from benchhand.cli.doctor import doctor
@@ -15,6 +16,7 @@ from benchhand.cli.init import init
 from benchhand.cli.install import install
 from benchhand.cli.mcp import mcp
 from benchhand.cli.prime import prime
+from benchhand.cli.providers import providers
 from benchhand.cli.recovered import recovered
 from benchhand.cli.replay import replay
 from benchhand.cli.rules import rules
@@ -37,6 +39,9 @@ CORE_COMMANDS = frozenset(
         # FR-001: the diagnosis and the settings
         "doctor",
         "setup",
+        # beads bhn-sdf1k, bhn-z2pxg: the list of the providers and the shell completion scripts
+        "providers",
+        "completion",
         # design-v8.7 §9: the sweep of the project's local store, `benchhand gc`
         "gc",
         # bead bhn-hiwen: the creation of a project from the CLI, as project.open with init
@@ -95,3 +100,5 @@ app.command("serve")(serve)
 app.command("install")(install)
 app.command("replay")(replay)
 app.command("prime")(prime)
+app.command("providers")(providers)
+app.command("completion")(completion)

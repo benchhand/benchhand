@@ -65,6 +65,7 @@ from .drawing.fits import FIT_DIAMETER
 from .drawing.intent import MULTI_SHEET
 from .export import serve_export
 from .inspection import OPERATIONS, serve_inspect
+from .probe import probe
 
 INTEGER_PARAMETERS = "integer-parameters"
 STEP_IMPORT = "step-import"
@@ -92,6 +93,8 @@ no size dimension gives, followed by its fit (schema 2.30.0), only when the host
 honours a view's ``sheet`` and ``multi_sheet = true`` and replies with every sheet (schema 2.37.0), only when the host
 offers it."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
+PROBE = "probe"
+"""The name of the ``cli`` entry both manifests declare."""
 """Each kernel and the distribution whose installed metadata names it and its version."""
 
 
@@ -241,4 +244,5 @@ def make_provider(kernel: KernelIdentity) -> Provider:
     for hook in HOOKS:
         kind, _, hook_id = hook.method.partition("/")
         provider.hook(kind, hook_id)(_handler(kernel, hook))
+    provider.cli(PROBE)(probe(kernel, provider_name(kernel)))
     return provider

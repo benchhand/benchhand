@@ -88,6 +88,7 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
         {"kind": "kernel", "id": "build"},
         {"kind": "kernel", "id": "export"},
         {"kind": "kernel", "id": "inspect"},
+        {"kind": "cli", "id": "run"},
     ]
     assert result["runtime"] == {"name": kernel, "version": version, "addons": []}
     assert result["needs"] == {"freecad": False, "chromium": False, "network": False}

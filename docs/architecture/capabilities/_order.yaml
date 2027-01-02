@@ -122,6 +122,8 @@ cli:
 - recovered list
 - recovered clear
 - gc
+- providers
+- completion
 - replay
 - policy get
 - policy set
@@ -131,6 +133,11 @@ cli:
 - <provider> <admin-cmd>
 - freecad probe
 - solver-calculix probe
+- dynamics-mujoco probe
+- sheet-flatmat probe
+- topopt-scikit probe
+- kernel-build123d probe
+- kernel-cadquery probe
 - inspect
 - measure
 - parts list

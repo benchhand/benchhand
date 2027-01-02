@@ -514,3 +514,39 @@ def test_guard_import_check_catches_freecad_and_job_main(source: str, found: lis
 
 def test_guard_imports_neither_freecad_nor_job_main() -> None:
     assert forbidden_imports(GUARD.read_text()) == []
+
+
+def guarded_exit(tmp_path: Path, environ: dict[str, str]) -> None:
+    """Run the watchdog on a program that exits 3 on its own, in ``tmp_path``, and wait for the watchdog's end."""
+    read_fd, write_fd = os.pipe()
+    try:
+        guard = subprocess.Popen(
+            [sys.executable, "-I", str(GUARD), str(read_fd), sys.executable, "-c", "import sys; sys.exit(3)"],
+            pass_fds=(read_fd,),
+            start_new_session=True,
+            cwd=tmp_path,
+            env=environ,
+        )
+        os.close(read_fd)
+        guard.wait(timeout=WAIT + job_guard.GRACE_SECONDS)
+    finally:
+        os.close(write_fd)
+
+
+def test_a_program_that_exits_on_its_own_leaves_its_status_in_the_file_the_runner_names(
+    tmp_path: Path,
+) -> None:
+    """The watchdog's own end is SIGKILL, so the status of a ``freecadcmd`` that exited by itself is written where
+    ``EXIT_STATUS_VARIABLE`` says, whole, for the probe that needs a clean exit (PR #1816 review r1)."""
+    target = tmp_path / "status"
+    guarded_exit(tmp_path, {**os.environ, job_guard.EXIT_STATUS_VARIABLE: str(target)})
+
+    assert target.read_text(encoding="ascii") == "3"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["status"]  # no partial file is left
+
+
+def test_with_no_file_named_the_watchdog_writes_nothing(tmp_path: Path) -> None:
+    environ = {key: value for key, value in os.environ.items() if key != job_guard.EXIT_STATUS_VARIABLE}
+    guarded_exit(tmp_path, environ)
+
+    assert list(tmp_path.iterdir()) == []

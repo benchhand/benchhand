@@ -29,6 +29,12 @@ its own group, and a process can't leave the group it leads, so that last signal
 ``SIGKILL`` and the provider reaps it. A stop is therefore never a quiet exit; only an exit before ``program`` runs
 has a status of its own.
 
+When ``program`` exits on its own, before the group is ended, and ``EXIT_STATUS_VARIABLE`` names a file, the watchdog
+first writes its exit status there, as decimal text: the status itself is lost with the watchdog's own ``SIGKILL``,
+and a caller such as the probe, which needs a clean exit, reads it there. The runner names a file in the job's scratch
+folder; with no name, nothing is written. It writes to a temporary name beside it and renames it, so a reader sees the
+whole status or none. A job ended by the provider or a signal to the watchdog leaves no file.
+
 Exit status: ``EXIT_START_FAILED`` with the reason on standard error when ``program`` can't be started;
 ``EXIT_USAGE`` for wrong arguments; ``0`` when the pipe was already at end-of-file before ``program`` started, so
 nothing was started.
@@ -46,6 +52,8 @@ from collections.abc import Sequence
 
 GRACE_SECONDS = 2.0
 """How long the group's processes have to end after ``SIGTERM`` before the group gets ``SIGKILL``."""
+EXIT_STATUS_VARIABLE = "BENCHHAND_FREECAD_JOB_EXIT_STATUS"
+"""The variable that names the file the watchdog writes the exit status of a ``program`` that exited on its own to."""
 EXIT_USAGE = 2
 EXIT_START_FAILED = 127
 EXIT_NOT_KILLED = 1
@@ -82,7 +90,22 @@ def main(argv: Sequence[str]) -> int:
     except (OSError, ValueError) as error:
         return _start_failed(command[0], error)
     _wait(pipe_fd, wake, child)
+    target = os.environ.get(EXIT_STATUS_VARIABLE)
+    if child.returncode is not None and target:
+        _record_exit(target, child.returncode)
     return _end_group(child)
+
+
+def _record_exit(target: str, code: int) -> None:
+    """Write ``code`` to ``target``, whole or not at all. A folder that can't be written leaves no file, which a
+    reader takes for no clean exit."""
+    partial = f"{target}.partial"
+    try:
+        with open(partial, "w", encoding="ascii") as handle:
+            handle.write(str(code))
+        os.replace(partial, target)
+    except OSError:
+        pass
 
 
 def _lead_session() -> None:

@@ -353,6 +353,15 @@ jobs:
           fi
           "$chrome" --version
           echo "PUPPETEER_EXECUTABLE_PATH=$chrome" >> "$GITHUB_ENV"
+      # The completion tests load each script in its own shell, and in CI a missing shell fails them, not skips them.
+      - name: zsh and fish for the completion tests
+        run: |
+          if ! command -v zsh > /dev/null || ! command -v fish > /dev/null; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends zsh fish
+          fi
+          zsh --version
+          fish --version
       - run: pnpm install --frozen-lockfile
         working-directory: ui
       - name: Contract tools pinned in contracts/package.json
@@ -596,6 +605,7 @@ jobs:
               providers/kernel/tests/kernel/test_drawing_incline.py
               providers/kernel/tests/kernel/test_drawing_linear.py
               providers/kernel/tests/kernel/test_drawing_sheets.py
+              providers/kernel/tests/kernel/test_kernel_probe.py
               providers/kernel/tests/kernel/test_step_faces.py
               providers/kernel/tests/kernel/test_step_faces_ribbed.py
           - leg: kernel-build123d-2

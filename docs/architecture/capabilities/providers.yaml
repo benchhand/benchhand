@@ -418,24 +418,88 @@ cli:
       no MCP tool (spec 010 FR-053; spec 011 FR-007).
   - name: freecad probe
     capability: freecad-runtime
-    status: planned
+    status: built
+    evidence:
+      - providers/freecad/src/benchhand_cad_app_freecad/probe.py#probe
     phase: 4
     access: read
     role: provider
     source:
-      kind: plan
-      ref: docs/design-plan.md#7-cli-d1
+      kind: code
+      ref: providers/freecad/src/benchhand_cad_app_freecad/probe.py#probe
+    note: Runs one FreeCAD job in the provider's environment and reports the version, the Python, the modules the document export imports and a document round trip (bead bhn-3ed7c).
   - name: solver-calculix probe
     capability: fea-analysis
-    status: planned
+    status: built
+    evidence:
+      - providers/solver-calculix/src/benchhand_solver_calculix/provider.py#probe
     phase: 4
     access: read
     role: provider
     source:
       kind: code
       ref: providers/solver-calculix/src/benchhand_solver_calculix/provider.py#probe
-    note: The solver provider's `read` entry, which reports the gmsh and
-      ccx it finds; mounted on a v8 project since M5.7 slice (f2).
+    note: The solver provider's `read` entry, which reports the gmsh and ccx it finds as needs with their versions and places; mounted on a v8 project since M5.7 slice (f2).
+  - name: dynamics-mujoco probe
+    capability: motion-analysis
+    status: built
+    evidence:
+      - providers/dynamics-mujoco/src/benchhand_dynamics_mujoco/probe.py#probe
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: code
+      ref: providers/dynamics-mujoco/src/benchhand_dynamics_mujoco/probe.py#probe
+    note: Checks that MuJoCo imports, in its version, and steps a model (bead bhn-sdf1k).
+  - name: sheet-flatmat probe
+    capability: sheet-metal-unfold
+    status: built
+    evidence:
+      - providers/flatmat/src/benchhand_flatmat/probe.py#probe
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: code
+      ref: providers/flatmat/src/benchhand_flatmat/probe.py#probe
+    note: Checks flatmat, ezdxf and shapely, and that flatmat writes a flat pattern as a DXF that reads back (bead bhn-sdf1k).
+  - name: topopt-scikit probe
+    capability: fea-analysis
+    status: built
+    evidence:
+      - providers/topopt-scikit/src/benchhand_topopt_scikit/probe.py#probe
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: code
+      ref: providers/topopt-scikit/src/benchhand_topopt_scikit/probe.py#probe
+    note: Checks scikit-topt and its libraries, and that the provider loads the optimiser (bead bhn-sdf1k).
+  - name: kernel-build123d probe
+    capability: model-build
+    status: built
+    evidence:
+      - providers/kernel/src/benchhand_kernel/probe.py#probe
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: code
+      ref: providers/kernel/src/benchhand_kernel/probe.py#probe
+    note: Checks build123d, OCP and what the collision, kinematics and print readback need, and that a box builds, exports as STEP and reads back (bead bhn-sdf1k).
+  - name: kernel-cadquery probe
+    capability: model-build
+    status: built
+    evidence:
+      - providers/kernel/src/benchhand_kernel/probe.py#probe
+    phase: 4
+    access: read
+    role: provider
+    source:
+      kind: code
+      ref: providers/kernel/src/benchhand_kernel/probe.py#probe
+    note: Checks CadQuery and OCP, and that a box builds, exports as STEP and reads back (bead bhn-sdf1k).
 
 prototype_commands:
   - command: clean_envs.py

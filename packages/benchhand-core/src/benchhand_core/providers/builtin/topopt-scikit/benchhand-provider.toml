@@ -10,7 +10,7 @@
 name = "topopt-scikit"
 version = "1.0.0"
 summary = "Optimises a design space's density field with scikit-topt 0.3.15, a suggestion and never a check."
-kinds = ["solver"]
+kinds = ["solver", "cli"]
 command = ["python", "-m", "benchhand_topopt_scikit"]
 
 [protocol]
@@ -20,6 +20,10 @@ max = 1
 [[hooks]]
 kind = "solver"
 id = "density"
+
+[[hooks]]
+kind = "cli"
+id = "run"
 
 [environment]
 kind = "uv"
@@ -34,3 +38,8 @@ sha256 = "7fb756e2cd6e1bfdea59d76b2435634583f1b7d992f639bef275e0ce77f74056"
 freecad = false
 chromium = false
 network = false
+
+[[cli]]
+name = "probe"
+summary = "Check scikit-topt and its libraries, and that the provider loads the optimiser."
+access = "read"

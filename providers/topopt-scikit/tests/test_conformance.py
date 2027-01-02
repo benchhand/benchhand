@@ -20,11 +20,16 @@ from lock import LOCK, exported_lock
 
 FIELD = "${outDir}/topopt/density.vtu"
 INPUTS = {
+    "cli/run": {
+        "call": {"command": "probe", "args": []},
+        "expect": {"coverage": "pass"},
+        "outside": {"command": "probe", "args": ["--words"]},
+    },
     "solver/density": {
         "call": cantilever_input(maxIterations=3, field=FIELD),
         "outside": cantilever_input(maxIterations=3, field=FIELD),
         "slow": cantilever_input(volumeFraction=0.3, filterRadiusMm=6.0, maxIterations=200, field=FIELD),
-    }
+    },
 }
 
 APPLICABLE_CASES = [
@@ -63,7 +68,8 @@ def test_the_provider_passes_every_case_of_the_kit() -> None:
 
 def test_the_manifest_declares_solver_density_with_a_uv_environment_and_a_lock() -> None:
     manifest = load_manifest(MANIFEST)
-    assert manifest["hooks"] == [{"kind": "solver", "id": "density"}]
+    assert manifest["hooks"] == [{"kind": "solver", "id": "density"}, {"kind": "cli", "id": "run"}]
+    assert [entry["name"] for entry in manifest["cli"]] == ["probe"]
     assert manifest["environment"]["kind"] == "uv"
     assert manifest["environment"]["lock"]["path"] == "requirements.txt"
 

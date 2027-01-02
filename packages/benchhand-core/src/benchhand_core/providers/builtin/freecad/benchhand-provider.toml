@@ -49,4 +49,4 @@ network = false
 
 [[cli]]
 name = "probe"
-summary = "Check the FreeCAD in use: its version, its Python and its modules."
+summary = "Check the FreeCAD in use: its version, its Python, the modules the document export imports and a document round trip."

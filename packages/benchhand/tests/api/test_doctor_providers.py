@@ -99,8 +99,8 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
             {
                 "version": "0.0.0",
                 "source": "entry-point",
-                "kinds": "kernel",
-                "hooks": "kernel/build, kernel/export, kernel/inspect",
+                "kinds": "kernel, cli",
+                "hooks": "kernel/build, kernel/export, kernel/inspect, cli/run",
                 "needs": "none",
             },
         )
@@ -123,8 +123,8 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     assert _facts(sheet) == {
         "version": "1.1.0",
         "source": "builtin",
-        "kinds": "cad-app",
-        "hooks": "cad-app/unfold",
+        "kinds": "cad-app, cli",
+        "hooks": "cad-app/unfold, cli/run",
         "needs": "none",
     }
 
