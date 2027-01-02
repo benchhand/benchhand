@@ -447,6 +447,10 @@ ocpsvg==0.7.0 \
     --hash=sha256:a476bb48b6b2e2d9f1f3a6356fde579373d681618b39a6ad9c99a808a0113997 \
     --hash=sha256:e8a03495e873943398df61e1cd02bd0d6f0f206665a2c9f86430b75bd2ecc152
     # via build123d
+opentelemetry-api==1.46.2 \
+    --hash=sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16 \
+    --hash=sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e
+    # via benchhand-core
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
     --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
@@ -745,6 +749,7 @@ typing-extensions==4.16.0 \
     #   bd-warehouse
     #   build123d
     #   ezdxf
+    #   opentelemetry-api
     #   pydantic
     #   pydantic-core
     #   referencing
