@@ -37,3 +37,4 @@
 [build_stages]
 sweep = "no build on main reports it yet: articulated's joint sweep runs inside its checks stage"
 interference = "no build on main reports it yet: articulated's interference pairs run inside its checks stage"
+request_wait = "a sub-stage a request reports only when it waits for a busy provider slot (#1913); whether any corpus build waits depends on timing, so no project can list it as a must-report stage"
