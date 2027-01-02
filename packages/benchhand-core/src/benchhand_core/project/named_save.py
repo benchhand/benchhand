@@ -238,6 +238,7 @@ from benchhand_core.storage.lock import StorageBusyError, hold_store_lock, hold_
 
 __all__ = [
     "BRANCH_SKIPPED",
+    "Checked",
     "CHECKOUT_CHANGED",
     "CHECKS_FAILED",
     "CHECKS_FILE",
@@ -259,6 +260,7 @@ __all__ = [
     "SaveRequest",
     "SaveStopped",
     "Saved",
+    "check_version",
     "save_version",
 ]
 
@@ -276,6 +278,9 @@ TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
 LOCK_LEFT = "save.lock_left"
 TOO_LARGE = "save.too_large"
 RESULT_EXPIRED = "save.result_expired"
+DRY_CAPTURES = 2
+"""How many times a dry run captures the checkout before a change under it declines the run: the first, and one
+retry."""
 RESULT_STALE = "save.result_stale"
 PENDING_ELSEWHERE = "save.pending_elsewhere"
 SAVED_ELSEWHERE = "save.saved_elsewhere"
@@ -331,6 +336,19 @@ class SaveStopped:
     findings: tuple[Finding, ...] = ()
     published: bool = False
     draft: pygit2.Oid | None = None
+
+
+@dataclass(frozen=True)
+class Checked:
+    """A dry run of a save (:func:`check_version`, bead bhn-ylhmg): the version and tag a save would take now, or
+    None when the suggestion refuses (its finding is among ``findings``), the suggestion, the save checks, and the
+    findings the save's reply would carry. No version was made."""
+
+    version: str | None
+    tag: str | None
+    suggestion: Suggestion | None
+    checks: tuple[CheckResult, ...]
+    findings: tuple[Finding, ...]
 
 
 class _Refused(Exception):
@@ -417,6 +435,32 @@ def save_version(opened: Opened, request: SaveRequest) -> Saved | SaveStopped:
     """Save the project ``opened`` as a named version, tag only. A store lock held past its wait raises
     ``StorageBusyError``; a message that is empty, or an ``op_id`` that is no ULID, raises ``ValueError``, the
     caller's bug. A message past :data:`MESSAGE_CAP_BYTES` is ``save.too_large``, before any lock."""
+    site = _request_site(opened, request)
+    if isinstance(site, SaveStopped):
+        return site
+    library = _library(request.library)
+    with hold_store_lock(site.store.common_dir, opened.project_id):
+        return _Save(site, opened, request, library).run()
+
+
+def check_version(opened: Opened, request: SaveRequest) -> Checked | SaveStopped:
+    """Run what a save of the project ``opened`` runs up to its naming, and stop there (bead bhn-ylhmg): the capture,
+    the parse with its record findings, the machines, the save checks and the suggestion. It takes the store lock
+    to read, and neither ``HEAD.lock`` nor the admission's settlement: it writes no ref, tag, draft, record or
+    stored reply, so the ``op_id`` stays free and no version number is used. The capture's blobs may stay as loose
+    objects, which git collects. A refusal a save would give, before its checks or from them, as
+    ``save.checks_failed`` with the failed checks' error findings, is a ``SaveStopped`` with ``published`` false, so
+    a dry run never names a version a save would refuse. The request's rules are the save's."""
+    site = _request_site(opened, request)
+    if isinstance(site, SaveStopped):
+        return site
+    with hold_store_lock(site.store.common_dir, opened.project_id):
+        return _Save(site, opened, request, _library(request.library)).dry()
+
+
+def _request_site(opened: Opened, request: SaveRequest) -> PlanSite | SaveStopped:
+    """The site of a save of ``opened``, once ``request`` is one: an empty message or an ``op_id`` that is no ULID
+    raises ``ValueError``, the caller's bug, and a message past :data:`MESSAGE_CAP_BYTES` is ``save.too_large``."""
     if not request.message.strip():
         raise ValueError("a named save needs a message")
     if not is_ulid(request.op_id):
@@ -425,11 +469,7 @@ def save_version(opened: Opened, request: SaveRequest) -> Saved | SaveStopped:
     if size > MESSAGE_CAP_BYTES:
         return SaveStopped(_too_large("message", size, MESSAGE_CAP_BYTES))
     site = handle_site(opened)
-    if isinstance(site, Finding):
-        return SaveStopped(site)
-    library = _library(request.library)
-    with hold_store_lock(site.store.common_dir, opened.project_id):
-        return _Save(site, opened, request, library).run()
+    return SaveStopped(site) if isinstance(site, Finding) else site
 
 
 class _Save:
@@ -479,6 +519,73 @@ class _Save:
         except OSError as failed:  # the take unlinked any lock it linked
             return SaveStopped(_write_failed(failed, before=True), self.settled)
         return self._locked(saved)
+
+    def dry(self) -> Checked | SaveStopped:
+        """Steps 2, 3 and 5 of a save, read only, up to the name it would take (:func:`check_version`)."""
+        changed = recheck_site(self.store, self.opened)
+        if changed is not None:
+            return SaveStopped(changed)
+        saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
+        try:
+            head, captured = self._dry_capture()
+            source = _Source(self.repo, captured, self.prefix)
+            if (linked := linked_project_file(source.links)) is not None:
+                raise _Refused(linked)
+            derived = self._derive(head, captured, source, draft=False)
+            return self._dry_named(saved, derived, source)
+        except _Refused as refused:
+            return SaveStopped(refused.finding, tuple(self.findings))
+
+    def _dry_capture(self) -> tuple[pygit2.Commit | None, Captured]:
+        """Step 2's capture without ``HEAD.lock``, whose pin still holds once it is read: a git command that changed
+        ``HEAD``, the index or its lock meanwhile could give a mix of two checkouts, so the capture is taken again
+        once, and a second change is ``save.checkout_changed`` (PR #1818 review r1)."""
+        for _ in range(DRY_CAPTURES):
+            pin = self._pin()
+            crossed("capture.started")
+            head = self._head()
+            captured = self._capture(head, pin)
+            try:
+                if self._pin() == pin:
+                    return head, captured
+            except _Refused:  # an index.lock taken meanwhile: the capture may be a mix
+                continue
+        message = (
+            "a git command changed the checkout while the dry run read it, twice, so nothing is judged; run it again "
+            "once the command ends"
+        )
+        raise _Refused(error(CHECKOUT_CHANGED, PROJECT, message))
+
+    def _dry_named(self, saved: SavedVersions, derived: DerivedVersion, source: _Source) -> Checked:
+        """Step 5 without its objects: the checks always, then the name the suggestion gives, when it gives one."""
+        portable = not_portable(source) or path_too_long(source)
+        if portable is not None:
+            raise _Refused(portable)
+        settings = self._settings(derived, saved)
+        versions = project_versions(self.repo, settings.prefix, self.site.project_id, self.site.project_path)
+        if versions.foreign:
+            raise _Refused(_foreign(versions.foreign[0], settings.prefix, self.site.project_id))
+        previous = self._previous(versions)
+        machines, machine_findings, checks = self._judged(source)
+        found = [*self.findings, *machine_findings]
+        refusal = _checks_refusal(checks)
+        if refusal is not None:
+            return Checked(None, None, None, checks, (refusal, *found))
+        suggestion = suggest(derived, snapshot_hashes(machines), None if previous is None else previous[0])
+        if isinstance(suggestion, Finding):
+            return Checked(None, None, None, checks, (suggestion, *found))
+        version = self._chosen(suggestion)
+        revision = _revision_unfit(version, derived)
+        if revision is not None:
+            raise _Refused(revision)
+        tag = f"{settings.prefix}{version}"
+        self._free(tag, version, frozenset(each.name for each in (*saved.tags, *versions.own)))
+        # what a save refuses after its naming, so the dry run names no version it won't make
+        failed = _checks_failed(checks, draft=False)
+        if failed is not None:
+            self.findings.extend(failed[1])
+            raise _Refused(failed[0])
+        return Checked(version, tag, suggestion, checks, (*found, *suggestion.notes))
 
     def _stopped(self, finding: Finding) -> SaveStopped:
         """A refusal before step 1: ``published`` says whether this ``op_id``'s save shows it published the tag
@@ -739,9 +846,12 @@ class _Save:
         source = {path: file for path, file in captured.files.items() if path != ignore}
         return draft_captured(self.store, self.site.state, head, Captured(source, captured.findings)).draft
 
-    def _derive(self, head: pygit2.Commit | None, captured: Captured, source: _Source) -> DerivedVersion:
+    def _derive(
+        self, head: pygit2.Commit | None, captured: Captured, source: _Source, *, draft: bool = True
+    ) -> DerivedVersion:
         """Step 3's parse. The project files a loader reads are held together while they load, so their bytes, from
-        their blobs' headers, are within :data:`PROJECT_FILES_CAP` before any is read."""
+        their blobs' headers, are within :data:`PROJECT_FILES_CAP` before any is read. A refusal takes a draft of
+        the capture unless ``draft`` is false, as for a dry run."""
         total = sum(
             object_header(self.repo, source.blobs[path])[1] for path in source if is_project_file(path)
         )
@@ -749,9 +859,9 @@ class _Save:
             raise _Refused(_too_large("project files", total, PROJECT_FILES_CAP))
         derived = derive_version(source, source.links)
         if isinstance(derived, Unrepresentable):
-            draft = self._draft(head, captured)
+            taken = self._draft(head, captured) if draft else None
             self.findings.extend(derived.findings[1:])
-            raise _Refused(derived.findings[0], draft=draft)
+            raise _Refused(derived.findings[0], draft=taken)
         self.findings.extend(derived.findings)
         return derived
 
@@ -1230,11 +1340,13 @@ def _through_link(source: _Source, path: str) -> bool:
     return any("/".join(parts[:depth]) in source.links for depth in range(1, len(parts) + 1))
 
 
-def _checks_failed(checks: tuple[CheckResult, ...]) -> tuple[Finding, list[Finding]] | None:
+def _checks_failed(
+    checks: tuple[CheckResult, ...], *, draft: bool = True
+) -> tuple[Finding, list[Finding]] | None:
     """``save.checks_failed`` and the error findings of the save checks that failed, at most :data:`MOST_LIFTED` of
     them, or None when no check failed (bead bhn-v9chz). A failed check is a fact the version would carry to its
     builds and its release, so the save makes none: the refusal names each failure at the top of the reply, where
-    the guidance reads it, and the capture is kept as a draft."""
+    the guidance reads it, and the capture is kept as a draft, which a dry run (``draft`` false) never makes."""
     failed = [check for check in checks if check.status is CheckResultStatus.fail]
     if not failed:
         return None
@@ -1245,10 +1357,8 @@ def _checks_failed(checks: tuple[CheckResult, ...]) -> tuple[Finding, list[Findi
             if isinstance(each, dict) and each.get("severity") == Severity.error.value:
                 lifted.append(Finding.model_validate({k: v for k, v in each.items() if k != "status"}))
     names = ", ".join(dict.fromkeys(check.check for check in failed))
-    message = (
-        f"the save checks {names} failed with {len(lifted) or len(failed)} error(s), so no version was made; "
-        "the capture is kept as a draft"
-    )
+    kept = "the capture is kept as a draft" if draft else "the dry run keeps no draft"
+    message = f"the save checks {names} failed with {len(lifted) or len(failed)} error(s), so no version was made; {kept}"
     action = "Fix what each error finding names, then call version.save again with a new op_id."
     refusal = error(CHECKS_FAILED, PROJECT, message, subject=PROJECT, action=action)
     return refusal, lifted[:MOST_LIFTED]

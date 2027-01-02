@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.save.output.schema.json",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.10.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -2032,11 +2032,94 @@
         }
       }
     },
+    "version.save.VersionSaveChecked": {
+      "description": "A dry run of a save whose checks don't refuse it: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made. A dry run whose save check fails is the save's save.checks_failed error instead",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dry_run",
+        "version",
+        "tag",
+        "checks",
+        "suggestion",
+        "published"
+      ],
+      "properties": {
+        "dry_run": {
+          "description": "The call was a dry run: no version was made",
+          "const": true
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/store.manifest.ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/store.pending-save.TagName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/process.check-result"
+          }
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/store.pending-save.SaveSuggestion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published": {
+          "description": "No tag was published: always false for a dry run",
+          "const": false
+        }
+      },
+      "examples": [
+        {
+          "dry_run": true,
+          "version": "0.1.1",
+          "tag": "v0.1.1",
+          "checks": [],
+          "suggestion": {
+            "previous": "0.1.0",
+            "suggested": "0.1.1",
+            "bump": "patch",
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0004/knuckle_r"
+              }
+            ]
+          },
+          "published": false
+        }
+      ]
+    },
     "version.save.VersionSavePayload": {
-      "description": "What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published",
+      "description": "What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, VersionSaveChecked on the ok of a dry run, and VersionSaveStopped on error, which says whether the version's tag is published",
       "anyOf": [
         {
           "$ref": "#/$defs/version.save.VersionSaved"
+        },
+        {
+          "$ref": "#/$defs/version.save.VersionSaveChecked"
         },
         {
           "$ref": "#/$defs/version.save.VersionSaveStopped"

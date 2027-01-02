@@ -26,6 +26,11 @@ from typing import Any
 
 import pytest
 from api.kernel_support import mesh_bytes
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
 from benchhand_core.kernel import build_job, plate_stage
 from benchhand_core.kernel.attach import ATTACHED, FAILED
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
@@ -230,9 +235,10 @@ def test_a_plate_removed_before_the_measurement_is_output_missing_and_the_build_
         "output.missing",
         [PLATE[0]],
     )
-    for pn in FDM:
+    for pn in FDM:  # the plate isn't delivered, so its copies aren't printed (bhn-tbmso)
         readback = found[("fdm.print_readback", pn)]
-        assert (readback["status"], readback["reason"]) == ("unknown", "readback.missing")
+        assert readback["status"] == "fail", readback
+        assert f"hold 0 of the 1 copies of {pn}" in readback["message"]
     assert _attached(project, done).outcome == FAILED
 
 
@@ -449,3 +455,67 @@ def test_a_plate_removed_after_checks_json_withdraws_its_parts_readback_and_is_o
     returned = {(each.check, each.subject): each for each in done.checks}
     for pn in sorted(set(FDM) - failing):
         assert (returned[("fdm.print_readback", pn)].report or {})["plate"]["files"] == {}
+
+
+def test_a_part_with_copies_on_two_plates_passes_only_when_both_read_back_as_passes_and_both_are_delivered() -> (
+    None
+):
+    """bhn-tbmso: a part the BOM counts twice can span two plates, and each plate's readback reaches its result; the
+    copies count only on plates delivered, verified and with both files published, and still held."""
+    own = CheckResult(
+        milestone=CheckResultMilestone.build,
+        check="fdm.print_readback",
+        subject="P-1",
+        status=CheckResultStatus.pass_,
+        message="the print files read back as asked for",
+    )
+    passing = {"status": "pass", "failures": []}
+    failing = {"status": "fail", "failures": [{"field": "plate.overlap", "pn": "P-1", "message": "overlaps"}]}
+    files = {"3mf": "a" * 64, "step": "b" * 64}
+    run = plate_stage.PlateRun(
+        ran=True,
+        plate_of={"P-1": ("mk4-1", "mk4-2")},
+        copies={"mk4-1": {"P-1": 1}, "mk4-2": {"P-1": 1}},
+        wanted={"P-1": 2},
+        files={"mk4-1": files, "mk4-2": files},
+    )
+
+    def status(present: set[str] | None = None) -> list[CheckResultStatus]:
+        return [each.status for each in plate_stage.folded([own], run, present)]
+
+    run.readback = {"mk4-1": passing, "mk4-2": passing}
+    assert status() == [CheckResultStatus.pass_]
+    run.readback = {"mk4-1": passing, "mk4-2": failing}
+    assert status() == [CheckResultStatus.fail]
+    run.readback = {"mk4-1": passing}  # the second plate's reply never came back
+    (short,) = plate_stage.folded([own], run)
+    assert short.status is CheckResultStatus.fail
+    assert "hold 1 of the 2 copies of P-1" in (short.message or "")
+    run.readback, run.files = (
+        {"mk4-1": passing, "mk4-2": passing},
+        {"mk4-1": files, "mk4-2": {"3mf": "a" * 64}},
+    )
+    assert status() == [CheckResultStatus.fail]  # the second plate's STEP wasn't published
+    run.files = {"mk4-1": files, "mk4-2": files}
+    assert status({"print/plates/mk4-1.3mf", "print/plates/mk4-1.step", "print/plates/mk4-2.3mf"}) == [
+        CheckResultStatus.fail
+    ]  # the second plate's STEP is gone by the final measurement
+
+
+def test_a_part_on_no_plate_and_a_reused_part_short_of_copies_fail_naming_both_counts() -> None:
+    """bhn-tbmso: a part on no plate kept ``unknown``, and a reused part with no result of its own got nothing."""
+    own = CheckResult(
+        milestone=CheckResultMilestone.build,
+        check="fdm.print_readback",
+        subject="P-1",
+        status=CheckResultStatus.pass_,
+        message="the print files read back as asked for",
+    )
+    run = plate_stage.PlateRun(ran=True, wanted={"P-1": 2, "P-2": 1})
+
+    (none, reused) = plate_stage.folded([own], run, parts=("P-1", "P-2"))
+
+    assert (none.subject, none.status) == ("P-1", CheckResultStatus.fail)
+    assert "hold 0 of the 2 copies of P-1" in (none.message or "")
+    assert (reused.subject, reused.status) == ("P-2", CheckResultStatus.fail)
+    assert "hold 0 of the 1 copies of P-2" in (reused.message or "")

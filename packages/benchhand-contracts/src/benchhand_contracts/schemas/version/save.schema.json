@@ -4,7 +4,7 @@
   "title": "benchhand version.save arguments, provisional",
   "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -26,6 +26,10 @@
       "description": "The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold",
       "maxLength": 32,
       "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "dry_run": {
+      "description": "Check without saving: run the save's capture, record findings, machines, save checks and suggestion, and make no version, draft or stored reply, so the op_id stays free. The payload is VersionSaveChecked",
+      "type": "boolean"
     }
   },
   "examples": [
@@ -41,13 +45,96 @@
       "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
     },
     "VersionSavePayload": {
-      "description": "What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published",
+      "description": "What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, VersionSaveChecked on the ok of a dry run, and VersionSaveStopped on error, which says whether the version's tag is published",
       "anyOf": [
         {
           "$ref": "#/$defs/VersionSaved"
         },
         {
+          "$ref": "#/$defs/VersionSaveChecked"
+        },
+        {
           "$ref": "#/$defs/VersionSaveStopped"
+        }
+      ]
+    },
+    "VersionSaveChecked": {
+      "description": "A dry run of a save whose checks don't refuse it: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made. A dry run whose save check fails is the save's save.checks_failed error instead",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dry_run",
+        "version",
+        "tag",
+        "checks",
+        "suggestion",
+        "published"
+      ],
+      "properties": {
+        "dry_run": {
+          "description": "The call was a dry run: no version was made",
+          "const": true
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "../process/check-result.schema.json"
+          }
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "$ref": "../store/pending-save.schema.json#/$defs/SaveSuggestion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published": {
+          "description": "No tag was published: always false for a dry run",
+          "const": false
+        }
+      },
+      "examples": [
+        {
+          "dry_run": true,
+          "version": "0.1.1",
+          "tag": "v0.1.1",
+          "checks": [],
+          "suggestion": {
+            "previous": "0.1.0",
+            "suggested": "0.1.1",
+            "bump": "patch",
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0004/knuckle_r"
+              }
+            ]
+          },
+          "published": false
         }
       ]
     },

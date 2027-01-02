@@ -159,6 +159,14 @@ def shown(envelope: Envelope) -> list[GeneratedFinding]:
     return [item for item in envelope.findings if not item.after_cut]
 
 
+def fallback_own(envelope: Envelope) -> list[str]:
+    """The codes of the findings the fallback itself shows, after the saved whole's leading errors it shows, which
+    must all be errors (bead bhn-x46xh)."""
+    whole = [item for item in shown(envelope) if not item.synthetic]
+    assert all(item.severity is Severity.error for item in whole)
+    return [item.code for item in shown(envelope) if item.synthetic]
+
+
 def after_cut(envelope: Envelope) -> list[str]:
     return [item.code for item in envelope.findings if item.after_cut]
 
@@ -305,6 +313,36 @@ def indivisible_payload() -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
 
 
+CROWDED_PARTS, CROWDED_ERRORS = 400, 90
+"""A ``version.parts`` payload and errors that each fit the bound and together don't: the cut would keep the
+payload and leave out errors."""
+
+
+def test_a_payload_that_crowds_out_an_error_is_left_out_before_any_error(make: Callable[..., Rig]) -> None:
+    """bhn-x46xh: a result's errors sat only in the part the cut left out, behind its ``ok`` payload. The payload
+    goes first: the part sent keeps none and shows every error. This guard moved here from the server's dry-run save,
+    whose refusal of a failed check carries no checks payload since bhn-v9chz."""
+    payload = {
+        "version": "v1",
+        "path": ".benchhand/sealed/versions/v1",
+        "manifest_sha256": "0" * 64,
+        "build_digest": "1" * 64,
+        "parts": [sealed_part(n) for n in range(CROWDED_PARTS)],
+        "assembly_outputs": [],
+    }
+    errors = [finding(n) for n in range(CROWDED_ERRORS)]
+    whole = build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=errors))
+    assert size(whole) > RESULT_BOUND_BYTES
+
+    sent = make(whole, tool=PAYLOAD).call()
+
+    assert_sound(sent, PAYLOAD)
+    assert sent.payload is None
+    assert sent.truncated is not None
+    assert sent.truncated.left_out.findings.error == 0
+    assert [wire(item) for item in shown(sent) if not item.synthetic] == [wire(item) for item in errors]
+
+
 def first_finding_too_large() -> Envelope:
     return build(
         ResultParts(
@@ -344,7 +382,7 @@ def test_terminal_cases(make: Callable[..., Rig], case: str) -> None:
     assert_sound(sent, tool)
     assert (sent.status, sent.verdict) == (status, verdict)
     assert size(sent) <= RESULT_BOUND_BYTES
-    assert [item.code for item in shown(sent)][0] == codes.RESULT_OVER_BOUND
+    assert fallback_own(sent)[0] == codes.RESULT_OVER_BOUND
     handle = handle_of(sent)
     assert handle is not None
     parts = rig.parts(sent)
@@ -477,9 +515,9 @@ def of_status(status: EnvelopeStatus) -> Envelope:
     return cold(build(ResultParts(status=status, findings=found, next_actions=heavy_actions(5), **common)))
 
 
-LEFT_OUT = {
-    EnvelopeStatus.ok: {"error": 1, "warning": 1, "info": 1},
-    EnvelopeStatus.refused: {"error": 1, "warning": 0, "info": 0},
+LEFT_OUT = {  # bhn-x46xh: the fallback shows the leading error that fits, so only the first too large stays out
+    EnvelopeStatus.ok: {"error": 0, "warning": 1, "info": 1},
+    EnvelopeStatus.refused: {"error": 0, "warning": 0, "info": 0},
     EnvelopeStatus.pending: {"error": 0, "warning": 0, "info": 0},
     EnvelopeStatus.error: {"error": 1, "warning": 1, "info": 0},
 }
@@ -513,7 +551,7 @@ def test_fallback_per_status(make: Callable[..., Rig], status: EnvelopeStatus) -
     assert over[0].synthetic is True
     assert over[0].action is not None
     assert RETRIEVE_TOOL in over[0].action
-    assert over[0].severity is (Severity.warning if status is EnvelopeStatus.pending else Severity.error)
+    assert over[0].severity is (Severity.error if LEFT_OUT[status]["error"] else Severity.warning)
     assert not sent.artifacts
     assert saved.artifacts == whole.artifacts
     assert saved.next_actions == whole.next_actions
@@ -524,11 +562,16 @@ def test_fallback_per_status(make: Callable[..., Rig], status: EnvelopeStatus) -
         ]
     if status is EnvelopeStatus.refused:
         assert sent.reason == "the staged build isn't finished"
-        assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
+        kept = sent.next_actions[:-1]  # the longest prefix of the whole's own actions that fits
+        assert 0 < len(kept) < len(whole.next_actions), kept  # some fit and some don't: a prefix, never none
+        assert kept == whole.next_actions[: len(kept)]
     if status is EnvelopeStatus.pending:
         assert whole.job is not None
         assert sent.job == whole.job
-        assert [action.tool for action in sent.next_actions] == ["jobs.status", RETRIEVE_TOOL]
+        assert sent.next_actions[0].tool == "jobs.status"
+        kept = sent.next_actions[1:-1]  # the longest prefix of the whole's own actions that fits
+        assert 0 < len(kept) < len(whole.next_actions) - 1, kept
+        assert kept == whole.next_actions[1 : len(kept) + 1]
         assert sent.next_actions[0].arguments == {"job_id": whole.job.job_id}
         assert sent.next_actions[0].needs_user is False
 
@@ -613,7 +656,7 @@ def test_fallback_first_part_returns_saved(make: Callable[..., Rig], tmp_path: P
     sent = rig.call()
 
     assert_sound(sent)
-    assert [item.code for item in shown(sent)][0] == codes.RESULT_OVER_BOUND
+    assert fallback_own(sent)[0] == codes.RESULT_OVER_BOUND
     assert (sent.reason or "") == sent_reason
     assert (codes.PROVENANCE_STAMP_SAVED in [item.code for item in sent.findings]) == (
         name == "stamp replaced"
@@ -656,7 +699,7 @@ def test_stamp_unshowable_through_chain(make: Callable[..., Rig], tmp_path: Path
 
     assert_sound(sent)
     assert sent.provenance is None
-    assert [item.code for item in shown(sent)] == [codes.RESULT_OVER_BOUND, codes.PROVENANCE_STAMP_SAVED]
+    assert fallback_own(sent) == [codes.RESULT_OVER_BOUND, codes.PROVENANCE_STAMP_SAVED]
     handle = handle_of(sent)
     assert handle is not None
     saved = rig.saved(handle)

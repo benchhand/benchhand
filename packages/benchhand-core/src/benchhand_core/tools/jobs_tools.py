@@ -61,7 +61,8 @@ from benchhand_core.jobs import (
 )
 from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE, SHUTTING_DOWN
 from benchhand_core.jobs.provisional import PROVISIONAL
-from benchhand_core.kernel.build_evidence import build_evidence
+from benchhand_core.kernel.build_checks_read import checks_read
+from benchhand_core.kernel.build_evidence import build_evidence, credited_checks
 from benchhand_core.kernel.jobs import PARENT_KIND
 from benchhand_core.middleware import (
     CallState,
@@ -72,7 +73,7 @@ from benchhand_core.middleware import (
     JournalReadPort,
     ToolBody,
 )
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import Finding, error
 
 __all__ = [
     "jobs_cancel_body",
@@ -239,13 +240,27 @@ def jobs_result_body(*, jobs: JobServicePort) -> ToolBody:
             return outcome
         if not isinstance(outcome, Delivered):
             return _not_answered(outcome)
-        uncredited = uncredited_build(call, jobs, outcome.payload.job, outcome.payload)
-        if uncredited is not None:
-            return uncredited
-        payload = outcome.payload.model_dump(mode="json", by_alias=True, exclude_unset=True)
-        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
+        return _delivered(call, outcome.payload)
 
     return body
+
+
+def _delivered(call: CallState, kept: JobResult) -> Envelope:
+    """The ``ok`` of a job's kept result; for a credited build, with the verdict and findings of its checks, so a
+    build whose checks fail never reads as a clean success (bead bhn-69j78)."""
+    payload = kept.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    handle = kept.job
+    if handle.kind != PARENT_KIND or handle.status is not JobStatus.succeeded:
+        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
+    checks = credited_checks(call.context.project_root, handle.job_id, kept.result)
+    if isinstance(checks, Finding):
+        return build(ResultParts(status=EnvelopeStatus.error, findings=[checks]))
+    read = checks_read(handle.job_id, checks)
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.ok, payload=payload, check=[read.verdict], findings=list(read.findings)
+        )
+    )
 
 
 def jobs_start_body(*, jobs: JobServicePort, kinds: JobKinds) -> ToolBody:

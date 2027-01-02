@@ -64,15 +64,19 @@ def _geometry(base: Path, boxes: dict[str, Any] = BOXES) -> list[dict[str, Any]]
 
 
 def _plate_request(
-    geometry: list[dict[str, Any]], prints: dict[str, Path], out: Path, at: dict[str, list[float]]
+    geometry: list[dict[str, Any]],
+    prints: dict[str, Path],
+    out: Path,
+    at: dict[str, list[float]],
+    copies: tuple[tuple[str, list[float]], ...] = (),
 ) -> dict[str, Any]:
     items = [
         {
             "pn": pn,
             "print": {"path": str(prints[pn]), "sha256": hashlib.sha256(prints[pn].read_bytes()).hexdigest()},
-            "at_mm": at[pn],
+            "at_mm": spot,
         }
-        for pn in at
+        for pn, spot in [*at.items(), *copies]
     ]
     outputs = [{"format": fmt, "path": str(out / "exports" / f"tst-1.{fmt}")} for fmt in ("3mf", "step")]
     plate = {"name": "tst-1", "bed_mm": BED, "material": "PETG", "items": items, "outputs": outputs}
@@ -81,10 +85,14 @@ def _plate_request(
 
 
 def plated(
-    base: Path, at: dict[str, list[float]] = AT, boxes: dict[str, Any] = BOXES
+    base: Path,
+    at: dict[str, list[float]] = AT,
+    boxes: dict[str, Any] = BOXES,
+    copies: tuple[tuple[str, list[float]], ...] = (),
 ) -> tuple[dict[str, Any], dict[str, bytes]]:
-    """The provider's result of a plate of both parts laid out at ``at``, from each part's own print 3MF exported
-    first, and the bytes of each part's 3MF and of the plate's files by role."""
+    """The provider's result of a plate of both parts laid out at ``at``, and of each further copy ``copies`` names
+    at its spot, from each part's own print 3MF exported first, and the bytes of each part's 3MF and of the plate's
+    files by role."""
     (base / "project").mkdir(parents=True)
     (base / "tmp").mkdir()
     for folder in ("parts", "plate"):
@@ -99,7 +107,9 @@ def plated(
     }
     with provider(base, base / "tmp") as host:
         assert host.export(base / "parts", parts).result["coverage"]["status"] == "pass"
-        result = host.export(base / "plate", _plate_request(geometry, prints, base / "plate", at)).result
+        result = host.export(
+            base / "plate", _plate_request(geometry, prints, base / "plate", at, copies)
+        ).result
     written = {pn: path.read_bytes() for pn, path in prints.items()}
     for fmt in ("3mf", "step"):
         path = base / "plate" / "exports" / f"tst-1.{fmt}"
@@ -175,6 +185,23 @@ def test_one_layout_gives_the_same_plate_bytes_twice(
     _, again = plated(tmp_path)
     _, written = laid_out
     assert (again["3mf"], again["step"]) == (written["3mf"], written["step"])
+
+
+def test_a_part_the_request_lays_out_twice_is_two_build_items_of_it_and_reads_back_as_a_pass(
+    tmp_path: Path,
+) -> None:
+    """bhn-tbmso: the exporter refused a plates request that repeats a part's item, the copies a BOM counts, so a
+    part needed twice had no plate. Each item is a build item of its own, the part defined once in the request."""
+    result, written = plated(tmp_path, copies=((FLAT, [20.0, 50.0]),))
+
+    (row,) = result["output"]["plates"]
+    assert row["readback"] == {"status": "pass", "failures": []}
+    plate = threemf.read(written["3mf"])
+    named = {each.id: each.name for each in plate.objects}
+    assert [named[item.objectid] for item in plate.build] == [TALL, FLAT, FLAT]
+    path = tmp_path / "tst-1.step"
+    path.write_bytes(written["step"])
+    assert step.read_step(path).solids == 3
 
 
 def test_a_layout_that_puts_a_part_past_the_bed_fails_the_readback_naming_it(tmp_path: Path) -> None:
