@@ -85,12 +85,14 @@ class Supersedable(Protocol):
 @dataclass(frozen=True)
 class Builds:
     """What a build builds, as far as two builds of it would differ: the project's folder, the commit of the
-    version, the parts asked in their order, None for every part, and the kernel asked."""
+    version, the parts asked in their order, None for every part, the kernel asked, and whether it runs every
+    result fresh: a fresh call never follows a build that may reuse results (result cache design §5.3)."""
 
     folder: Path
     version_commit: str
     parts: tuple[str, ...] | None
     kernel: str | None
+    fresh: bool
 
 
 @dataclass(frozen=True)

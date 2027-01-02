@@ -241,7 +241,14 @@ def _snapshots(pinned: Pinned) -> dict[str, str | None]:
 
 
 def _reuse(store: Store, opened: Opened, pinned: Pinned) -> str | None:
-    """Why a receipt part row's key doesn't bind to the version's source, staged from git, or None."""
+    """Why a receipt part row's key doesn't bind to the version's source, staged from git, or None. A release also
+    takes no build that reused a sweep side, an interference pair or a load case from the result cache: it runs each
+    of them fresh (result cache design §5.3)."""
+    if pinned.build.receipt.get("reused_results"):
+        return (
+            "the build reused results from the result cache, and a release takes only a build that ran every sweep "
+            "side, interference pair and load case; build it again with fresh"
+        )
     return reuse_unbound(store, opened, pinned.tag, pinned.manifest, pinned.build)
 
 

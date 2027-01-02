@@ -38,7 +38,6 @@ GIVEN = KeyInputs(
     benchhand_version="0.9.0",
     plugin=SheetPlugin(),
     planned=planned_outputs(ProcessRegistry.of(SheetPlugin()), {PN: part_of("sheet-bracket").file}),
-    solver=None,
     sheet=FLATMAT,
     exporter=None,
 )
