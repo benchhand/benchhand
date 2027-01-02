@@ -40,6 +40,104 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSaveChecked",
+      "valid": [
+        {
+          "dry_run": true,
+          "version": "0.1.1",
+          "tag": "v0.1.1",
+          "checks": [],
+          "suggestion": {
+            "previous": "0.1.0",
+            "suggested": "0.1.1",
+            "bump": "patch",
+            "reasons": [
+              {
+                "code": "semver.parameter_changed",
+                "bump": "patch",
+                "subject": "LMP-0004/knuckle_r"
+              }
+            ]
+          },
+          "published": false
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/dry_run",
+          "instance": {
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "checks": [],
+            "suggestion": {
+              "previous": "0.1.0",
+              "suggested": "0.1.1",
+              "bump": "patch",
+              "reasons": [
+                {
+                  "code": "semver.parameter_changed",
+                  "bump": "patch",
+                  "subject": "LMP-0004/knuckle_r"
+                }
+              ]
+            },
+            "published": false
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "dry_run": true,
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "checks": [],
+            "suggestion": {
+              "previous": "0.1.0",
+              "suggested": "0.1.1",
+              "bump": "patch",
+              "reasons": [
+                {
+                  "code": "semver.parameter_changed",
+                  "bump": "patch",
+                  "subject": "LMP-0004/knuckle_r"
+                }
+              ]
+            },
+            "published": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/dry_run",
+          "instance": {
+            "dry_run": "not-a-boolean",
+            "version": "0.1.1",
+            "tag": "v0.1.1",
+            "checks": [],
+            "suggestion": {
+              "previous": "0.1.0",
+              "suggested": "0.1.1",
+              "bump": "patch",
+              "reasons": [
+                {
+                  "code": "semver.parameter_changed",
+                  "bump": "patch",
+                  "subject": "LMP-0004/knuckle_r"
+                }
+              ]
+            },
+            "published": false
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSaved",
       "valid": [
         {

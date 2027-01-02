@@ -10,6 +10,7 @@ check expected when its list is empty, absent or short."""
 from __future__ import annotations
 
 from benchhand_contracts.models.project.assembly_schema import ProjectJointType, ProjectMount
+from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
 from benchhand_core.checks.matching import match
@@ -428,6 +429,43 @@ def test_a_list_naming_drawing_sheet_on_a_record_with_no_drawing_table_declares_
         for each in match(expected, []).results
         if each.check == "drawing.sheet"
     ] == [("not_applicable", "drawing.no_sheet")]
+
+
+def _with_fit(designation: str) -> Record:
+    """The lamp whose head seat's fit, IF-003, states ``designation``: the hole is the head's seat, end a."""
+    lamp = lamp_record()
+    interface = {
+        "kind": "fit",
+        "a": {"occ": "head", "feature": "seat"},
+        "b": {"occ": "head-bushing", "feature": "knurl"},
+    }
+    stated = ProjectInterface.model_validate({**interface, "fit": {"hole": "a", "designation": designation}})
+    return Record(lamp.parts, lamp.assembly, {"IF-003": stated})
+
+
+def test_a_made_part_whose_fit_states_a_class_and_that_has_no_drawing_table_reads_its_sheet_missing() -> None:
+    """bhn-fy1tc: no part asked for a sheet and nothing flagged it, though its fit's class reaches a maker only on
+    one. The pair is on the part, is never dispatched, and reads ``unknown`` with ``drawing.sheet_missing``, which the
+    release's ``build_checks`` lists to waive."""
+    expected = expected_set(fdm_registry(), _with_fit("H7/g6"), build_list("drawing.sheet"))
+
+    sheets = [pair for pair in expected.pairs if pair.check == "drawing.sheet"]
+    assert [(pair.subject, pair.gap, pair.inapplicable) for pair in sheets] == [
+        ("LMP-0004", "no_sheet", None)
+    ]
+    assert [pair for pair in expected.to_dispatch if pair.check == "drawing.sheet"] == []
+    (found,) = [each for each in match(expected, []).results if each.check == "drawing.sheet"]
+    assert (found.status.value, found.reason) == ("unknown", "drawing.sheet_missing")
+    assert "LMP-0004" in found.message
+
+
+def test_a_fit_that_states_no_class_or_limits_asks_for_no_sheet() -> None:
+    """The owner's gate record (M4.R) states no class or limits, so it still asks for no sheet and no waiver."""
+    expected = expected_set(fdm_registry(), _with_fit("press"), build_list("drawing.sheet"))
+
+    assert [
+        (pair.subject, pair.inapplicable) for pair in expected.pairs if pair.check == "drawing.sheet"
+    ] == [("project", "drawing.no_sheet")]
 
 
 def test_a_family_wildcard_names_its_process_checks_and_never_a_bare_id() -> None:

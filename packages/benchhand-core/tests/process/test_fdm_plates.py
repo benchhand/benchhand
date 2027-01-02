@@ -21,6 +21,7 @@ from benchhand_core.process.fdm.plates import (
     layout,
     on_plate,
     plate_roles,
+    short_of,
 )
 
 BED = [100.0, 80.0, 50.0]
@@ -130,6 +131,50 @@ def result(status: CheckResultStatus, reason: str | None = None) -> CheckResult:
 
 PASS = {"status": "pass", "failures": []}
 FILES = {"3mf": "b" * 64, "step": "c" * 64}
+
+
+def test_a_part_is_placed_as_many_times_as_its_quantity_its_copies_one_after_another() -> None:
+    """bhn-tbmso: the plate held one of each part while the BOM needed two of some."""
+    twice = Footprint("P-1", "petg", box(40, 20), "as-modelled", quantity=2)
+
+    found = layout("mk4", BED, [part("P-2", 30, 30), twice])
+
+    assert found.plates == (
+        PlateLayout(
+            "mk4-1",
+            "petg",
+            (
+                PlateItem("P-1", (5.0, 5.0)),
+                PlateItem("P-1", (50.0, 5.0)),  # 5 + 40 + 5
+                PlateItem("P-2", (5.0, 30.0)),  # past 95 beside the copies: the next row, 5 + 20 + 5
+            ),
+        ),
+    )
+
+
+def test_a_quantity_past_the_plates_a_request_holds_fills_them_and_places_no_more() -> None:
+    """bhn-tbmso review: a kit quantity had no bound and was expanded before the request's plate cap. Placing stops
+    at the last plate, so the work is bounded by the plates, whatever the quantity; the copies past them are on no
+    plate and ``short_of`` fails the part on them."""
+    many = Footprint("P-1", "petg", box(80, 60), "as-modelled", quantity=10**12)
+
+    found = layout("mk4", BED, [many, part("P-2", 80, 60, material="pla")], max_plates=3)
+
+    assert [plate.name for plate in found.plates] == ["mk4-1", "mk4-2", "mk4-3"]
+    assert {item.pn for plate in found.plates for item in plate.items} == {
+        "P-1"
+    }  # P-2's plate would be a fourth
+    assert found.unplaced == ()
+
+
+def test_plates_that_hold_fewer_copies_than_the_bom_counts_fail_the_part_and_enough_change_nothing() -> None:
+    passed = result(CheckResultStatus.pass_)
+
+    short = short_of(passed, 1, 2)
+
+    assert short.status is CheckResultStatus.fail
+    assert "1 of the 2 copies of P-1" in (short.message or "")
+    assert short_of(passed, 2, 2) is passed
 
 
 def test_a_part_s_pass_stays_a_pass_only_when_its_plate_reads_back_as_a_pass() -> None:

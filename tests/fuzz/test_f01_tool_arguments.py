@@ -443,8 +443,8 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "version.restore": ("error", ["op.expired"]),  # the example's operation id is a fixed one from the past
     "version.save": (
         "ok",
-        ["machine.not_found"],
-    ),  # the saved project names a machine the empty library lacks
+        ["machine.not_found", "save.check_not_passed"],
+    ),  # the saved project names a machine the empty library lacks, so a save check doesn't pass
     "write.replay": ("error", ["write.not_interrupted"]),  # no write was interrupted on the fresh copy
     "record.approve_decision": ("refused", ["decision.reference"]),  # the example's decision doesn't exist
     "record.write_decision": ("ok", []),
@@ -494,7 +494,7 @@ IN_PROCESS_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "machine.show": ("error", ["machine.library_unavailable"]),
     # The v8 seed is a committed git repository, which the stdio copy isn't: the save also leaves its branch, index
     # and worktree as they were, and says so.
-    "version.save": ("ok", ["machine.not_found", "git.branch_skipped"]),
+    "version.save": ("ok", ["machine.not_found", "save.check_not_passed", "git.branch_skipped"]),
 }
 """Where the in-process seed's result differs from the stdio one: the debug worker's host, not the tool, differs."""
 BUILT_SEED_RESULTS = {**STDIO_SEED_RESULTS, **IN_PROCESS_SEED_RESULTS}

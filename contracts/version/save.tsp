@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `version/save.schema.json` moves from 0.3.1 to 0.4.0, a breaking change, announced by the minor version while the contract is 0.x: it adds the optional argument `dry_run` and a third payload shape (bead `bhn-ylhmg`). This change was first written as part of 0.3.0 and re-cut onto 0.3.1 (PR #1838). With `dry_run: true` the call runs what a save runs up to its naming (the capture, the record findings, the machines, the save checks and the suggestion) and stops there: it makes no tag, version commit, draft, record or stored reply, so the `op_id` stays free and no version number is used. Its `ok` payload is the new `VersionSaveChecked`: `dry_run`, always true, the `version` and `tag` a save would take now, or null when the suggestion refuses, whose finding is then among the envelope's, the save `checks`, the `suggestion` or null, and `published`, always false. Its envelope verdict is `fail` with an error finding or a failing check, `unknown` with a `warn` or `unknown` check, and `pass` otherwise. A refusal a save would give before its checks is the envelope's error with `VersionSaveStopped` and `published: false`. A save that makes a version gives its envelope the same verdict from its checks and findings; since 0.3.1 a save whose check fails makes none, so a saved version reads `ok` with verdict `unknown` at worst from its checks, and `fail` only from an error finding. Both replies also name each save check that didn't pass as an envelope finding, `save.check_not_passed`, an error for a failing check and a warning for a `warn` or `unknown` one, the failing first, at most 50, and one `save.checks_not_passed_counted` information finding counts the rest: the cut pages findings and never evicts an error for its summary, where it may stand in for `payload.checks` whole. Migration note: a caller that leaves `dry_run` out gets the payloads of before, and a saved version's envelope now carries `verdict`; a consumer of the payload accepts the third shape.
+        """,
+    },
+    #{
       version: "0.3.1",
       note: """
         `version/save.schema.json` moves from 0.3.0 to 0.3.1, a description change (bead `bhn-v9chz`). A save whose own save check fails makes no version: it is refused with `save.checks_failed`, the error findings of the failed checks follow it, the capture is kept as a draft, and a `version.save` next action follows, so no tag holds a version whose `references` or `schema` check failed. The description said the save checks record and never block. Migration note: none, because no instance changes; a caller that saved over a failed check fixes what the findings name and saves again.
@@ -50,7 +56,7 @@ namespace Version.Save;
 const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.save",
   title: "Save a version",
-  description: "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and with save.checks_failed when a save check fails, followed by that check's error findings: fix what they name and save again with a new op_id; the capture is kept as a draft. Makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
+  description: "Saves the open project as a named version, or with dry_run checks it without saving: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and with save.checks_failed when a save check fails, followed by that check's error findings: fix what they name and save again with a new op_id; the capture is kept as a draft. Makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs. With dry_run true it runs the same capture, record findings, machines, save checks and suggestion, and stops before the tag: no version, draft or stored reply is made, the op_id stays free, and the payload says which version and tag a save would take now.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -68,7 +74,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
 @summary("benchhand version.save arguments, provisional")
 @id("${ID_PREFIX}version/save.schema.json")
-@extension("x-version", "0.3.1")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionSaveTool)
 @extension("x-tool-payload", VersionSavePayload)
@@ -85,16 +91,34 @@ model VersionSaveInput {
   /** The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold */
   @maxLength(32)
   version?: Store.Manifest.ManifestSemver;
+
+  /** Check without saving: run the save's capture, record findings, machines, save checks and suggestion, and make no version, draft or stored reply, so the op_id stays free. The payload is VersionSaveChecked */
+  dry_run?: boolean;
 }
 
 /** A ULID as benchhand makes one for each new call: 26 characters of Crockford's base 32 whose first is at most 7, so its value fits in 128 bits, the ID a save or a restore takes. Make it at the call: a restore refuses an op_id made more than 30 days ago with no stored reply as op.expired */
 @pattern("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
 scalar OperationId extends string;
 
-/** What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published */
+/** What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, VersionSaveChecked on the ok of a dry run, and VersionSaveStopped on error, which says whether the version's tag is published */
 union VersionSavePayload {
   VersionSaved,
+  VersionSaveChecked,
   VersionSaveStopped,
+}
+
+/** A dry run of a save: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made */
+model VersionSaveChecked {
+  /** The call was a dry run: no version was made */
+  dry_run: true;
+
+  version: Store.Manifest.ManifestSemver | null;
+  tag: Store.PendingSave.TagName | null;
+  checks: Process.CheckResult.CheckResult[];
+  suggestion: Store.PendingSave.SaveSuggestion | null;
+
+  /** No tag was published: always false for a dry run */
+  published: false;
 }
 
 /** A version saved, or found again by its op_id: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, retried, true when the op_id found the reply of an earlier save, and published, always true */
@@ -150,6 +174,28 @@ model VersionSaveStopped {
     },
     retried: false,
     published: true,
+  }
+);
+@@example(
+  VersionSaveChecked,
+  #{
+    dry_run: true,
+    version: "0.1.1",
+    tag: "v0.1.1",
+    checks: #[],
+    suggestion: #{
+      previous: "0.1.0",
+      suggested: "0.1.1",
+      bump: "patch",
+      reasons: #[
+        #{
+          code: "semver.parameter_changed",
+          bump: "patch",
+          subject: "LMP-0004/knuckle_r",
+        }
+      ],
+    },
+    published: false,
   }
 );
 @@example(VersionSaveStopped, #{ published: false });

@@ -140,7 +140,7 @@ def test_a_body_that_cut_its_own_result_into_the_fallback_shape_is_withheld(tmp_
     cut = cut_by_the_body(CallState(descriptor=None, context=context(tmp_path)))
     assert cut.truncated is not None
     assert (cut.status, cut.verdict, cut.payload) == (EnvelopeStatus.ok, Verdict.pass_, None)
-    assert codes_of(cut) == [findings.RESULT_OVER_BOUND]
+    assert codes_of(cut) == [error_finding(0).code, findings.RESULT_OVER_BOUND]
 
     assert_withheld(run(cut_by_the_body, project=tmp_path))
 
@@ -216,8 +216,11 @@ def test_the_chains_own_fallback_is_unaffected(tmp_path: Path) -> None:
 
     assert (sent.status, sent.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     assert sent.truncated is not None
-    assert codes_of(sent) == [findings.RESULT_OVER_BOUND]
-    assert sent.findings[0].synthetic is True
+    assert codes_of(sent) == [
+        error_finding(0).code,
+        findings.RESULT_OVER_BOUND,
+    ]  # bhn-x46xh: the error is shown
+    assert sent.findings[1].synthetic is True
 
 
 def test_a_result_without_the_marks_is_not_withheld(tmp_path: Path) -> None:
