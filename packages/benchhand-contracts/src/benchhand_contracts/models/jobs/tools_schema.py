@@ -83,9 +83,106 @@ class JobCancelInput(ContractModel):
     job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 
 
+class StageTotal(ContractModel):
+    """
+    One top-level stage of a build and the seconds of all its runs
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Annotated[str, Field(max_length=64, min_length=1)]
+    """
+    The stage's name, such as process
+    """
+    seconds: Annotated[float, Field(ge=0.0)]
+
+
+class TimedStage(ContractModel):
+    """
+    One timed stage as the kept result's payload lists it: its name, what it ran on, when it started after the job's work did and how long it took, in seconds
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Annotated[str, Field(max_length=64, min_length=1)]
+    """
+    The stage's name, such as request
+    """
+    detail: Annotated[str | None, Field(max_length=200, min_length=1)] = None
+    """
+    What the stage ran on: a provider, a part number, or a provider and its hook
+    """
+    offset_s: Annotated[float, Field(ge=0.0)]
+    """
+    Seconds from the start of the job's work to the stage's
+    """
+    seconds: Annotated[float, Field(ge=0.0)]
+    """
+    How long the stage took, in seconds
+    """
+
+
+class CacheReuse(ContractModel):
+    """
+    Work the build's cache supplied instead of doing it: the stage that would have run and what it would have run on
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Annotated[str, Field(max_length=64, min_length=1)]
+    """
+    The stage the cache stood in for, such as part
+    """
+    detail: Annotated[str | None, Field(max_length=200, min_length=1)] = None
+    """
+    What the stage would have run on: a part number, for one
+    """
+
+
+class JobTiming(ContractModel):
+    """
+    The timing report of a finished job. queue_wait_s and run_s come from the job's handle, whose times are whole seconds, so each is right to a second; the stage fields come from the kept result's payload, in seconds as its build clock read them, and are empty for a job whose result lists no stages
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    queue_wait_s: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    Seconds from the job's creation to its start, or, for a job that ended before it started, to its end; absent when the handle has no end
+    """
+    run_s: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    Seconds from the job's start to its end; absent for a job that never started
+    """
+    stages_s: Annotated[float | None, Field(ge=0.0)] = None
+    """
+    Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed.
+    """
+    top_level: Annotated[list[StageTotal], Field(max_length=16)]
+    """
+    The top-level stages the result lists, each with the seconds of all its runs summed, in the order a build runs them.
+    """
+    slowest: Annotated[list[TimedStage], Field(max_length=5)]
+    """
+    The longest stages of any level, slowest first, at most 5. A stage that holds others, such as parts, is listed as well as what it holds
+    """
+    cache_reused: Annotated[list[CacheReuse] | None, Field(max_length=5000)] = None
+    """
+    What the build's cache supplied instead of doing it. Reserved: no build reports it yet, so it is absent, and a later build fills it without another change to the payload's shape
+    """
+
+
 class JobResult(ContractModel):
     """
-    The payload of jobs.result: the job's handle and its kept, finalised result
+    The payload of jobs.result: the job's handle, its kept, finalised result and its timing
     """
 
     model_config = ConfigDict(
@@ -96,4 +193,8 @@ class JobResult(ContractModel):
     result: dict[str, Any]
     """
     The kept, finalised result
+    """
+    timing: JobTiming
+    """
+    Where the job's time went: read from the handle's times and from the stages of the kept result's payload, which a model/build job lists
     """

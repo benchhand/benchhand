@@ -1001,6 +1001,19 @@ TOP_STAGES = {
     "attach",
 }
 """The build's top-level stages, listed here as the contract names them, never read from the code."""
+TOP_ORDER = (
+    "parts",
+    "process",
+    "plates",
+    "assemble",
+    "checks",
+    "fea",
+    "export",
+    "drawings",
+    "finish",
+    "attach",
+)
+"""The same stages in the order a build runs them, which the timing report lists them in."""
 
 
 def _row(lamp: Path, job_id: str) -> dict[str, Any]:
@@ -1062,6 +1075,24 @@ def test_a_build_ends_when_its_work_does_and_its_result_says_what_ran_and_where_
     assert {"LMP-0001", "LMP-0004"} <= {each["detail"] for each in stages if each["stage"] == "part"}, stages
     assert all(each["seconds"] >= 0 and each["offset_s"] >= 0 for each in stages), stages
     assert " stage parts start\n" in log and " stage attach end " in log, log
+    timing = _ok(server.call("jobs.result", {"job_id": job_id}))["timing"]
+    _assert_timing(timing, stages)
+
+
+def _assert_timing(timing: dict[str, Any], stages: list[dict[str, Any]]) -> None:
+    """bhn-b6npy: ``jobs.result``'s timing section holds the job's waits, each top-level stage once and in the order a
+    build runs them, and at most five slowest stages, slowest first. No time is asserted, only the structure."""
+    order = [name for name in TOP_ORDER if name in {each["stage"] for each in stages}]
+    assert [each["stage"] for each in timing["top_level"]] == order, timing
+    assert order[0] == "parts" and order[-1] == "attach", order
+    assert timing["queue_wait_s"] >= 0 and timing["run_s"] >= 0 and timing["stages_s"] > 0, timing
+    slowest = timing["slowest"]
+    assert 0 < len(slowest) <= 5, timing
+    assert [each["seconds"] for each in slowest] == sorted(
+        (each["seconds"] for each in slowest), reverse=True
+    )
+    assert all(each in stages for each in slowest), timing
+    assert "cache_reused" not in timing, timing  # reserved: no build reports it yet
 
 
 def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follows_that_job(

@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's timing report, 2027-01-02; bead `bhn-b6npy`). `JobResult`, the payload of `jobs.result`, gains `timing`, a `JobTiming`: the seconds the job waited queued (`queue_wait_s`, whole seconds, as the job's own timestamps are) and ran (`run_s`), the seconds its timed stages span (`stages_s`), the build's top-level stages as each ran in total, in the order a build runs them (`top_level`, each a `StageTotal`), its slowest stages of any level (`slowest`, at most 5, each a `TimedStage` as the payload's `stages` lists it) and `cache_reused`, which names what the build's cache supplied instead of doing it and which no build fills yet, so it is absent. A job whose kept result lists no stages has the two waits and empty lists. No input changes, and `timing` is a new field of an output that a client reads by name. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.2",
       note: """
         `jobs/tools.schema.json` moves from 0.2.1 to 0.2.2 (bead `bhn-frwtm`). The description of `JobStartInput` says that the 0.3.0 server ships `jobs.start` off and registers no job kind for it, so a call answers `jobs.unknown_kind`, and that its two examples are schema-only. No input or payload changes and no field or constraint changes. Migration note: none.
@@ -83,7 +89,7 @@ const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
 const jobsResultTool: Tool.Descriptor.ToolDescriptor = #{
   name: "jobs.result",
   title: "Job result",
-  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+  description: "Returns a finished job's kept result and its handle, with its timing: the queue wait, the run, each top-level stage of a build and its slowest stages. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -112,7 +118,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("${ID_PREFIX}jobs/tools.schema.json")
-@extension("x-version", "0.2.2")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;
@@ -151,12 +157,87 @@ model JobCancelInput {
   ...JobIdInput;
 }
 
-/** The payload of jobs.result: the job's handle and its kept, finalised result */
+/** The payload of jobs.result: the job's handle, its kept, finalised result and its timing */
 model JobResult {
   job: Jobs.Job.JobHandle;
 
   /** The kept, finalised result */
   result: Record<unknown>;
+
+  /** Where the job's time went: read from the handle's times and from the stages of the kept result's payload, which a model/build job lists */
+  timing: JobTiming;
+}
+
+/** The timing report of a finished job. queue_wait_s and run_s come from the job's handle, whose times are whole seconds, so each is right to a second; the stage fields come from the kept result's payload, in seconds as its build clock read them, and are empty for a job whose result lists no stages */
+model JobTiming {
+  /** Seconds from the job's creation to its start, or, for a job that ended before it started, to its end; absent when the handle has no end */
+  @minValue(0)
+  queue_wait_s?: float64;
+
+  /** Seconds from the job's start to its end; absent for a job that never started */
+  @minValue(0)
+  run_s?: float64;
+
+  /** Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed. */
+  @minValue(0)
+  stages_s?: float64;
+
+  /** The top-level stages the result lists, each with the seconds of all its runs summed, in the order a build runs them. */
+  @maxItems(16)
+  top_level: StageTotal[];
+
+  /** The longest stages of any level, slowest first, at most 5. A stage that holds others, such as parts, is listed as well as what it holds */
+  @maxItems(5)
+  slowest: TimedStage[];
+
+  /** What the build's cache supplied instead of doing it. Reserved: no build reports it yet, so it is absent, and a later build fills it without another change to the payload's shape */
+  @maxItems(5000)
+  cache_reused?: CacheReuse[];
+}
+
+/** One top-level stage of a build and the seconds of all its runs */
+model StageTotal {
+  /** The stage's name, such as process */
+  @minLength(1)
+  @maxLength(64)
+  stage: string;
+
+  @minValue(0)
+  seconds: float64;
+}
+
+/** One timed stage as the kept result's payload lists it: its name, what it ran on, when it started after the job's work did and how long it took, in seconds */
+model TimedStage {
+  /** The stage's name, such as request */
+  @minLength(1)
+  @maxLength(64)
+  stage: string;
+
+  /** What the stage ran on: a provider, a part number, or a provider and its hook */
+  @minLength(1)
+  @maxLength(200)
+  detail?: string;
+
+  /** Seconds from the start of the job's work to the stage's */
+  @minValue(0)
+  offset_s: float64;
+
+  /** How long the stage took, in seconds */
+  @minValue(0)
+  seconds: float64;
+}
+
+/** Work the build's cache supplied instead of doing it: the stage that would have run and what it would have run on */
+model CacheReuse {
+  /** The stage the cache stood in for, such as part */
+  @minLength(1)
+  @maxLength(64)
+  stage: string;
+
+  /** What the stage would have run on: a part number, for one */
+  @minLength(1)
+  @maxLength(200)
+  detail?: string;
 }
 
 // The two JobStartInput examples below are schema-only. A `jobs.start` of either, with its flag on, answers `error` with

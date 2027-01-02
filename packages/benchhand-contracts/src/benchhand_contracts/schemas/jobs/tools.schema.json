@@ -4,7 +4,7 @@
   "title": "benchhand job id input, provisional",
   "description": "Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread",
   "x-status": "provisional",
-  "x-version": "0.2.2",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -110,12 +110,13 @@
       ]
     },
     "JobResult": {
-      "description": "The payload of jobs.result: the job's handle and its kept, finalised result",
+      "description": "The payload of jobs.result: the job's handle, its kept, finalised result and its timing",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "job",
-        "result"
+        "result",
+        "timing"
       ],
       "properties": {
         "job": {
@@ -124,6 +125,137 @@
         "result": {
           "description": "The kept, finalised result",
           "type": "object"
+        },
+        "timing": {
+          "description": "Where the job's time went: read from the handle's times and from the stages of the kept result's payload, which a model/build job lists",
+          "$ref": "#/$defs/JobTiming"
+        }
+      }
+    },
+    "JobTiming": {
+      "description": "The timing report of a finished job. queue_wait_s and run_s come from the job's handle, whose times are whole seconds, so each is right to a second; the stage fields come from the kept result's payload, in seconds as its build clock read them, and are empty for a job whose result lists no stages",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "top_level",
+        "slowest"
+      ],
+      "properties": {
+        "queue_wait_s": {
+          "description": "Seconds from the job's creation to its start, or, for a job that ended before it started, to its end; absent when the handle has no end",
+          "type": "number",
+          "minimum": 0
+        },
+        "run_s": {
+          "description": "Seconds from the job's start to its end; absent for a job that never started",
+          "type": "number",
+          "minimum": 0
+        },
+        "stages_s": {
+          "description": "Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed.",
+          "type": "number",
+          "minimum": 0
+        },
+        "top_level": {
+          "description": "The top-level stages the result lists, each with the seconds of all its runs summed, in the order a build runs them.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/StageTotal"
+          }
+        },
+        "slowest": {
+          "description": "The longest stages of any level, slowest first, at most 5. A stage that holds others, such as parts, is listed as well as what it holds",
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/TimedStage"
+          }
+        },
+        "cache_reused": {
+          "description": "What the build's cache supplied instead of doing it. Reserved: no build reports it yet, so it is absent, and a later build fills it without another change to the payload's shape",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/CacheReuse"
+          }
+        }
+      }
+    },
+    "StageTotal": {
+      "description": "One top-level stage of a build and the seconds of all its runs",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "seconds"
+      ],
+      "properties": {
+        "stage": {
+          "description": "The stage's name, such as process",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "TimedStage": {
+      "description": "One timed stage as the kept result's payload lists it: its name, what it ran on, when it started after the job's work did and how long it took, in seconds",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "offset_s",
+        "seconds"
+      ],
+      "properties": {
+        "stage": {
+          "description": "The stage's name, such as request",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "detail": {
+          "description": "What the stage ran on: a provider, a part number, or a provider and its hook",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "offset_s": {
+          "description": "Seconds from the start of the job's work to the stage's",
+          "type": "number",
+          "minimum": 0
+        },
+        "seconds": {
+          "description": "How long the stage took, in seconds",
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "CacheReuse": {
+      "description": "Work the build's cache supplied instead of doing it: the stage that would have run and what it would have run on",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage"
+      ],
+      "properties": {
+        "stage": {
+          "description": "The stage the cache stood in for, such as part",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "detail": {
+          "description": "What the stage would have run on: a part number, for one",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       }
     }

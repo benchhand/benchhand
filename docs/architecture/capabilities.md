@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 16 | 13 | 49 | 12 | 10 | 72 | 28 |
 
-MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 46 (16 built, 17 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 47 (17 built, 17 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -44,7 +44,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 46 (16 built
 | [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | dropped | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
 | [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | dropped | deferred | `packages/benchhand-core` | 2 | 0 |
-| [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 0 |
+| [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 1 |
 
 ### P2
 
@@ -713,6 +713,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand machine show` | [machine-profile](#machine-profile) | planned | P3 | `machine.show` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 | `benchhand verify` | [version-snapshots](#version-snapshots) | planned | P3 | `version.verify` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 | `benchhand prime` | [guide-service](#guide-service) | built | P5 | `flow.guide` | read | admin | code: `packages/benchhand/src/benchhand/cli/prime.py#prime` |
+| `benchhand jobs timing` | [job-service](#job-service) | built | P5 | `jobs.result` | read | admin | code: `packages/benchhand/src/benchhand/cli/jobs.py#jobs_timing` |
 | `benchhand init` | [project-session](#project-session) | built | P3 | `project.open` | write | admin | code: `packages/benchhand/src/benchhand/cli/init.py#init` |
 
 ## Prototype commands
@@ -1336,7 +1337,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand-core`
 - Contracts: `jobs/job.schema.json`, `jobs/tools.schema.json`
 - MCP tools: `jobs.start`, `jobs.status`, `jobs.result`, `jobs.cancel`, `jobs.strays`
-- CLI: –
+- CLI: `benchhand jobs timing`
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
 - Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py#JobService`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`

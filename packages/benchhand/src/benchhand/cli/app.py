@@ -13,6 +13,7 @@ from benchhand.cli.edge import LimitOption
 from benchhand.cli.gc import gc
 from benchhand.cli.init import init
 from benchhand.cli.install import install
+from benchhand.cli.jobs import jobs
 from benchhand.cli.mcp import mcp
 from benchhand.cli.prime import prime
 from benchhand.cli.recovered import recovered
@@ -26,6 +27,7 @@ app.add_typer(config, name="config")
 app.add_typer(rules, name="rules")
 app.command("setup")(setup)
 app.add_typer(debug, name="debug")
+app.add_typer(jobs, name="jobs")
 app.add_typer(recovered, name="recovered")
 
 CORE_COMMANDS = frozenset(
@@ -44,6 +46,8 @@ CORE_COMMANDS = frozenset(
         "policy",
         "rules",
         "debug",
+        # bead bhn-b6npy: the timing report of a finished job, as jobs.result serves it
+        "jobs",
         "config",
         "version",
         # bead bhn-ve3j8: the agent map and a topic, as flow.guide gives them, for a host that reads no MCP instructions

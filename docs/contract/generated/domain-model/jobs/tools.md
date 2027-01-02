@@ -10,11 +10,21 @@ Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, whic
 
 ![Diagram 1 of jobs/tools, tools: the table below lists its relationships](tools/tools.svg)
 
-Relationships in diagram 1:
+Diagram 1 has no relationships.
+
+### 2. `JobResult`
+
+![Diagram 2 of jobs/tools, JobResult: the table below lists its relationships](tools/jobresult.svg)
+
+Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | JobResult | association via `job` | JobHandle (jobs/job) | 1 |
+| JobTiming | composition via `top_level` | StageTotal | 0..16 |
+| JobTiming | composition via `slowest` | TimedStage | 0..5 |
+| JobTiming | composition via `cache_reused` | CacheReuse | 0..5000 |
+| JobResult | composition via `timing` | JobTiming | 1 |
 
 Types of other contracts, drawn as stubs: [`jobs/job`](job.md).
 
@@ -22,11 +32,15 @@ Types of other contracts, drawn as stubs: [`jobs/job`](job.md).
 
 ### `tools`
 
+In diagram 1.
+
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `job_id` | `JobId` | yes |  |
 
 ### `JobStartInput`
+
+In diagram 1.
 
 The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending. The 0.3.0 server ships jobs.start off, and with its flag on it registers no job kind, so every call answers error with jobs.unknown_kind and writes no row. The examples are schema-only: they show a valid shape of the arguments, and no call with them starts a job
 
@@ -38,6 +52,8 @@ The arguments of jobs.start. Its payload is NoPayload: the handle travels in the
 
 ### `JobStatusInput`
 
+In diagram 1.
+
 The arguments of jobs.status, whose payload is the job's handle
 
 | Field | Type | Required | Description |
@@ -45,6 +61,8 @@ The arguments of jobs.status, whose payload is the job's handle
 | `job_id` | `JobId` | yes |  |
 
 ### `JobResultInput`
+
+In diagram 1.
 
 The arguments of jobs.result, whose payload is JobResult
 
@@ -54,6 +72,8 @@ The arguments of jobs.result, whose payload is JobResult
 
 ### `JobCancelInput`
 
+In diagram 1.
+
 The arguments of jobs.cancel, whose payload is the job's handle
 
 | Field | Type | Required | Description |
@@ -62,9 +82,62 @@ The arguments of jobs.cancel, whose payload is the job's handle
 
 ### `JobResult`
 
-The payload of jobs.result: the job's handle and its kept, finalised result
+In diagram 2.
+
+The payload of jobs.result: the job's handle, its kept, finalised result and its timing
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `job` | `JobHandle` | yes |  |
 | `result` | `object` | yes | The kept, finalised result |
+| `timing` | `JobTiming` | yes | Where the job's time went: read from the handle's times and from the stages of the kept result's payload, which a model/build job lists |
+
+### `JobTiming`
+
+In diagram 2.
+
+The timing report of a finished job. queue_wait_s and run_s come from the job's handle, whose times are whole seconds, so each is right to a second; the stage fields come from the kept result's payload, in seconds as its build clock read them, and are empty for a job whose result lists no stages
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `queue_wait_s` | `number` | no | Seconds from the job's creation to its start, or, for a job that ended before it started, to its end; absent when the handle has no end |
+| `run_s` | `number` | no | Seconds from the job's start to its end; absent for a job that never started |
+| `stages_s` | `number` | no | Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed. |
+| `top_level` | `StageTotal[0..16]` | yes | The top-level stages the result lists, each with the seconds of all its runs summed, in the order a build runs them. |
+| `slowest` | `TimedStage[0..5]` | yes | The longest stages of any level, slowest first, at most 5. A stage that holds others, such as parts, is listed as well as what it holds |
+| `cache_reused` | `CacheReuse[0..5000]` | no | What the build's cache supplied instead of doing it. Reserved: no build reports it yet, so it is absent, and a later build fills it without another change to the payload's shape |
+
+### `StageTotal`
+
+In diagram 2.
+
+One top-level stage of a build and the seconds of all its runs
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `string` | yes | The stage's name, such as process |
+| `seconds` | `number` | yes |  |
+
+### `TimedStage`
+
+In diagram 2.
+
+One timed stage as the kept result's payload lists it: its name, what it ran on, when it started after the job's work did and how long it took, in seconds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `string` | yes | The stage's name, such as request |
+| `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook |
+| `offset_s` | `number` | yes | Seconds from the start of the job's work to the stage's |
+| `seconds` | `number` | yes | How long the stage took, in seconds |
+
+### `CacheReuse`
+
+In diagram 2.
+
+Work the build's cache supplied instead of doing it: the stage that would have run and what it would have run on
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `string` | yes | The stage the cache stood in for, such as part |
+| `detail` | `string` | no | What the stage would have run on: a part number, for one |

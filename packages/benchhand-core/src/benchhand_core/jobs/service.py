@@ -121,6 +121,7 @@ from benchhand_core.jobs.specs import (  # noqa: F401 - re-exported after the sp
     _UnconfirmedStart,
     _with_process,
 )
+from benchhand_core.jobs.timing import job_timing
 from benchhand_core.jobs.watch import ExitCallback, watch
 from benchhand_core.jobs.work import BoundedLog, JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
@@ -639,9 +640,8 @@ class JobService:
             handle = _handle_of(job) if job is not None else _handle(entry)
         kept = self.kept_of(entry)
         # The handle names the kept file it was read from (data-model.md, JobHandle), in session and after a restart.
-        return JobResult(
-            job=handle.model_copy(update={"result_path": str(self._kept_path(job_id))}), result=kept
-        )
+        named = handle.model_copy(update={"result_path": str(self._kept_path(job_id))})
+        return JobResult(job=named, result=kept, timing=job_timing(named, kept))
 
     def kept_of(self, entry: JobJournalEntry) -> dict[str, Any]:
         """The result the service kept for the job whose entry is ``entry``, judged by that entry alone, as
