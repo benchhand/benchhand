@@ -533,7 +533,8 @@ tasks:
         set -- {{.CLI_ARGS}}
         [ $# -le 1 ] || { echo "prose takes at most one argument: task prose -- [BASE]" >&2; exit 1; }
         if [ -n "${1:-}" ]; then set -- "$1"; else set -- --cached; fi
-        files=$(git diff --name-only --diff-filter=AM "$@" -- '*.md' ':!reference/**' ':!docs/design-plan.md' ':!docs/architecture/prototype-inventory.md' ':!CHANGELOG.md' ':!**/CHANGELOG.md')
+        # --no-renames: a renamed file with an edit is `R` to git, which --diff-filter=AM drops, so list it as an addition.
+        files=$(git diff --no-renames --name-only --diff-filter=AM "$@" -- '*.md' ':!reference/**' ':!docs/design-plan.md' ':!docs/architecture/prototype-inventory.md' ':!CHANGELOG.md' ':!**/CHANGELOG.md')
         if [ -n "$files" ]; then
           # shellcheck disable=SC2086 # one argument per file; the names hold no spaces
           uvx slopvac $files
@@ -1302,12 +1303,14 @@ tasks:
     cmds:
       - prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-  # Run every hook on every file, as CI does, except six: `reuse` has its own CI step (`task reuse`),
+  # Run every hook on every file, as CI does, except seven: `reuse` has its own CI step (`task reuse`),
   # `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there),
+  # `prose` reads the staged Markdown, so on an empty index it would pass without reading a file (CI's step runs
+  # `task prose -- FETCH_HEAD`),
   # `contracts`, `contracts-drift` and `tests` are CI's `contracts-check` step and `tests` job, and `hygiene-deps`
   # is CI's `hygiene` job.
   hooks:
-    desc: Run every hook on every file, as CI does, except reuse, gitleaks, contracts, contracts-drift, tests and hygiene-deps.
+    desc: Run every hook on every file, as CI does, except reuse, gitleaks, prose, contracts, contracts-drift, tests and hygiene-deps.
     cmds:
-      - SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
+      - SKIP=gitleaks,reuse,contracts,prose prek run --all-files --stage pre-commit
       - SKIP=tests,contracts-drift,hygiene-deps prek run --all-files --stage pre-push

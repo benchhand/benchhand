@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import signal
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -99,13 +100,16 @@ def killed_in(pauses: Path, point: str, run: Callable[[], object]) -> None:
             left.append(status)
         return bool(done)
 
-    # No deadline of its own (bead bhn-thd1c): under load the child took longer than the 10 s it had to reach the point.
-    wait_until_ready(
-        signal_file(pauses, point, "ready"), ended, lambda: f"the child left before {point}: {left}"
-    )
-    if left:  # it wrote the marker, then left on its own: no kill stopped it at the point
-        status = left[0]
-    else:
-        os.kill(pid, signal.SIGKILL)
-        _, status = os.waitpid(pid, 0)
+    # No deadline of its own (bead bhn-thd1c): the runner's watchdog ends a hang, and the child is killed and reaped on
+    # every way out, so an interrupted wait leaves none behind.
+    try:
+        wait_until_ready(
+            signal_file(pauses, point, "ready"), ended, lambda: f"the child left before {point}: {left}"
+        )
+    finally:
+        if not left:  # still ours: a child that wrote the marker, or one the wait never saw leave
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+            left.append(os.waitpid(pid, 0)[1])
+    status = left[0]  # a child that left on its own after the marker wasn't stopped at the point: not SIGKILL
     assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
