@@ -70,7 +70,7 @@ Use it only to record the user's own answer to a proposed decision: who answered
 
 ## model.build
 
-Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `jobs.status` until it ends, then read its result with `jobs.result`. Its `attach.outcome` says whether this attempt became the version's build; `release.prepare` reads the checks of the build that the version keeps.
+Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `benchhand jobs watch` or `jobs.status` until it ends, then read its result with `jobs.result`. Its `attach.outcome` says whether this attempt became the version's build; `release.prepare` reads the checks of the build that the version keeps.
 
 ## analysis.topopt
 
@@ -82,7 +82,7 @@ Use it before the first build and when a tool fails on the environment. It repor
 
 ## jobs.status
 
-Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. When the job has ended, read its result.
+Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. With a shell, run `benchhand jobs watch <job_id> &` in the project instead of polling or sleeping: it prints a JSON line per stage and finding, and exits when the job ends, 0 on pass. When the job has ended, read its result.
 
 ## result.retrieve
 

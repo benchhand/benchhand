@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
-__all__ = ["BUILD_STAGES", "MAX_STAGES", "StageClock", "StageTime"]
+__all__ = ["BUILD_STAGES", "MAX_STAGES", "StageClock", "StageTime", "build_fraction"]
 
 BUILD_STAGES = (
     "parts",
@@ -51,6 +51,12 @@ _DETAIL_MAX = 200
 """The most characters of a stage's detail, the contract's bound."""
 
 Progress = Callable[[float | None, str | None], None]
+
+
+def build_fraction(done: int) -> float:
+    """The job's progress once ``done`` of the build's top-level stages ended: the fraction of them, to 3 places.
+    ``benchhand jobs watch`` reads it from the log's stage lines the same way."""
+    return round(done / len(BUILD_STAGES), 3)
 
 
 @dataclass(frozen=True)
@@ -142,8 +148,8 @@ class StageClock:
         if self._progress is None:
             return
         with self._lock:
-            fraction = len(self._done) / len(BUILD_STAGES)
-        self._progress(round(fraction, 3), message)
+            fraction = build_fraction(len(self._done))
+        self._progress(fraction, message)
 
     def _write(self, name: str, detail: str | None, what: str) -> None:
         if self._log is None:

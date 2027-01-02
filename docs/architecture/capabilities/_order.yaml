@@ -127,6 +127,7 @@ cli:
 - policy set
 - rules compile
 - debug call
+- jobs watch
 - <provider> <cmd>
 - <provider> <admin-cmd>
 - freecad probe

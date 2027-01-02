@@ -19,7 +19,7 @@ An arrow names the stages `flow.advance` may move to. Move on with `flow.advance
 - `analysis`: optimise a part's shape under its load cases.
 - `env`: check that the build tools and providers are ready.
 - `flow`: the stage guide, and the moves between stages.
-- `jobs`: follow a long build or analysis until it ends, and read its result.
+- `jobs`: follow a long build or analysis until it ends, and read its result. Where you have a shell, run `benchhand jobs watch <job_id> &` in the project folder instead of sleeping or setting a timer: it prints a JSON line for each stage and finding, and exits when the job ends, 0 for pass, 1 fail, 3 unknown, 4 cancelled and 5 error.
 - `machine`: the user's machines, such as printers, that parts are made on.
 - `model`: build a saved version, and measure, section, inspect or compare its geometry.
 - `project`: open a project folder, or start a project in one.

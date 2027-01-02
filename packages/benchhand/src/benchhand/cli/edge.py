@@ -152,7 +152,12 @@ which may write beside a policy provider's lists (spec 009, FR-043). Such a call
 classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
 DEBUG_CALL = ("debug", "call")
-"""The command path of ``debug call``, the one command that runs a job service (FR-048)."""
+"""The command path of ``debug call``, which runs a job service to wait for the job its tool starts (FR-048)."""
+JOBS_WATCH = ("jobs", "watch")
+"""The command path of ``jobs watch``, which runs a job service to follow a job in the project's journal (bead
+bhn-ttpum)."""
+JOB_COMMANDS = frozenset({DEBUG_CALL, JOBS_WATCH})
+"""The commands that run a job service on a bound project."""
 INIT_COMMAND = ("init",)
 """The command path of ``benchhand init [FOLDER]``, the one command whose run binds a folder that holds no project
 yet: its ``FOLDER`` argument, or the working directory, is the run's project folder, so its ``project.open`` call with
@@ -844,7 +849,7 @@ def build_edge(
     )
     search = _search(loaded, host, providers)
     authorized: set[str] = set()
-    jobs_wanted = server or (tuple(command) == DEBUG_CALL and session.binding() is not None)
+    jobs_wanted = server or (tuple(command) in JOB_COMMANDS and session.binding() is not None)
     runtime = _runtime(session, (paths, roots, host), bound_limits) if jobs_wanted else None
     inputs = EdgeInputs(
         flags=decisions,

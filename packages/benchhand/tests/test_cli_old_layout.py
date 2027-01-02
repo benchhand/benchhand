@@ -28,6 +28,7 @@ COMMANDS: tuple[tuple[str, ...], ...] = (
     ("init", "--json"),
     ("version",),
     ("prime", "--json"),
+    ("jobs", "watch", "01KDG0A1B2C3D4E5F6G7H8J9K0"),
     ("serve",),
     ("install", "--harness", "claude-code", "--json"),
     ("replay", "--resume", "--json"),

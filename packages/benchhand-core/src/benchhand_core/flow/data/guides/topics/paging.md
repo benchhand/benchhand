@@ -16,4 +16,4 @@ Goal: Read a reply that came back in part, and keep long work readable.
 
 ## Long work
 
-A build or an analysis runs as a job. Its reply is `pending` with the job's handle: follow it with `jobs.status` until it ends, then read its result with `jobs.result`. Its result may come back in part too.
+A build or an analysis runs as a job. Its reply is `pending` with the job's handle: follow it until it ends with `benchhand jobs watch <job_id> &` in the background where you have a shell, never a sleep or a timer, or with `jobs.status`, then read its result with `jobs.result`. Its result may come back in part too.

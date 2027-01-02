@@ -283,6 +283,9 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
     # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
     ("gc",): (Row(tool="gc.collect", audit="project"),),
+    # bhn-ttpum: the world's project has no jobs journal, so the job is `jobs.unknown_job`, outcome error, exit 5
+    # (jobs_watch.py), with no call made and no journal made to say so.
+    ("jobs", "watch"): (Row(("01KDG0A1B2C3D4E5F6G7H8J9K0",), code=5, audit=None),),
     # bhn-ve3j8: `prime` reads the map, then the topic of the stage the world's project is at: two flow.guide calls.
     ("prime",): (Row(tool="flow.guide", calls=2, audit="project"),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
@@ -774,6 +777,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
     ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
+    ("jobs", "watch"): None,  # prints jobs/watch lines: it takes no --json
     ("prime",): JsonResult("ok", (), ("overview", "stage", "topics")),
     ("versions",): JsonResult("ok", (), ("previous", "total", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),

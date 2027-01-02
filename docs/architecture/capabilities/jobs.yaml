@@ -27,6 +27,7 @@ capabilities:
     contracts:
       - jobs/job.schema.json
       - jobs/tools.schema.json
+      - jobs/watch.schema.json
     prototype:
       - skills/cad-flow/scripts/process_lifecycle.py
     depends_on:

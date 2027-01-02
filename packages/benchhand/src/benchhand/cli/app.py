@@ -13,6 +13,7 @@ from benchhand.cli.edge import LimitOption
 from benchhand.cli.gc import gc
 from benchhand.cli.init import init
 from benchhand.cli.install import install
+from benchhand.cli.jobs_watch import jobs
 from benchhand.cli.mcp import mcp
 from benchhand.cli.prime import prime
 from benchhand.cli.recovered import recovered
@@ -27,6 +28,7 @@ app.add_typer(rules, name="rules")
 app.command("setup")(setup)
 app.add_typer(debug, name="debug")
 app.add_typer(recovered, name="recovered")
+app.add_typer(jobs, name="jobs")
 
 CORE_COMMANDS = frozenset(
     {
@@ -50,6 +52,8 @@ CORE_COMMANDS = frozenset(
         "prime",
         # design-v8.7 §5: the cleanup of the files write plans moved aside
         "recovered",
+        # bead bhn-ttpum: the watch of one job until it ends, `benchhand jobs watch <id>`
+        "jobs",
         # design-v8.7 §5: the finish of an interrupted write plan, by --resume or --abort
         "replay",
         # Reserved, though no command is registered under it: `record migrate` was removed (owner, 2026-12-21)

@@ -7,3 +7,4 @@
 
 import "./job.tsp";
 import "./tools.tsp";
+import "./watch.tsp";
