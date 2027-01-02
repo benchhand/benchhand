@@ -58,7 +58,7 @@ def test_doctor_json_and_the_mcp_tool_give_equal_checks_statuses_and_fixes(
     assert left.value.code == 1
     cli = json.loads(capsys.readouterr().out)
 
-    edge: Edge = make_edge(["doctor"])
+    edge: Edge = make_edge(["doctor"], uv=str(tmp_path / "bin" / "uv"))  # the uv main() finds on PATH
     mcp = edge.chain.call("env.doctor", b"{}", replace(edge.context(), surface=Surface.mcp))
     over_mcp = json.loads(mcp.model_dump_json(by_alias=True, exclude_none=True))
 

@@ -26,9 +26,12 @@ starts a warm-up nor reports one done. A file that appears where discovery found
 - ``provider.manifests``: the manifests and locations that have no provider name: an invalid manifest, an entry
   point or location outside its root, a selected name no provider has, and each location only a project's file
   names. The fix is the inspection's own.
-- ``provider.environment.<name>``: ``pass`` when a finished environment is there, ``fail`` after a failed or
-  stopped build, ``unknown`` while a build runs or when no warm-up of this session has looked, since an
-  environment state of ``missing`` implies nothing about the cache (spec 010, ``WarmState``).
+- ``provider.environment.<name>``: this process's warm-up state when it has one: ``pass`` when a finished
+  environment is there, ``fail`` after a failed or stopped build, ``unknown`` while a build runs. With none, the
+  environment store's record, read only (``ProviderHost.recorded``, bead bhn-kv5q6): ``pass`` when the environment
+  it names is built for the manifest's current inputs, as of when it was recorded; ``warn`` when it is built for
+  inputs that changed since; ``fail`` when none is built; ``unknown`` only when the store can't be read. It never
+  says ``ready`` from a record: an unlocked provider may resolve a newer wheel, which only ``--warm`` asks uv about.
 - :class:`ProviderEnvironmentSource` plans one automatic step for each runnable provider whose environment isn't
   there and the warm-up builds (FR-035), and runs the host's warm-up for it; ``env.setup`` plans it after its other
   sources (bhn-vlrmb).
@@ -62,6 +65,7 @@ from benchhand_core.env.setup import SetupContext, StepDone, StepFailed, StepOut
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, Source, select_fix
 from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
+from benchhand_core.providers.environments.record import RecordedEnvironment
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import WarmStart
 from benchhand_core.providers.inputs import InputFile
@@ -102,6 +106,11 @@ class ProviderView(Protocol):
     def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
         """The refusal of the first lock of the providers ``names`` that no longer holds the bytes its manifest's
         sha256 names, else None: the check a build makes first, which ``check_inputs`` leaves out."""
+        ...
+
+    def recorded(self, name: str) -> RecordedEnvironment:
+        """What the environment store records of the runnable provider ``name``, read only
+        (``ProviderHost.recorded``): how a plain doctor sees an environment another process built."""
         ...
 
 
@@ -193,9 +202,18 @@ _LOCK_SETUP_FIX = (
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
-_UNSEEN_REASON = (
-    "No warm-up has run in this process, and a plain doctor can't see an environment that another process built, "
-    "so it can't tell whether the environment is built."
+_WARM_FIX = "Run benchhand doctor --warm, which builds or checks the environment of {name}."
+_NOT_BUILT_REASON = "The environment store holds no finished environment of the provider."
+_UNREADABLE_REASON = (
+    "The environment store can't be read ({why}), so whether the environment is built is unknown."
+)
+_CHANGED_INPUTS_REASON = (
+    "The environment was built as of {at} for manifest inputs that have changed since, so it may not be the one a "
+    "build resolves now."
+)
+_BUILT_REASON = "Built as of {at}."
+_BUILT_UNLOCKED_REASON = (
+    "Built as of {at}. The provider has no lock, so benchhand doctor --warm checks for a newer wheel."
 )
 _SETTINGS_LABEL = "providers.manifests "
 """How discovery labels a manifest a settings file lists: this, then the location as the file gives it."""
@@ -548,12 +566,12 @@ class ProviderEnvironmentCheck(_Provider):
             CheckStatus.skip, reason=f"The provider isn't used ({why}), so nothing builds its environment."
         )
 
-    def _finished(self, facts: list[DoctorFact], warm: WarmState) -> DoctorCheck:
+    def _finished(self, facts: list[DoctorFact], warm: WarmState, reason: str | None = None) -> DoctorCheck:
         """A built environment passes only while its lock still holds the bytes its key came from: the cached state
         stays ``ready`` after the lock is removed or edited, though a build of it is refused."""
         failure = self._host.check_locks((self._name,))
         if failure is None:
-            return self._check(CheckStatus.pass_, facts=facts, warm=warm)
+            return self._check(CheckStatus.pass_, reason=reason, facts=facts, warm=warm)
         return self._check(
             CheckStatus.fail,
             reason=_LOCK_REASON,
@@ -589,10 +607,12 @@ class ProviderEnvironmentCheck(_Provider):
                 warm=warm,
             )
         if state.warm_up == "missing":
+            if entry.warm_gap is None:
+                return self._recorded(facts, warm)
             return self._check(
                 CheckStatus.unknown,
-                reason=_GAP_REASON if entry.warm_gap is not None else _UNSEEN_REASON,
-                fix=_build_fix(self._name, gap=entry.warm_gap is not None),
+                reason=_GAP_REASON,
+                fix=_build_fix(self._name, gap=True),
                 facts=facts,
                 warm=warm,
             )
@@ -605,6 +625,31 @@ class ProviderEnvironmentCheck(_Provider):
             facts=facts,
             warm=warm,
         )
+
+    @property
+    def _warm_fix(self) -> str:
+        return _WARM_FIX.format(name=self._name)
+
+    def _recorded(self, facts: list[DoctorFact], warm: WarmState) -> DoctorCheck:
+        """The check of an environment no warm-up of this process has looked at: what the environment store records
+        of it, read only (``ProviderHost.recorded``). A record never reads ``ready``: it says when the environment
+        was built, and a locked provider's record still passes only while its lock holds its bytes."""
+        found = self._host.recorded(self._name)
+        facts = [*facts, DoctorFact(name="recorded", value=found.state)]
+        if found.state == "unreadable":
+            why = found.reason or "unknown reason"
+            reason = _UNREADABLE_REASON.format(why=why)
+            return self._check(CheckStatus.unknown, reason=reason, fix=self._warm_fix, facts=facts, warm=warm)
+        if found.state == "absent" or found.at is None:
+            return self._check(
+                CheckStatus.fail, reason=_NOT_BUILT_REASON, fix=self._warm_fix, facts=facts, warm=warm
+            )
+        facts.append(DoctorFact(name="built_at", value=found.at))
+        if found.state == "changed":
+            reason = _CHANGED_INPUTS_REASON.format(at=found.at)
+            return self._check(CheckStatus.warn, reason=reason, fix=self._warm_fix, facts=facts, warm=warm)
+        template = _BUILT_REASON if found.locked else _BUILT_UNLOCKED_REASON
+        return self._finished(facts, warm, template.format(at=found.at))
 
 
 def _declared_facts(entry: ProviderInspection) -> list[DoctorFact]:
@@ -623,19 +668,12 @@ def _needs_of(entry: ProviderInspection) -> str:
 
 
 def _build_fix(name: str, *, gap: bool = False) -> str:
-    """The doctor's fix of an environment that isn't built: ``benchhand doctor --warm`` builds it and reports it
-    again, and ``benchhand setup`` plans a step that builds it once the user agrees (``ProviderEnvironmentSource``,
-    bhn-vlrmb). A ``gap`` provider, a FreeCAD one the warm-up builds nothing for, is built when it starts, so neither
-    can build it: the fix is a call that starts it. A plain doctor reads only the warm-ups of its own process
-    (bead bhn-z49g3), so the fix is the warm-up, which reuses what an earlier one built for the same key."""
+    """The doctor's fix of an environment that isn't built: ``benchhand doctor --warm``, which resolves its key,
+    reuses a finished environment of that key and builds one when none matches. A ``gap`` provider, a FreeCAD one
+    the warm-up builds nothing for, is built when it starts, so the fix is a call that starts it."""
     if gap:
         return _GAP_FIX.format(name=name)
-    return (
-        f"Run benchhand doctor --warm, which resolves the current environment key of {name}, reuses a finished "
-        "environment for that key and reports it ready, or builds a new one when none matches (a key changes when an "
-        "unlocked provider resolves a newer wheel) and reports its state; or benchhand setup, which plans that build "
-        "for your review."
-    )
+    return _WARM_FIX.format(name=name)
 
 
 def _failed_doctor_fix(name: str, failure: ProviderFailure, *, gap: bool = False) -> str:

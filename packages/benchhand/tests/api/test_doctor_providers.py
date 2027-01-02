@@ -138,17 +138,17 @@ def test_doctor_json_lists_the_environment_state_of_each_built_in_provider(repor
     ]
     for kernel in ("kernel_build123d", "kernel_cadquery"):
         check = environments[f"provider.environment.{kernel}"]
-        assert (check["status"], _facts(check)) == (
-            "unknown",
-            {"warm_up": "missing", "availability": "unavailable"},
+        assert (check["status"], _facts(check)) == (  # a fresh cache records no built environment
+            "fail",
+            {"warm_up": "missing", "availability": "unavailable", "recorded": "absent"},
         )
     check = environments["provider.environment.freecad"]
     assert check["title"] == "freecad environment"
     assert check["status"] == "skip"
     assert check["reason"] == "A freecad provider has no environment to build."
     sheet = environments["provider.environment.sheet_flatmat"]
-    assert (sheet["title"], sheet["status"]) == ("sheet-flatmat environment", "unknown")
-    assert _facts(sheet) == {"warm_up": "missing", "availability": "unavailable"}
+    assert (sheet["title"], sheet["status"]) == ("sheet-flatmat environment", "fail")
+    assert _facts(sheet) == {"warm_up": "missing", "availability": "unavailable", "recorded": "absent"}
 
 
 def test_the_sheet_flatmat_built_in_lock_is_exact_hashed_pins_with_benchhands_own_three_unpublished() -> None:

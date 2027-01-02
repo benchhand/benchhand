@@ -131,7 +131,7 @@ def _unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return dict(pairs)
 
 
-def _read_root_file(folder: Path, name: str, cap: int) -> bytes:
+def read_root_file(folder: Path, name: str, cap: int) -> bytes:
     """The bytes of ``folder/name``, a regular file of at most ``cap`` bytes. The folder is resolved, as the provider
     resolves the environment it is given, and the file is opened directly, as the provider opens it
     (``benchhand_cad_app_freecad.runtime_report``): never through a link, without waiting for a writer, and needing
@@ -168,7 +168,7 @@ def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:
     folder is refused unread, and it must hold exactly one member, ``key``, once: a marker that names a key twice
     is refused whichever value comes last. A link in its place is refused too."""
     try:
-        raw = _read_root_file(folder, MARKER_FILE, MAX_MARKER_BYTES)
+        raw = read_root_file(folder, MARKER_FILE, MAX_MARKER_BYTES)
     except NotRegularFileError:
         return "the marker isn't a regular file"
     except FileOverCapError:
@@ -254,7 +254,7 @@ def _record_problem(folder: Path, record: RootRecord) -> str | None:
     """Why the folder's ``record.name`` doesn't hold ``record.content``, or None. It is read as a regular file up to
     the length of the content, so a link, a FIFO or a folder is refused unread and a longer file is refused at once."""
     try:
-        raw = _read_root_file(folder, record.name, len(record.content))
+        raw = read_root_file(folder, record.name, len(record.content))
     except NotRegularFileError:
         return f"the environment's {record.name} isn't a regular file"
     except FileNotFoundError:

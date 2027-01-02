@@ -143,6 +143,11 @@ from benchhand_core.providers.environments.key import (
     ResolvedDistribution,
     pinned_files,
 )
+from benchhand_core.providers.environments.record import (
+    RecordedEnvironment,
+    declared_inputs,
+    recorded_environment,
+)
 from benchhand_core.providers.environments.store import (
     ENV_KEY_VARIABLE,
     locate_environment,
@@ -194,6 +199,8 @@ from benchhand_core.providers.uses import UseLedger
 
 ADDON_FETCH_TIMEOUT_LIMIT = "freecad.addon_fetch_timeout_s"
 """The limit of a ``freecad`` environment build's addon fetches, which the host resolves once from its settings."""
+_NO_STORE = "the host has no environment cache, as uv isn't found or BENCHHAND_CACHE_DIR names none"
+"""Why the store isn't read by a host with no environment builder: fixed text, no path."""
 
 Reload = Callable[[], LoadedConfig[BenchhandConfig]]
 """A fresh load of the session's settings files, made as the host's own ``loaded`` was (bead bhn-krsec)."""
@@ -257,6 +264,10 @@ class HostEvidence:
     def launch(self, name: str) -> str | None:
         """The launch digest of the runnable provider ``name`` in the snapshot, or None when it isn't runnable."""
         return self.snapshot.launch(name)
+
+    def recorded(self, name: str) -> RecordedEnvironment:
+        """``ProviderHost.recorded`` of the snapshot's provider ``name``."""
+        return self.host.recorded(name, self.snapshot)
 
 
 def _changed_launches(held: Mapping[str, str], found: Mapping[str, str]) -> set[str]:
@@ -724,6 +735,21 @@ class ProviderHost:
         if self._warmer is None:
             return EnvironmentState(name, "missing", "unavailable")
         return self._warmer.state(name, snapshot.launch(name) or "")
+
+    def recorded(self, name: str, snapshot: HostSnapshot | None = None) -> RecordedEnvironment:
+        """What the environment store records of the runnable provider ``name`` of ``snapshot``, or of the one the
+        host holds now (``record.recorded_environment``): read only, so it resolves, builds and downloads nothing,
+        and sees an environment another process built (bead bhn-kv5q6). ``unreadable`` when the host has no
+        environment cache to read, ``absent`` for a provider that isn't runnable."""
+        provider = (snapshot or self._current()).provider(name)
+        if provider is None:
+            return RecordedEnvironment("absent")
+        cache = self.environment_cache
+        if cache is None and self._warmer is not None:
+            cache = self._warmer.cache  # a host handed a warmer builds under its builder's cache
+        if cache is None:
+            return RecordedEnvironment("unreadable", reason=_NO_STORE)
+        return recorded_environment(cache, provider.manifest)
 
     @property
     def input_roots(self) -> InputRoots:
@@ -1552,6 +1578,7 @@ def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
         lock,
         tuple(getattr(environment, "files", None) or ()),
         _release_pins(provider),
+        declared_inputs(provider.manifest),
     )
 
 

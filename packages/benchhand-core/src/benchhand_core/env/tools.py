@@ -55,11 +55,12 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.freecad.host import Host
 from benchhand_core.harness.check import HostsCheck
 from benchhand_core.harness.hosts import HostPlaces
+from benchhand_core.kernel.fea_stage import SOLVER
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.providers.inputs import InputFile
 
-from .checks import CheckSource, ConfigCheck, phase3_sources
+from .checks import CheckSource, ConfigCheck, FeaSolver, phase3_sources
 from .doctor import DoctorService, fold_status
 from .findings import doctor_findings
 from .freecad_check import FreeCADCheck
@@ -181,6 +182,16 @@ def _readback(host: DoctorProviders | None) -> tuple[CheckSource, ...]:
     return KernelReadbackLockCheck(host), KernelReadbackCheck(host)
 
 
+def _fea_solver(evidence: ProviderEvidence | None) -> FeaSolver | None:
+    """The provider FEA solves on and whether the snapshot runs it, or None with no provider host to ask."""
+    if evidence is None:
+        return None
+    runnable = any(
+        each.name == SOLVER and each.authorization == "runnable" for each in evidence.inspect().providers
+    )
+    return FeaSolver(SOLVER, runnable)
+
+
 def _host_of(
     call: CallState, providers: DoctorProviders | None, hosts: Callable[[Path], DoctorProviders | None] | None
 ) -> DoctorProviders | None:
@@ -240,6 +251,8 @@ def env_doctor_body(
             hosts=HostsCheck(
                 HostPlaces(inputs.home, inputs.environ, call.context.project_root), on_read=reads.__setitem__
             ),
+            fea_solver=_fea_solver(evidence),
+            on_read=reads.__setitem__,
         )
         service = DoctorService(
             sources, benchhand_version=call.context.benchhand_version, provider_names=names

@@ -45,6 +45,7 @@ from benchhand_core.env import (
     CheckSource,
     ConfigCheck,
     DoctorService,
+    FeaSolver,
     FeaSolverCheck,
     FreeCADCheck,
     GitCheck,
@@ -1028,8 +1029,7 @@ def test_fea_without_a_project_is_skipped() -> None:
     assert check.reason
 
 
-def test_a_v8_project_skips_because_its_files_hold_no_fea_setting(tmp_path: Path) -> None:
-    """A v8 project has no design/ folder and no product.yaml (design-v8.7 §1), so nothing enables FEA yet."""
+def test_a_project_with_no_provider_host_skips_saying_the_doctor_doesnt_assess_fea(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
     (project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
@@ -1037,6 +1037,61 @@ def test_a_v8_project_skips_because_its_files_hold_no_fea_setting(tmp_path: Path
     assert (check.status, check.required) == (S, False)
     assert check.reason is not None
     assert "a pass doesn't say a strength simulation can run" in check.reason
+
+
+def fea_project(tmp_path: Path, part: str = 'pn = "P-001"\n') -> Path:
+    project = tmp_path / "project"
+    (project / "parts" / "P-001").mkdir(parents=True)
+    (project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
+    (project / "parts" / "P-001" / "part.toml").write_text(part, encoding="utf-8")
+    return project
+
+
+SOLVER = FeaSolver("solver-calculix", runnable=True)
+
+
+def test_fea_with_the_solver_selected_and_no_load_case_skips_saying_fea_is_available(tmp_path: Path) -> None:
+    """Bead bhn-kv5q6: the owner's doctor read "no FEA setting" with solver-calculix installed, as if FEA were
+    missing. The skip now names the solver and says that no part has a load case yet, so nothing runs."""
+    check = only(FeaSolverCheck(fea_project(tmp_path), SOLVER))
+    assert (check.status, check.required, check.fix) == (S, False, None)
+    assert check.reason == (
+        "FEA is available through the solver-calculix provider. No part of the project has a load case yet, so "
+        "nothing runs."
+    )
+
+
+def test_fea_with_the_solver_selected_and_a_load_case_skips_saying_a_build_analyses_it(
+    tmp_path: Path,
+) -> None:
+    part = 'pn = "P-001"\n\n[[load_case]]\nid = "lift"\n'
+    project = fea_project(tmp_path, part)
+    reads: dict[str, bytes] = {}
+    check = only(FeaSolverCheck(project, SOLVER, reads.__setitem__))
+    assert reads == {"parts/P-001/part.toml": part.encode()}  # the stamp names the bytes that decided it
+    assert check.status is S
+    assert check.reason is not None
+    assert check.reason.startswith(
+        "FEA is available through the solver-calculix provider, and a build analyses the project's load cases."
+    )
+
+
+def test_fea_whose_solver_isnt_selected_skips_with_the_select_fix(tmp_path: Path) -> None:
+    check = only(FeaSolverCheck(fea_project(tmp_path), FeaSolver("solver-calculix", runnable=False)))
+    assert check.status is S
+    assert (
+        check.reason
+        == "The FEA solver provider solver-calculix isn't selected, so a build analyses no load case."
+    )
+    assert check.fix is not None and "solver-calculix" in check.fix
+
+
+def test_fea_with_the_solver_selected_and_no_project_open_says_there_is_no_load_case() -> None:
+    check = only(FeaSolverCheck(None, SOLVER))
+    assert check.reason == (
+        "FEA is available through the solver-calculix provider. No project is open, so there is no load case to "
+        "analyse."
+    )
 
 
 # git
@@ -1377,7 +1432,7 @@ def test_doctor_manifest_checks_validate_without_starting_a_provider(
     live.host.close()
 
 
-def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_one(
+def test_doctor_environment_check_fails_before_a_build_and_passes_after_it(
     tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
     live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
@@ -1386,13 +1441,13 @@ def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_
     after = by_id(provider_report(tmp_path, live))["provider.environment.beta"]
     live.host.close()
     assert before.warm is not None and after.warm is not None
-    assert (before.status, before.warm.state.value) == (U, "missing")
-    assert before.fix is not None
-    assert before.fix.startswith(
-        "Run benchhand doctor --warm, which resolves the current environment key of beta"
-    )
-    assert "reuses a finished environment for that key" in before.fix
-    assert "builds a new one when none matches" in before.fix
+    assert (before.status, before.warm.state.value) == (
+        F,
+        "missing",
+    )  # no warm-up here, and the store has none
+    assert before.reason == "The environment store holds no finished environment of the provider."
+    assert before.fix == "Run benchhand doctor --warm, which builds or checks the environment of beta."
+    assert facts_of(before)["recorded"] == "absent"
     assert (after.status, after.fix, after.reason) == (P, None, None)
     assert (after.warm.state.value, facts_of(after)) == (
         "finished",
@@ -1470,6 +1525,9 @@ class Sorting:
 
     def check_locks(self, names: Any) -> Any:
         return self.host.check_locks(names)
+
+    def recorded(self, name: str) -> Any:
+        return self.host.recorded(name)
 
 
 def test_doctor_manifest_check_keeps_the_reserved_name_facts_and_action_beside_a_more_severe_finding(

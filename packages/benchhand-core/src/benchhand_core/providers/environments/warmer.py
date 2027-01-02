@@ -40,6 +40,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Literal
 
 from benchhand_core.config.provider_limits import ENTRIES
@@ -599,6 +600,11 @@ class EnvironmentWarmer:
         self._threads = [*(kept for kept in self._threads if kept.is_alive()), thread]
 
     # ---- what the doctor reads
+
+    @property
+    def cache(self) -> Path:
+        """The cache folder its builder builds and records environments under."""
+        return self._builder.cache
 
     def state(self, provider: str, launch: str | None = None) -> EnvironmentState:
         """The environment state of the provider's launch ``launch`` now, or of whatever it has for None: a job or
