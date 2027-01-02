@@ -14,7 +14,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = ["benchhand-provider", "scikit-topt==0.3.15"]
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-xdist==3.8.0"]
+dev = ["pytest>=8.3", "pytest-xdist==3.9.0"]
 
 [tool.uv.sources]
 benchhand-provider = { path = "../../packages/benchhand-provider" }
