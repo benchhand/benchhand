@@ -308,18 +308,32 @@ def test_a_step_the_mount_measured_removed_after_checks_json_withdraws_its_pass(
     ]
 
 
-@pytest.mark.parametrize(
-    "role",
-    [
-        "assemble/models/assembly/scene.step",
-        "assemble/models/assembly/scene.glb",
-        "step/product.step",
-        "viewer/product.glb",
-    ],
+SURFACES = ("checks", "checks.json", "report")
+WITHDRAWN = ("unknown", "build.output_changed")
+FIXED = ("not_applicable", "joint.fixed")
+
+
+def _withdrawn_rows(done: BuildDone) -> None:
+    """The mount and each measured sweep row of ``done`` read unknown with ``build.output_changed`` on every surface,
+    and each fixed joint's declared exemption stays as it is."""
+    assert late_lost(done, "mount") == [(surface, "j-007", *WITHDRAWN) for surface in SURFACES]
+    swept = {"j-003/high": WITHDRAWN, "j-003/low": WITHDRAWN, "j-007": FIXED, "j-008": FIXED, "j-009": FIXED}
+    assert late_lost(done, "joint_sweep") == sorted(
+        (surface, subject, *outcome) for surface in SURFACES for subject, outcome in swept.items()
+    )
+
+
+ASSEMBLY_ROLES = (
+    "assemble/models/assembly/scene.step",
+    "assemble/models/assembly/scene.glb",
+    "step/product.step",
+    "viewer/product.glb",
 )
-@pytest.mark.parametrize("check", ["mount", "joint_sweep"])
+
+
+@pytest.mark.parametrize("role", ASSEMBLY_ROLES)
 def test_a_file_of_the_assembly_removed_after_checks_json_withdraws_each_assembly_row_judged_from_its_scene(
-    seated: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str, check: str
+    seated: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str
 ) -> None:
     """Bead bhn-lv50v: the mount and the joint sweep were measured over the scene the assemble stage wrote. When a
     scene or product file of that stage is removed just after ``checks.json``, the build has no receipt and each of
@@ -331,12 +345,39 @@ def test_a_file_of_the_assembly_removed_after_checks_json_withdraws_each_assembl
     done, _ = _build(*seated)
 
     assert not (done.job.folder / "receipt.json").exists()
-    found = late_lost(done, check)
-    assert found, "the build made the rows"
-    kept = {("not_applicable", "joint.fixed")}  # a declared exemption is never withdrawn
-    judged = [each for each in found if each[2:] not in kept]
-    assert judged, "the build measured a row"
-    assert {(status, reason) for _, _, status, reason in judged} == {("unknown", "build.output_changed")}, (
-        found
-    )
-    assert {surface for surface, *_ in judged} == {"checks", "checks.json", "report"}, found
+    _withdrawn_rows(done)
+
+
+@pytest.mark.parametrize("role", ["step/LMP-0001.step", "assemble/models/assembly/scene.step"])
+def test_a_file_replaced_while_the_commit_gate_waits_withdraws_the_assembly_rows_and_writes_no_receipt(
+    seated: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    """PR #1903 review r1 (P1): the outputs are still the measured files when the build asks its commit gate, which
+    replaces one, then lets the receipt through. The build reads them again after the gate, so it fails with
+    ``build.output_changed``, writes no receipt, and each mount and measured sweep row the file was judged from is
+    withdrawn on every surface. The old code wrote the receipt from the check before the gate."""
+    project, version = seated
+    jobs: list[Path] = []
+
+    def settle() -> bool:
+        (job,) = jobs
+        (job / role).write_bytes(b"other bytes than the measured file\n")
+        return True
+
+    kernel = FakeKernel(measured=_measuring)
+    real = build_job.publish_in_job
+
+    def seen(job: Any, relative: str, data: bytes) -> Any:
+        if job.folder not in jobs:
+            jobs.append(job.folder)
+        return real(job, relative, data)
+
+    monkeypatch.setattr(build_job, "publish_in_job", seen)
+
+    done = build_version(project.open(), kernel, BuildCall(version, new_ulid(), None, settle=settle))
+
+    assert isinstance(done, BuildDone), done
+    assert done.failed
+    assert "build.output_changed" in {each.code for each in done.errors}, done.errors
+    assert not (done.job.folder / "receipt.json").exists()
+    _withdrawn_rows(done)

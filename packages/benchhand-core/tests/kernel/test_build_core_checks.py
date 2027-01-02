@@ -35,7 +35,7 @@ from benchhand_core.release.requirements import by_pair, requirements_met
 from project.save_support import World, saved, saving_failed_checks, world
 
 from kernel.test_build_document import MeasuringKernel, record_of
-from kernel.test_build_job import LAMP_PAIRS, interference_reply
+from kernel.test_build_job import LAMP_PAIRS, interference_reply, late_lost
 from kernel.test_build_reuse import _build as _build_reuse
 from kernel.test_build_reuse import _edit, _lamp, _save, _states
 
@@ -413,6 +413,63 @@ def test_one_interference_request_names_every_pair_of_the_scene_and_each_gets_a_
     assert {_outcome(each) for each in found.values()} == {("pass", None)}
 
 
+ASSEMBLY_ROLES = (
+    "assemble/models/assembly/scene.step",
+    "assemble/models/assembly/scene.glb",
+    "step/product.step",
+    "viewer/product.glb",
+)
+"""The four files of the assemble stage, each the scene the interference request was built from."""
+
+
+@pytest.mark.parametrize("role", ASSEMBLY_ROLES)
+def test_a_file_of_the_assembly_removed_after_checks_json_withdraws_each_interference_pass(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    """PR #1903 review r1 (P1): the interference was measured over the scene the assemble stage wrote. A file of that
+    stage removed just after ``checks.json`` leaves the build with no receipt and each pair that passed unknown with
+    ``build.output_changed`` in ``checks.json`` and the build's checks. The old map judged the pairs only from the
+    parts' files, so they stayed passing."""
+    _after_checks(monkeypatch, lambda folder: (folder / role).unlink())
+
+    done = _build(*lamp, MeasuringKernel())
+
+    assert not (done.job.folder / "receipt.json").exists()
+    written, returned = _surfaces(done)
+    for surface in (written, returned):
+        pairs = {
+            subject: outcome for (check, subject), outcome in surface.items() if check == "no_interference"
+        }
+        assert pairs == dict.fromkeys(LAMP_PAIRS, ("unknown", "build.output_changed"))
+
+
+@pytest.mark.parametrize("role", ["assemble/models/assembly/scene.step", "step/product.step"])
+def test_a_file_of_the_assembly_lost_before_the_measurement_withdraws_each_interference_pass(
+    lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    """PR #1903 review r1 (P2): the same file removed just before the measurement fails the assembly, and each pair
+    that passed reads unknown with ``build.output_changed`` in ``checks.json`` and the build's checks. The old code
+    credited them as measured, since the measurement withdrew only results judged from a failed part."""
+    measure = build_job._measured  # noqa: SLF001
+
+    def lost(job: Any, plan: Any) -> Any:
+        (job.folder / role).unlink()
+        return measure(job, plan)
+
+    monkeypatch.setattr(build_job, "_measured", lost)
+
+    done = _build(*lamp, MeasuringKernel())
+
+    assert done.failed
+    assert not (done.job.folder / "receipt.json").exists()
+    written, returned = _surfaces(done)
+    for surface in (written, returned):
+        pairs = {
+            subject: outcome for (check, subject), outcome in surface.items() if check == "no_interference"
+        }
+        assert pairs == dict.fromkeys(LAMP_PAIRS, ("unknown", "build.output_changed"))
+
+
 PRESS_LIMITS = (
     'b = { occ = "base-bushing", feature = "knurl" }\n'
     'fit = { hole = "a", limits = { a = { size_mm = 5.0, lower_mm = 0.0, upper_mm = 0.012 }, '
@@ -454,6 +511,36 @@ def test_a_press_fit_is_sent_with_its_features_and_a_file_of_both_parts_entries(
         "LMP-0001": ["seat"],
         "LMP-0008": ["knurl"],
     }
+
+
+def test_a_features_document_a_press_fit_sweep_resolved_removed_after_checks_json_withdraws_its_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1903 review r1 (P1): the joint sweep resolved IF-001's press fit from the fresh features documents of
+    LMP-0001 and LMP-0008. LMP-0001's is removed just after ``checks.json``: the build has no receipt, and each sweep
+    row that passed reads unknown with ``build.output_changed`` in ``checks.json``, the build's checks and the report,
+    while a declared exemption stays. The old map held no features document, so they stayed passing."""
+    project = world(tmp_path, lamp=True)
+    _edit(project.folder / "interfaces.toml", 'b = { occ = "base-bushing", feature = "knurl" }', PRESS_LIMITS)
+    version = saved(project.save("IF-001 states its limits")).version
+    kernel = MeasuringKernel(features=_features(**ALL_FEATURES))
+    _after_checks(
+        monkeypatch, lambda folder: next(folder.glob("kernel/*/parts/LMP-0001/features.json")).unlink()
+    )
+
+    done = _build(project, version, kernel)
+
+    ((_, request),) = kernel.sweeps
+    assert request.features is not None, "the sweep resolved a press fit"
+    assert not (done.job.folder / "receipt.json").exists()
+    found = late_lost(done, "joint_sweep")
+    assert {(status, reason) for _, _, status, reason in found} == {
+        ("unknown", "build.output_changed"),
+        ("not_applicable", "joint.fixed"),
+    }, found
+    withdrawn = [each for each in found if each[3] == "build.output_changed"]
+    assert {surface for surface, *_ in withdrawn} == {"checks", "checks.json", "report"}
+    assert {subject for _, subject, *_ in withdrawn} == {"j-003/low", "j-003/high"}
 
 
 def _overlapping(overlaps: dict[tuple[str, str], list[dict[str, Any]]]) -> MeasuringKernel:

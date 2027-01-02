@@ -55,7 +55,7 @@ from benchhand_core.report import JSON_PATH, PDF_PATH
 from project.save_support import World, saved, world
 
 from kernel.test_build_process import ProcessFake
-from kernel.test_build_reuse import BUILD123D, CADQUERY, KEYS, LINUX, Accessor
+from kernel.test_build_reuse import BUILD123D, CADQUERY, KEYS, LINUX, Accessor, _mounted
 
 NO_SOURCE = IndexSource("")
 RESOLVED = (
@@ -571,16 +571,18 @@ def test_a_lost_glb_and_a_pdf_that_cant_be_put_again_leave_outputs_present_faili
     ``outputs_present`` can't go on saying every planned output is present with that PDF's digest: it fails with
     ``output.missing`` naming the PDF, in ``checks.json``."""
     project, version, _ = lamp
-    replace_file = build_documents.replace_in_job
+    publish_file = build_documents.publish_in_job
     jobs: list[Any] = []
+    put: list[str] = []
 
-    def refusing(job: Any, relative: str, data: bytes) -> Any:
+    def refusing(job: Any, relative: str, data: bytes) -> Any:  # the first PDF is put, the second refused
         jobs.append(job)
-        if relative == PDF_PATH:
+        if relative == PDF_PATH and relative in put:
             return error("build.path_refused", relative, f"{relative} can't be put")
-        return replace_file(job, relative, data)
+        put.append(relative)
+        return publish_file(job, relative, data)
 
-    monkeypatch.setattr(build_documents, "replace_in_job", refusing)
+    monkeypatch.setattr(build_documents, "publish_in_job", refusing)
     _unlink_fresh_glb(monkeypatch)
     kernel = Launching()
     call = BuildCall(version, new_ulid(), None, processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel))
@@ -619,3 +621,50 @@ def test_a_report_put_again_after_a_late_loss_is_credited_with_its_new_digests(
 def _present_of(folder: Path) -> dict[str, Any]:
     checks = _json(folder / "checks.json")["checks"]
     return next(each for each in checks if each["check"] == "outputs_present")
+
+
+REPLACED = b"another writer's report, not this build's\n"
+
+
+def test_a_report_another_writer_put_is_never_removed_when_a_receiptless_build_withdraws_its_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1903 review r1 (P1): the report's PDF can't be put, so the build is due no receipt. Just after
+    ``checks.json``, the product GLB and one of a part's print files are removed and ``report/report.json`` is
+    replaced with another writer's bytes. Every loss goes in one map: the mount measured over the lost scene is
+    withdrawn, ``outputs_present`` lists the GLB missing, and the report rendered again is put around the replaced
+    file, which stays as that writer left it. The old code kept the assembly's loss apart, so ``outputs_present``
+    never counted the GLB, and it removed the replaced file to put its own."""
+    project, version = _mounted(tmp_path)
+    put = build_documents.publish_in_job
+
+    def refusing(job: Any, relative: str, data: bytes) -> Any:
+        if relative == PDF_PATH:
+            return error("build.path_refused", relative, f"{relative} can't be put")
+        return put(job, relative, data)
+
+    publish = build_job.publish_in_job
+
+    def then_damage(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (job.folder / "viewer" / "product.glb").unlink()
+            min((job.folder / "print").glob("*.3mf")).unlink()
+            (job.folder / JSON_PATH).write_bytes(REPLACED)
+        return published
+
+    monkeypatch.setattr(build_documents, "publish_in_job", refusing)
+    monkeypatch.setattr(build_job, "publish_in_job", then_damage)
+
+    done = _build(project, version, kernel=Launching())
+
+    folder = done.job.folder
+    assert not (folder / "receipt.json").exists()
+    assert (folder / JSON_PATH).read_bytes() == REPLACED
+    checks = _json(folder / "checks.json")["checks"]
+    mounts = [(each["status"], each.get("reason")) for each in checks if each["check"] == "mount"]
+    assert mounts == [("unknown", "build.output_changed")]
+    assert [(each.status.value, each.reason) for each in done.checks if each.check == "mount"] == mounts
+    present = _present_of(folder)
+    assert (present["status"], present["reason"]) == ("fail", "output.missing")
+    assert "viewer/product.glb" in present["report"]["missing"]

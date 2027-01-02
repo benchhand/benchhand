@@ -50,7 +50,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, GUIDE_ROLE, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.field_image import FieldImage
 from benchhand_core.kernel.scene import Built
-from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, remove_in_job, replace_in_job
+from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, remove_in_job
 from benchhand_core.record.finding import error
 from benchhand_core.report import JSON_PATH, BuildOutcome, ReportRefusedError, build_report, render_report
 from benchhand_core.report.build import ReportSource
@@ -64,6 +64,8 @@ __all__ = [
     "DocumentInputs",
     "Documents",
     "publish_documents",
+    "put_documents",
+    "render_documents",
     "republish_documents",
     "retire_documents",
 ]
@@ -129,17 +131,29 @@ def publish_documents(job: Job, inputs: DocumentInputs) -> Documents:
 def republish_documents(job: Job, inputs: DocumentInputs, roles: Sequence[str]) -> Documents:
     """Render the viewer and the report of ``inputs`` again and put each file at one of ``roles``, once
     :func:`retire_documents` took the old one away (bead bhn-vuawl): for a build with no receipt whose results
-    changed since, so no file credits a result the build withdrew. The sha256 and size of each file put, by role, and
-    the first refusal: a refused render puts none, and a refused file leaves the files put before it."""
+    changed since, so no file credits a result the build withdrew. A refused render puts none; else as
+    :func:`put_documents`."""
     rendered = _rendered(job, inputs)
     if isinstance(rendered, Finding):
         return Documents(error=rendered, roles=tuple(roles))
+    return put_documents(job, rendered, roles)
+
+
+def render_documents(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:
+    """The bytes of every file of the viewer and the report of ``inputs``, by role, or the refusal of either."""
+    return _rendered(job, inputs)
+
+
+def put_documents(job: Job, rendered: Mapping[str, bytes], roles: Sequence[str]) -> Documents:
+    """Put each ``rendered`` file at one of ``roles``, once :func:`retire_documents` took the old one away. Each is
+    put create-only, so a file another writer put at a role since its retirement stays as it is (bead bhn-lv50v). The
+    sha256 and size of each file put, by role, and the first refusal, which leaves the files put before it."""
     published: dict[str, tuple[str, int]] = {}
     for role in roles:
         data = rendered.get(role)
         if data is None:
             continue
-        written = replace_in_job(job, role, data)
+        written = _publish(job, role, data)
         if isinstance(written, Finding):
             return Documents(published, written, tuple(roles))
         published[role] = (hashlib.sha256(data).hexdigest(), len(data))

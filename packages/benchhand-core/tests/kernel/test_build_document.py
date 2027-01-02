@@ -857,16 +857,18 @@ def test_a_report_whose_pdf_cant_be_put_again_after_a_late_loss_leaves_no_file_o
     corrected render."""
     project, version, _ = lamp
     _after_checks(monkeypatch, _removed)
-    replace_file = build_documents.replace_in_job
+    publish_file = build_documents.publish_in_job
     jobs: list[Any] = []
+    put: list[str] = []
 
-    def refusing(job: Any, relative: str, data: bytes) -> Any:
+    def refusing(job: Any, relative: str, data: bytes) -> Any:  # the first PDF is put, the second refused
         jobs.append(job)
-        if relative == PDF_PATH:
+        if relative == PDF_PATH and relative in put:
             return error("build.path_refused", relative, f"{relative} can't be put")
-        return replace_file(job, relative, data)
+        put.append(relative)
+        return publish_file(job, relative, data)
 
-    monkeypatch.setattr(build_documents, "replace_in_job", refusing)
+    monkeypatch.setattr(build_documents, "publish_in_job", refusing)
 
     done = build_version(
         project.open(), MeasuringKernel(), BuildCall(version, new_ulid(), document=FakeFreeCAD())
@@ -897,7 +899,7 @@ def test_a_kill_while_the_report_is_rendered_again_leaves_no_report_showing_the_
 
     def killed(job: Any, inputs: Any) -> Any:
         jobs.append(job)
-        if len(jobs) == 2:
+        if len(jobs) == 3:  # the first render, the one the measurement leaves, then the late recheck's
             raise KeyboardInterrupt
         return render(job, inputs)
 
@@ -908,7 +910,7 @@ def test_a_kill_while_the_report_is_rendered_again_leaves_no_report_showing_the_
             project.open(), MeasuringKernel(), BuildCall(version, new_ulid(), document=FakeFreeCAD())
         )
 
-    assert len(jobs) == 2
+    assert len(jobs) == 3
     assert [role for role in (JSON_PATH, INDEX_PATH, PDF_PATH) if (jobs[0].folder / role).exists()] == []
     assert not (jobs[0].folder / "receipt.json").exists()
 
