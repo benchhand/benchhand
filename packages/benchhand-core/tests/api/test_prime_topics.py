@@ -14,7 +14,6 @@ reaches the agent whole, within its budget, and that a measurable requirement le
 
 from __future__ import annotations
 
-import re
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,10 +24,8 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult, 
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_core.checks.mass import mass_target
-from benchhand_core.codes import CODES
 from benchhand_core.flow.loader import shipped_source
 from benchhand_core.guide.topics import CROSS_TOPICS, STAGE_TOPIC_BUDGET_BYTES, TOPIC_BUDGET_BYTES
-from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.process.fdm.plates import Footprint, layout
 from benchhand_core.project.checks.requirements import MEASURES
 from benchhand_core.project.ulid import new_ulid
@@ -39,9 +36,6 @@ from project.save_support import saved, world
 
 from api.test_build_tools import Server, make_server
 
-TOOLISH = re.compile(r"`([a-z][a-z0-9_]*)\.(?!(?:py|toml|json|md)`)([a-z][a-z0-9_]*)`")
-"""A backquoted dotted name, such as `record.edit` or `motion.hold`: a tool when its first word is a tool family and
-it is no finding code, as `machine.missing` is, and no file, as `model.py` is."""
 UNBOUND = "requirement.unbound"
 MEASURED = {
     "mass_target": ("mass", "<PN>"),
@@ -91,21 +85,17 @@ def test_the_overview_lists_every_stage_then_every_cross_cutting_topic_and_the_p
     assert all(f"`{each['topic']}`" in overview["overview"] for each in overview["topics"])
 
 
-def test_every_topic_fits_its_budget_and_names_only_tools_the_registry_holds(server: Server) -> None:
-    """bhn-ve3j8: each topic is served whole within its budget, and a tool it names exists: a topic can't point the
-    agent at a tool that was renamed or removed."""
-    families = {name.partition(".")[0] for name in v8_tool_names()}
+def test_every_topic_is_served_whole_within_its_budget(server: Server) -> None:
+    """bhn-ve3j8: each topic is served whole within its budget. The names a topic uses are held to what the server
+    lists by ``test_served_guides``, on one served client, so they aren't judged a second time here (bhn-5difi)."""
     stages = set(_stages())
     misfits = []
     for entry in _guide(server, overview=True)["topics"]:
         payload = _guide(server, topic=entry["topic"])
         size = len(payload["text"].encode())
         budget = STAGE_TOPIC_BUDGET_BYTES if entry["topic"] in stages else TOPIC_BUDGET_BYTES
-        named = {f"{one}.{two}" for one, two in TOOLISH.findall(payload["text"]) if one in families} - set(
-            CODES
-        )
-        if payload["topic"] != entry["topic"] or size > budget or named - v8_tool_names():
-            misfits.append((entry["topic"], size, budget, sorted(named - v8_tool_names())))
+        if payload["topic"] != entry["topic"] or size > budget:
+            misfits.append((entry["topic"], size, budget))
     assert misfits == []
 
 

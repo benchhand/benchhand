@@ -10,9 +10,11 @@ open with the message, so a host that cuts them at 512 characters keeps all of i
 from __future__ import annotations
 
 import functools
+from collections.abc import Collection
 
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.overview import brief
+from benchhand_core.middleware.registry import served_tool_names
 
 __all__ = [
     "BOOTSTRAP_MESSAGE",
@@ -32,11 +34,16 @@ INSTRUCTIONS_BUDGET_BYTES = 1_024
 """The most the server instructions may hold, in UTF-8 bytes: a host loads them into every session's context."""
 
 
+def server_instructions(enabled_flags: Collection[str]) -> str:
+    """The server instructions of a run whose edge turned on ``enabled_flags``: the bootstrap message, then the agent
+    map in brief, made from the shipped flow and the tools the run serves so it can't go stale."""
+    return _instructions(frozenset(enabled_flags))
+
+
 @functools.cache
-def server_instructions() -> str:
-    """The server instructions: the bootstrap message, then the agent map in brief, made from the shipped flow and
-    the tool registry so it can't go stale."""
-    return f"{BOOTSTRAP_MESSAGE}\n\n{brief(GuideReader(GuidePackage.shipped(), lambda _read: None))}"
+def _instructions(enabled_flags: frozenset[str]) -> str:
+    reader = GuideReader(GuidePackage.shipped(), lambda _read: None, served_tool_names(enabled_flags))
+    return f"{BOOTSTRAP_MESSAGE}\n\n{brief(reader)}"
 
 
 SKILL_NAME = "benchhand"

@@ -40,6 +40,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
+from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.tools import wiring
 from repo_support import CHECKOUT
@@ -198,7 +199,7 @@ def _registry_with_the_guide_body() -> ToolRegistry:
 
     def body(state: CallState) -> Envelope:
         assert isinstance(state.input, GuideRequest)
-        reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
+        reader = GuideReader(GuidePackage.shipped(), lambda _read: None, v8_tool_names())
         return guide(state.input, FixtureEngine(stage_state(Stage.concept)), reader)
 
     inputs = _Inputs()

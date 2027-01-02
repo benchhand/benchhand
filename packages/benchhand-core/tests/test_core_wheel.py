@@ -105,7 +105,7 @@ from importlib.resources import files
 
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 
-reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
+reader = GuideReader(GuidePackage.shipped(), lambda _read: None, ())
 data = files("benchhand_core.flow") / "data"
 named = 0
 flow = tomllib.loads((data / "flow.toml").read_text(encoding="utf-8"))

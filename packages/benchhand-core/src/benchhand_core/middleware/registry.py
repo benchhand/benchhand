@@ -364,11 +364,47 @@ def _flag_on(entry: ToolRegistryEntry, enabled: Collection[str]) -> bool:
 def v8_tool_names(folder: Traversable = REGISTRY_FOLDER) -> frozenset[str]:
     """The names of the tools an agent may call on a v8 project: each one whose descriptor sets ``v8_layout``, as a
     registry that serves only a v8 project lists them, less the admin tools, which the chain refuses off ``cli``.
+    A tool behind a feature flag counts whatever the flag says: :func:`served_tool_names` is the set a run serves.
     Raises what loading the registry raises, such as ``RegistryRefused``."""
     return frozenset(
         entry.descriptor.name
         for entry in _registry(folder).tools
         if entry.descriptor.v8_layout is True and entry.descriptor.access is not Access.admin
+    )
+
+
+def served_tool_names(
+    enabled_flags: Collection[str], folder: Traversable = REGISTRY_FOLDER
+) -> frozenset[str]:
+    """The names of the tools a run serves to an agent on a v8 project, as its ``tools/list`` lists them: the
+    tools of :func:`v8_tool_names` whose flag is none or one of ``enabled_flags``, the flags the edge turned on.
+    The guides name a tool only when it is here, so none points an agent at a tool the server doesn't list."""
+    return served_tools(enabled_flags, folder).served
+
+
+@dataclass(frozen=True)
+class ServedTools:
+    """The tools a run serves an agent on a v8 project (``served``), and ``off``: each other tool of
+    :func:`v8_tool_names`, one a feature flag the run has off leaves out, with that flag."""
+
+    served: frozenset[str]
+    off: Mapping[str, str]
+
+
+def served_tools(enabled_flags: Collection[str], folder: Traversable = REGISTRY_FOLDER) -> ServedTools:
+    """The :class:`ServedTools` of a run whose edge turned on ``enabled_flags``, from one load of the registry."""
+    flags = {
+        entry.descriptor.name: entry.descriptor.flag
+        for entry in _registry(folder).tools
+        if entry.descriptor.v8_layout is True and entry.descriptor.access is not Access.admin
+    }
+    return ServedTools(
+        frozenset(name for name, flag in flags.items() if flag is None or flag in enabled_flags),
+        {
+            name: flag
+            for name, flag in sorted(flags.items())
+            if flag is not None and flag not in enabled_flags
+        },
     )
 
 

@@ -33,8 +33,12 @@ bead bhn-gp6tx.4).
   never absent. The walk and every read go through one descriptor of the project folder.
 - **Contained, bounded reads** (:mod:`~benchhand_core.project.source_read`). Each read opens the path folder by
   folder from the project folder with no link followed, and reads at most ``TOML_CAP_BYTES`` of a project file a
-  loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. Only a
-  confirmed missing path is absent: a folder or file the operating system won't search or read is
+  loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. The glob
+  matches together are bounded too, a named save's only: past ``GLOB_SOURCE_MAX_FILES`` files, counted as the walk
+  lists them so it stops there, or ``GLOB_SOURCE_CAP_BYTES`` bytes, by their sizes before any is read, the save is
+  ``save.source_too_large``. Each is then read only while it keeps the stamp its size was counted by, and the bytes
+  read stay within the bound. A draft, a restore's plan, a read without a save and an inventory stay tolerant.
+  Only a confirmed missing path is absent: a folder or file the operating system won't search or read is
   ``record.unreadable``, never a deletion.
 - **A whole snapshot.** Each file is staged once, with its stamp (device, inode, size, mtime, ctime, mode) taken
   before and after its read. After the last one the attempt walks again and stats every staged path, and a path
@@ -105,10 +109,13 @@ from benchhand_core.record.ignore import is_junk
 
 __all__ = [
     "FILES_CHANGING",
+    "GLOB_SOURCE_CAP_BYTES",
+    "GLOB_SOURCE_MAX_FILES",
     "PROJECT_FILES_CAP",
     "RESTAGES",
     "SOURCE_CAP_BYTES",
     "SOURCE_IGNORED",
+    "SOURCE_TOO_LARGE",
     "Captured",
     "CapturedFile",
     "InventoryBounds",
@@ -129,10 +136,17 @@ __all__ = [
 
 FILES_CHANGING = "save.files_changing"
 SOURCE_IGNORED = "save.source_ignored"
+SOURCE_TOO_LARGE = "save.source_too_large"
 RESTAGES = 3  # attempts after the first that saw something move, before save.files_changing
 SOURCE_CAP_BYTES = 100 * 1024 * 1024
 """The most bytes of one source file that isn't a project file a loader reads, such as a STEP model: GitHub's
 limit for one file, past which no push of a version would succeed."""
+GLOB_SOURCE_CAP_BYTES = 1024 * 1024 * 1024
+"""The most bytes of the glob matches (``lib/**``, ``assets/**``, ``explorations/**`` and
+``[source] extra``) that one save captures together: ten of the files :data:`SOURCE_CAP_BYTES` allows, and the size
+past which a repository is too large to push to most hosts. A read without a save has no such bound."""
+GLOB_SOURCE_MAX_FILES = 10_000
+"""The most glob matches one save captures together, each a blob in the version."""
 PROJECT_FILES_CAP = 256 * 1024 * 1024
 """The most bytes of the project files a loader reads, all together: a save or a diff of the live project holds them
 at once while they load."""
@@ -319,15 +333,19 @@ class Widened:
     history: tuple[pygit2.Tree, ...] = ()
 
 
-def capture(
+def capture(  # noqa: PLR0913 - the store, the folder and its path, H, what widens it and whether it is bounded
     repo: pygit2.Repository,
     folder: Path,
     project_path: str,
     head: pygit2.Tree | None,
     widened: Widened | None = None,
+    *,
+    bounded: bool,
 ) -> Captured | Finding:
     """Capture the source of the project in ``folder``, which lies at ``project_path`` in the worktree of ``repo``,
-    against H's tree ``head`` (None when ``<W>/head`` is absent), and what ``widened`` adds. Source that changes on
+    against H's tree ``head`` (None when ``<W>/head`` is absent), and what ``widened`` adds. ``bounded`` is a named
+    save's: the glob matches together are bounded (``save.source_too_large``); a draft and a restore's plan take
+    what is there, so no bound keeps a user from an autosave or from a recovery. Source that changes on
     every attempt gives ``save.files_changing`` naming a path that moved; a folder of a source path that is a link
     ``record.path_refused``, as is a folder at a named path or at a file of H's taken as absent, or a FIFO at a
     source path; a file past its cap ``record.too_large``; and a folder or file the operating system won't search
@@ -337,7 +355,7 @@ def capture(
     trees = tuple(tree for tree in (head, *widened.history) if tree is not None)
     try:
         with project_root(folder) as root:
-            run = _Capture(repo, root, prefix, trees, widened.also)
+            run = _Capture(repo, root, prefix, trees, widened.also, bounded=bounded)
             moved = ""
             for _ in range(1 + RESTAGES):
                 try:
@@ -345,6 +363,8 @@ def capture(
                 except Moved as changed:
                     moved = changed.path
             return _changing(moved)
+    except _Refused as refused:
+        return refused.finding
     except (LinkedFolder, NotAFile, TooLarge, Unreadable) as refused:
         return _refusal(refused)
 
@@ -362,15 +382,20 @@ def _refusal(refused: LinkedFolder | NotAFile | TooLarge | Unreadable) -> Findin
 class _Capture:
     """One capture's attempts, each a whole snapshot: an attempt that sees anything move raises :class:`Moved`."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - capture's own arguments, opened
         self,
         repo: pygit2.Repository,
         root: int,
         prefix: str,
         trees: tuple[pygit2.Tree, ...],
         also: tuple[str, ...],
+        *,
+        bounded: bool,
     ) -> None:
         self.repo = repo
+        self.bounded = bounded
+        self.preflight: dict[str, Stamp | None] = {}
+        self.globbed_read = 0
         self.also = SourceRules(inputs=also)
         self.root = root
         self.prefix = prefix
@@ -395,6 +420,10 @@ class _Capture:
             CONFIG_FILE in source.paths() and CONFIG_FILE not in staged
         ):  # it appeared since the rules were taken
             raise Moved(CONFIG_FILE)
+        self.preflight = self._bound_globbed(
+            source.matched | {path for path in to_read if not any(r.named(path) for r in rules)}
+        )
+        self.globbed_read = 0
         for path in sorted((source.paths() | to_read) - set(staged)):
             staged[path] = self._staged(path, self._read(path))
         self._recheck(rules, source, staged, started)
@@ -466,6 +495,25 @@ class _Capture:
                 to_read.add(path)
         return to_read, absent
 
+    def _bound_globbed(self, globbed: Iterable[str]) -> dict[str, Stamp | None]:
+        """For a bounded capture, the stamp of each glob match of ``globbed``, None for one gone meanwhile, each
+        staged only while it still has it (:meth:`_read`); refuse the save, before any file is read, when they are
+        more than :data:`GLOB_SOURCE_MAX_FILES` files or their sizes together past :data:`GLOB_SOURCE_CAP_BYTES`:
+        one stat each, the files counted before the first. Nothing for a capture that isn't bounded."""
+        if not self.bounded:
+            return {}
+        paths = sorted(globbed)
+        if len(paths) > GLOB_SOURCE_MAX_FILES:
+            raise _Refused(_too_many_globbed())
+        stamps: dict[str, Stamp | None] = {}
+        total = 0
+        for path in paths:
+            stamps[path] = found = probe(self.root, path)
+            total += 0 if found is None else found[2]
+            if total > GLOB_SOURCE_CAP_BYTES:
+                raise _Refused(_globbed_too_large(path))
+        return stamps
+
     def _staged(self, path: str, entry: Entry | None) -> _Staged:
         if entry is None:
             return _Staged(None, None)
@@ -494,13 +542,30 @@ class _Capture:
                     raise Moved(path)
 
     def _read(self, path: str) -> Entry | None:
-        return _read_source(self.root, path)
+        """The entry at ``path``, read under its cap. A glob match the preflight stamped is read only while it has
+        that stamp, else it :class:`Moved` and the attempt starts again with a new preflight; and the glob matches
+        read stay within :data:`GLOB_SOURCE_CAP_BYTES` together, whatever a file does while it is read."""
+        if path not in self.preflight:
+            return _read_source(self.root, path)
+        expected = self.preflight[path]
+        if expected is None:  # gone at the preflight: what is there now was never counted
+            raise Moved(path)
+        cap, room = _cap(path), GLOB_SOURCE_CAP_BYTES - self.globbed_read
+        try:
+            entry = load(self.root, path, min(cap, room), expected)
+        except TooLarge:
+            if room < cap:
+                raise _Refused(_globbed_too_large(path)) from None
+            raise
+        self.globbed_read += 0 if entry is None else len(entry.data)
+        return entry
 
     def _cap(self, path: str) -> int:
         return _cap(path)
 
     def _walker(self, rules: tuple[SourceRules, ...]) -> _Walker:
-        return _Walker(self.repo, self.prefix, rules)
+        """The walk, which for a bounded capture stops once it has listed more glob matches than a save takes."""
+        return _Walker(self.repo, self.prefix, rules, GLOB_SOURCE_MAX_FILES if self.bounded else None)
 
     def _refuse(self, refused: NotAFile) -> None:
         """Stop the capture at ``refused``: a path the record keeps as a file holds something else."""
@@ -572,7 +637,7 @@ class _Reading(_Capture):
     def __init__(
         self, repo: pygit2.Repository, root: int, prefix: str, history: tuple[pygit2.Tree, ...]
     ) -> None:
-        super().__init__(repo, root, prefix, history, ())
+        super().__init__(repo, root, prefix, history, (), bounded=False)
         self.kept: dict[str, bytes] = {}
         self.held: set[str] = set()
         self.links: set[str] = set()
@@ -817,6 +882,27 @@ def _link_refused(path: str, what: str) -> Finding:
     return error("record.path_refused", path, message, subject="source")
 
 
+def _too_many_globbed() -> Finding:
+    message = (
+        f"the glob matches (lib/**, assets/**, explorations/** and [source] extra) are more than "
+        f"{GLOB_SOURCE_MAX_FILES:,} files, the most a save captures together, so nothing was captured"
+    )
+    action = "move what isn't source out of those folders, or narrow [source] extra in benchhand.toml, then save again"
+    return error(SOURCE_TOO_LARGE, ".", message, subject="source", action=action)
+
+
+def _globbed_too_large(path: str) -> Finding:
+    message = (
+        f"the glob matches (lib/**, assets/**, explorations/** and [source] extra) are past "
+        f"{GLOB_SOURCE_CAP_BYTES:,} bytes together at {path}, so nothing was captured"
+    )
+    action = (
+        "move large files that aren't source out of those folders, or narrow [source] extra in benchhand.toml, "
+        "then save again"
+    )
+    return error(SOURCE_TOO_LARGE, path, message, subject="source", action=action)
+
+
 def _files_too_large() -> Finding:
     message = (
         f"the project files together are past the limit of {PROJECT_FILES_CAP:,} bytes a loader reads at once, so "
@@ -906,11 +992,17 @@ def _open_folder(parent: int, name: str, path: str) -> int:
 class _Walker:
     """One walk: the listing it builds, under the repository's ignore rules and the source rules."""
 
-    def __init__(self, repo: pygit2.Repository, prefix: str, rules: tuple[SourceRules, ...]) -> None:
+    def __init__(
+        self, repo: pygit2.Repository, prefix: str, rules: tuple[SourceRules, ...], most: int | None = None
+    ) -> None:
         self.repo = repo
         self.prefix = prefix
         self.rules = rules
         self.listing = _Listing()
+        self.most = most
+        """With a number, the walk refuses the save once it lists more glob matches outside ``explorations/``,
+        whose files a round may name as sketches, so a huge tree is never listed whole."""
+        self.globbed = 0
 
     def scan(self, fd: int, base: str) -> None:
         """List the folder ``base`` (``""`` or ending in ``/``) held by ``fd``, and enter each folder worth it."""
@@ -923,12 +1015,25 @@ class _Walker:
         for child in children:
             path = f"{base}{child.name}"
             if child.is_symlink():
-                self.listing.files.append(path)  # a link is a leaf, whatever it points to
+                self._file(path)  # a link is a leaf, whatever it points to
                 self.listing.links.add(path)
             elif child.is_dir(follow_symlinks=False):
                 self._folder(fd, child.name, path)
             else:
-                self.listing.files.append(path)
+                self._file(path)
+
+    def _file(self, path: str) -> None:
+        """List the file or link ``path``, and count it when it is a glob match the bound counts."""
+        self.listing.files.append(path)
+        if self.most is None or path.partition("/")[0] == EXPLORATIONS_DIR:
+            return
+        rules = self.rules
+        if any(r.named(path) for r in rules) or not any(r.glob_matched(path) for r in rules):
+            return
+        if not self.repo.path_is_ignored(self.prefix + path):
+            self.globbed += 1
+            if self.globbed > self.most:
+                raise _Refused(_too_many_globbed())
 
     def _folder(self, parent: int, name: str, path: str) -> None:
         """List the folder ``path``, and enter it when it is worth it. A folder at a named path, a record file's
@@ -1113,7 +1218,7 @@ class _Inventory(_Capture):
         widened: Widened,
         bounds: InventoryBounds,
     ) -> None:
-        super().__init__(repo, root, prefix, widened.history, widened.also)
+        super().__init__(repo, root, prefix, widened.history, widened.also, bounded=False)
         self.bounds = bounds
         self.walker = _InventoryWalker(repo, prefix, (), bounds.entries)
         self._begin()

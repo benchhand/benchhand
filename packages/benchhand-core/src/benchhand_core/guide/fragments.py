@@ -25,7 +25,7 @@ import errno
 import hashlib
 import posixpath
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
@@ -179,11 +179,22 @@ def _closes(line: str, fence: str) -> bool:
 
 class GuideReader:
     """Reads the shipped flow, guide fragments and tool notes of one package for one call, reporting each file
-    once to ``sink`` the first time it is read."""
+    once to ``sink`` the first time it is read. ``served`` is the tools the call's server serves
+    (:func:`~benchhand_core.middleware.registry.served_tool_names`): the only tools a guide it reads may name.
+    ``off`` is each tool a feature flag the run has off leaves out, with that flag: the rendered prose marks each
+    mention of one off and says how to turn it on (:func:`~benchhand_core.guide.generated.fill`)."""
 
-    def __init__(self, package: GuidePackage, sink: PackageReadSink) -> None:
+    def __init__(
+        self,
+        package: GuidePackage,
+        sink: PackageReadSink,
+        served: Collection[str],
+        off: Mapping[str, str] | None = None,
+    ) -> None:
         self._package = package
         self._sink = sink
+        self.served = frozenset(served)
+        self.off: Mapping[str, str] = dict(off or {})
         self._read_files: dict[str, bytes] = {}
 
     def flow(self) -> bytes:

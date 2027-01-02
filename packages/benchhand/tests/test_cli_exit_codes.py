@@ -270,6 +270,24 @@ def _run_main_split(args: list[str], capsys: pytest.CaptureFixture[str]) -> tupl
     return code, captured.out, captured.err
 
 
+def _refused_at_the_edge(
+    command: list[str], code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> str:
+    """The stderr of ``main(command)`` when the edge refuses it over a configuration file, after holding it to what
+    every such refusal is (spec 009, FR-064): exit 2, nothing on stdout, one ``error`` report with the finding
+    ``code``, no host path and no traceback. The caller holds it to what is its own: the file, the key, the
+    value never quoted."""
+    status, out, err = _run_main_split(command, capsys)
+
+    assert status == 2, err
+    assert out == ""
+    assert err.startswith("error "), err
+    assert f"  {code}: " in err, err
+    assert str(isolated_host.parent) not in err
+    assert "Traceback" not in err
+    return err
+
+
 @pytest.mark.parametrize("row", SWEEP, ids=[" ".join([*path, *extra]) for path, extra, _, _ in SWEEP])
 def test_sweep_each_row_ends_with_its_outcome(
     row: tuple[list[str], list[str], int, str],
@@ -432,18 +450,13 @@ def test_a_bad_limit_value_refuses_a_command_that_reads_it(
     text, code, key, written = case
     _write_config(isolated_host, **{layer: text})
 
-    status, out, err = _run_main_split(command, capsys)
+    err = _refused_at_the_edge(command, code, isolated_host, capsys)
 
-    assert status == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
     [line] = [line for line in err.splitlines() if line.startswith(f"  {code}: ")]
     assert f"{LAYER_LABELS[layer]} line " in line, line
     assert key in line, line
     assert written not in err
     assert "takes its default" not in err
-    assert str(isolated_host.parent) not in err
-    assert "Traceback" not in err
 
 
 REPORTED_BAD_VALUES = {
@@ -642,14 +655,9 @@ def test_a_bad_provider_limit_refuses_the_command(
     misspelt ``[record]`` key went with the table's last limit (config/benchhand 0.27.0)."""
     _write_config(isolated_host, **{layer: text})
 
-    status, out, err = _run_main_split(["version"], capsys)
+    err = _refused_at_the_edge(["version"], code, isolated_host, capsys)
 
-    assert status == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
-    assert f"  {code}: " in err
     assert '"30"' not in err and "99999999" not in err
-    assert str(isolated_host.parent) not in err
 
 
 @pytest.mark.parametrize(
@@ -679,15 +687,9 @@ def test_a_record_limit_a_file_leaves_unknown_refuses_the_command(
     quoting no value and no host path."""
     _write_config(isolated_host, **{layer: text})
 
-    status, out, err = _run_main_split(["version"], capsys)
+    err = _refused_at_the_edge(["version"], code, isolated_host, capsys)
 
-    assert status == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
-    assert f"  {code}: " in err
     assert '"5"' not in err and '"64"' not in err
-    assert str(isolated_host.parent) not in err
-    assert "Traceback" not in err
 
 
 def _config_file(isolated_host: Path, layer: str) -> Path:
@@ -709,44 +711,31 @@ def test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defau
     file = _config_file(isolated_host, layer)
     file.chmod(0o000)
     try:
-        status, out, err = _run_main_split(["version"], capsys)
+        err = _refused_at_the_edge(["version"], "settings.unreadable", isolated_host, capsys)
     finally:
         file.chmod(0o600)
 
-    assert status == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
-    assert "  settings.unreadable: " in err
     assert "(EACCES)" in err
     assert "max_issues" not in err and "37" not in err
-    assert str(isolated_host.parent) not in err
-    assert "Traceback" not in err
 
 
 # The user's layer alone: a project's benchhand.toml is what marks it (design-v8.7 §1), so a dangling one marks no
 # project, as ``benchhand mcp`` reads it, and there is no project layer to refuse (M5.7 slice (f2)).
-@pytest.mark.parametrize("layer", ["user"])
 def test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_takes_the_defaults(
-    layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+    isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """PR #184 review r4, P1, fail closed (spec 009, FR-061, FR-063): the layer's benchhand.toml is a dangling link
     to a file inside its own folder. It passes the containment check and its open finds no file, yet the entry is
     there, so it is no missing file: the edge refuses the command with settings.unreadable and the errno's name,
     naming the file alone and never the link's target (FR-064: exit 2, stderr only)."""
-    file = _config_file(isolated_host, layer)
+    file = _config_file(isolated_host, "user")
     file.parent.mkdir(parents=True, exist_ok=True)
     file.symlink_to("gone-settings.toml")
 
-    status, out, err = _run_main_split(["version"], capsys)
+    err = _refused_at_the_edge(["version"], "settings.unreadable", isolated_host, capsys)
 
-    assert status == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
-    assert "  settings.unreadable: " in err
     assert "(ENOENT)" in err
     assert "gone-settings" not in err
-    assert str(isolated_host.parent) not in err
-    assert "Traceback" not in err
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
@@ -803,15 +792,9 @@ def test_a_config_file_that_cant_be_parsed_or_checked_refuses_the_command_and_ne
     text, code = case
     _write_config(isolated_host, **{layer: text})
 
-    status, out, err = _run_main_split(["version"], capsys)
+    err = _refused_at_the_edge(["version"], code, isolated_host, capsys)
 
-    assert status == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
-    assert f"  {code}: " in err
     assert LOWERED not in err and "f" * 20 not in err
-    assert str(isolated_host.parent) not in err
-    assert "Traceback" not in err
 
 
 @pytest.mark.parametrize("kind", ["toml-syntax", "whole-file-check"])

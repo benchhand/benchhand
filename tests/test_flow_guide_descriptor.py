@@ -27,18 +27,6 @@ CONTRACTS = "https://benchhand.dev/contracts/"
 TOOLS = files("benchhand_contracts") / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
-DESCRIPTION = (
-    "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the"
-    " current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open"
-    " gates with what each needs, the stages flow.advance may move to, and the next action. For another stage,"
-    " or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a"
-    " role and the tools its guide lists, with no open gates and no next action. compact leaves out the steps"
-    " and the tools once you have read them. overview returns the agent map instead: the stages in order, their"
-    " transitions, what each tool family is for, where the examples are and the topics. topic returns one topic"
-    " to read before a task, such as requirements, fits or a stage's id. A role must be an agent profile"
-    " that the flow names, and a unit an item of the record. Without an open project and with no stage, returns"
-    " the steps to open or start one."
-)
 
 
 def _entry() -> dict[str, Any]:
@@ -88,13 +76,13 @@ def test_flow_guide_takes_the_guide_request_and_returns_the_guide_payload() -> N
     )
 
 
-def test_the_description_is_the_data_models_and_states_no_record_precondition() -> None:
-    # Lead decision 001-Q2 / 008-Q1: the guide answers without an open project (FR-020), so FR-052's
-    # "Needs a valid record" is gone.
+def test_the_description_states_no_record_precondition() -> None:
+    """Lead decision 001-Q2 / 008-Q1: the guide answers without an open project (FR-020), so FR-052's "Needs a valid
+    record" is gone. That the registry's description is the TypeSpec's is ``task contracts-check``'s drift check."""
     description = _entry()["descriptor"]["description"]
 
-    assert description == DESCRIPTION
     assert "Needs a valid record" not in description
+    assert "Without an open project and with no stage, returns the steps to open or start one." in description
 
 
 def test_the_flow_guide_descriptor_passes_spec_011s_descriptor_check() -> None:
@@ -107,8 +95,17 @@ def test_the_flow_guide_descriptor_passes_spec_011s_descriptor_check() -> None:
         entry["payload"]["id"],
     )
 
-    assert list(input_schema["properties"]) == ["role", "unit", "stage", "compact", "overview", "topic"]
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
+
+
+def test_the_input_schema_is_closed_and_describes_each_field() -> None:
+    """Each field of the request tells the agent what it is for, and no other field is taken. That the fields are the
+    TypeSpec's is ``task contracts-check``'s drift check."""
+    input_schema = json.loads((TOOLS / _entry()["input_schema"]).read_text())
+
+    assert input_schema["properties"], "the input schema holds no field"
+    assert input_schema["additionalProperties"] is False
+    assert [name for name, each in input_schema["properties"].items() if not each.get("description")] == []
 
 
 def test_the_catalogue_names_flow_guides_input_and_output_and_agrees_with_the_registry() -> None:

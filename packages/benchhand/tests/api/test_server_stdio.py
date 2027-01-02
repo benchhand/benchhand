@@ -31,7 +31,7 @@ import benchhand_core
 import pytest
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host, build_edge
-from benchhand.flags import FLAGS_FILE, file_provider
+from benchhand.flags import FLAGS_FILE, decide, file_provider
 from benchhand.server import serve as serve_module
 from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
@@ -50,7 +50,7 @@ BOOTSTRAP = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
     "ask the user at gates as instructed."
 )
-INSTRUCTIONS = server_instructions()
+INSTRUCTIONS = server_instructions(decide(file_provider()).enabled)
 """The instructions the server must send byte for byte: the bootstrap message and the agent map in brief, which
 packages/benchhand-core/tests/api/test_walkthrough_guides.py holds to the flow and the registry (bead bhn-4nv94)."""
 HANDSHAKE_VERSIONS = ("2025-06-18", "2025-11-25")

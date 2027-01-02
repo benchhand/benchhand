@@ -8,10 +8,12 @@ returns whole and the server's ``initialize`` instructions give in brief.
 The map is ``guides/map.md`` with its made parts filled in. ``{{stages}}`` becomes the shipped flow's stages in
 order, each with the stages ``flow.advance`` may move to from it, and ``{{topics}}`` the topics
 (:mod:`~benchhand_core.guide.topics`). The tool families list keeps one line for each
-family of the tools an agent may call on a v8 project (:func:`~benchhand_core.middleware.registry.v8_tool_names`),
-with that family's tools added to it: a family the guide has no line for still gets one, and a line for a family
-the registry doesn't hold is dropped, so the map never names a tool that isn't there. The rest is filled as every
-guide fragment is (:func:`~benchhand_core.guide.generated.fill`)."""
+family of the tools the server serves an agent on a v8 project
+(:func:`~benchhand_core.middleware.registry.served_tool_names`: a tool behind a feature flag the run has off is
+none of them), with that family's tools added to it: a family the guide has no line for still gets one, and a line
+for a family that has no served tool is dropped, so the family lines name only tools that ``tools/list`` gives. The rest is
+filled as every guide fragment is (:func:`~benchhand_core.guide.generated.fill`), which marks a tool the prose names
+that a flag the run has off leaves out, and says how to turn it on."""
 
 from __future__ import annotations
 
@@ -19,12 +21,11 @@ import errno
 import re
 import tomllib
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from benchhand_core.guide.fragments import FragmentInvalid, GuideReader
 from benchhand_core.guide.generated import fill
 from benchhand_core.guide.topics import CROSS_TOPICS, topic_list
-from benchhand_core.middleware.registry import v8_tool_names
 
 __all__ = ["MAP", "brief", "overview"]
 
@@ -60,10 +61,10 @@ def _flow(reader: GuideReader) -> tuple[list[str], dict[str, list[str]]]:
     return stages, moves
 
 
-def _families() -> dict[str, list[str]]:
-    """The registry's v8 tools by family, the part of a name before its first dot, each sorted."""
+def _families(served: Collection[str]) -> dict[str, list[str]]:
+    """The ``served`` tools by family, the part of a name before its first dot, each sorted."""
     found: dict[str, list[str]] = defaultdict(list)
-    for name in sorted(v8_tool_names()):
+    for name in sorted(served):
         found[name.partition(".")[0]].append(name)
     return dict(sorted(found.items()))
 
@@ -102,19 +103,19 @@ def _topic_lines(reader: GuideReader) -> str:
 
 
 def overview(reader: GuideReader) -> str:
-    """The agent map's Markdown."""
+    """The agent map's Markdown, naming the tools ``reader`` says are served and no other."""
     stages, moves = _flow(reader)
     text = _REUSE_HEADER.sub("", reader.fragment(MAP), count=1)
     text = text.replace("{{stages}}", _stage_lines(stages, moves))
     # The topic lines take the form of a family line, so they go in once the family lines are made.
-    text = _family_lines(text, _families()).replace("{{topics}}", _topic_lines(reader))
+    text = _family_lines(text, _families(reader.served)).replace("{{topics}}", _topic_lines(reader))
     return fill(reader, text)
 
 
 def brief(reader: GuideReader) -> str:
-    """The map in brief, for the server's instructions: the stages in order, the tool families, and the call that
-    gives the whole map."""
+    """The map in brief, for the server's instructions: the stages in order, the families of the tools ``reader`` says are served,
+    and the call that gives the whole map."""
     stages, _ = _flow(reader)
     return _BRIEF.format(
-        stages=", ".join(stages), families=", ".join(f"`{family}`" for family in _families())
+        stages=", ".join(stages), families=", ".join(f"`{family}`" for family in _families(reader.served))
     )

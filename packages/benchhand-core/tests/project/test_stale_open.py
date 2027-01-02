@@ -100,9 +100,9 @@ def test_a_worktree_replaced_once_the_draft_holds_the_lock_drafts_nothing(
     linked = _linked(tmp_path)
     captured = drafts.capture
 
-    def replace_then_capture(*args: object) -> Captured | Finding:
+    def replace_then_capture(*args: object, **named: object) -> Captured | Finding:
         linked.replace(open_b=False)
-        return captured(*args)  # type: ignore[arg-type]
+        return captured(*args, **named)  # type: ignore[arg-type]
 
     monkeypatch.setattr(drafts, "capture", replace_then_capture)
 

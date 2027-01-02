@@ -251,7 +251,7 @@ def render_fragment(stage: Stage | None, role: str, *, reader: GuideReader | Non
     """The Markdown of ``role``'s fragment at ``stage``, or of the lead's where the role has none, or of
     ``guides/open-project.md`` for no stage: the one path from the guide files to text (FR-028). Raises
     ``FragmentInvalid`` for a fragment that can't be read."""
-    reader = reader or GuideReader(GuidePackage.shipped(), lambda _: None)
+    reader = reader or GuideReader(GuidePackage.shipped(), lambda _: None, ())
     return _render(reader, _reference(_stages(reader), stage, role))
 
 

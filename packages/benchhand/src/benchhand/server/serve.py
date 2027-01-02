@@ -47,7 +47,7 @@ import contextlib
 import json
 import logging
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
@@ -339,14 +339,15 @@ def _warm(edge: Edge) -> None:
     warm_host(edge.providers, ToolReport(edge.context(Surface.mcp)))
 
 
-def _new_server(handlers: _Handlers) -> Server[Any]:
-    """The low-level ``Server`` over ``handlers``, with spec 008's instructions (FR-010). The SDK's default middleware,
+def _new_server(handlers: _Handlers, enabled_flags: Collection[str]) -> Server[Any]:
+    """The low-level ``Server`` over ``handlers``, with spec 008's instructions (FR-010), which name only the tools
+    the run serves, those of its ``enabled_flags`` (bead bhn-nipd6). The SDK's default middleware,
     its ``OpenTelemetryMiddleware``, is dropped: spec 011's telemetry slot stays a pass-through, so nothing leaves
     the machine and no span is made (FR-043, research R6)."""
     server = Server(
         APP_NAME,
         version=version(APP_NAME),
-        instructions=server_instructions(),
+        instructions=server_instructions(enabled_flags),
         on_list_tools=handlers.list_tools,
         on_call_tool=handlers.call_tool,
     )
@@ -395,7 +396,7 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
         if not isinstance(edge.session, ServerSession):
             raise TypeError("benchhand mcp serves only a server's session")
         discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
-        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound, autosave))
+        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound, autosave), edge.flags.enabled)
         async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
             read,
             write,

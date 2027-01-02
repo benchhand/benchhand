@@ -17,6 +17,10 @@ is rendered:
   names one, and ``{{kernels}}`` the kernels a part may name, from the kernel contract.
 - ``{{checks}}`` is the list of the checks that measure a quantity, each with that quantity and the subject it takes,
   from the table the save's requirement rules judge ``verified_by`` by (bead bhn-mkq8o).
+- A tool in backticks that a feature flag the run has off leaves out (``GuideReader.off``) is marked ``(off)``, and
+  a paragraph at the end names each such tool, its flag and how to turn it on, so a guide never sends an agent to a
+  tool ``tools/list`` doesn't give without saying so (bead bhn-nipd6). :func:`off_action` is the same for a flow
+  condition's next action.
 
 A fence of another form is left as written. An ``$id`` no contract has, an example number past the contract's last,
 a language that can't hold the example, or an example file that can't be read raises ``FragmentInvalid``."""
@@ -25,7 +29,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Mapping
 
 import tomlkit
 from benchhand_contracts import UnknownSchemaError, schema_at
@@ -33,7 +38,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelName
 
 from benchhand_core.guide.fragments import FragmentInvalid, GuideReader
 
-__all__ = ["fill"]
+__all__ = ["fill", "mark_off", "off_action"]
 
 _EMPTY_FENCE = re.compile(
     r"^```(?P<language>[a-z]+) (?P<source>\S+)(?: (?P<index>[0-9]+))?\n```$", re.MULTILINE
@@ -43,6 +48,13 @@ _SPDX_HEADER = re.compile(r"\A(?:#[^\n]*SPDX[^\n]*\n|#\n)+\n?")
 _SUBJECT = "guide example"
 _NO_EXAMPLE = "A guide example names a contract or an example that gives none."
 _NO_LANGUAGE = "A guide example names a language no example can be written in."
+_CODE_TOOL = re.compile(r"`(?P<tool>[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)(?:\([^`\n]*\))?`")
+"""A tool in backticks, such as `model.build` or `record.edit(requirements.toml)`."""
+_OFF_MARK = " (off)"
+_TURN_ON = (
+    "the feature flag `{flag}` is off in this run, so the server lists no tool behind it; to turn the flag on, set "
+    'its `defaultVariant` to "on" in the flags.json of the installed benchhand package, then restart the server'
+)
 
 
 def _toml(value: object) -> str:
@@ -100,4 +112,34 @@ def fill(reader: GuideReader, text: str) -> str:
     if "{{checks}}" in text:
         text = text.replace("{{checks}}", _checks())
     text = text.replace("{{kernels}}", " and ".join(f"`{each.value}`" for each in KernelName))
-    return _EMPTY_FENCE.sub(lambda match: _block(reader, match), text)
+    return mark_off(reader.off, _EMPTY_FENCE.sub(lambda match: _block(reader, match), text))
+
+
+def mark_off(off: Mapping[str, str], text: str) -> str:
+    """``text`` with each tool of ``off`` it names in backticks marked ``(off)``, and a paragraph at its end naming
+    them by flag, each flag with how to turn it on; ``text`` itself when it names none."""
+    named: dict[str, set[str]] = defaultdict(set)
+
+    def mark(match: re.Match[str]) -> str:
+        flag = off.get(match["tool"])
+        if flag is None:
+            return match[0]
+        named[flag].add(match["tool"])
+        return match[0] + _OFF_MARK
+
+    marked = _CODE_TOOL.sub(mark, text) if off else text
+    if not named:
+        return text
+    notes = [
+        f"Off: {' and '.join(f'`{tool}`' for tool in sorted(tools))}: {_TURN_ON.format(flag=flag)}."
+        for flag, tools in sorted(named.items())
+    ]
+    return marked.rstrip("\n") + "\n\n" + "\n\n".join(notes) + "\n"
+
+
+def off_action(off: Mapping[str, str], action: str) -> str:
+    """A next action ``action``, such as a flow condition's ``model.build``, with the way to turn its tool on when
+    ``off`` holds it; ``action`` itself otherwise."""
+    tool = re.match(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+", action)
+    flag = None if tool is None else off.get(tool[0])
+    return action if flag is None else f"{action}{_OFF_MARK}: {_TURN_ON.format(flag=flag)}"

@@ -43,5 +43,6 @@ CODES: Mapping[str, str] = {
     "save.invalid": "a project file is unrepresentable: it isn't valid TOML, holds a value RFC 8785 can't, repeats an id, gives a key that can't name a file, or closes an assembly cycle",
     "save.path_alias": "two captured project paths differ only in case or Unicode normalisation, so a case-insensitive volume would hold one and no version can be saved",
     "save.source_ignored": "a named source file that a git ignore rule hides is captured all the same",
+    "save.source_too_large": "the source a save takes by glob (lib, assets, explorations and [source] extra) is past the bytes or files a named save captures together, so nothing was captured; a draft and a restore take it all",
     "solver.reply_too_large": "a solver/mesh or solver/density reply lists one of its hook's roles twice, an artifact with no size or past its role's cap, or artifacts past the hook's caps together, so none of it is copied",
 }
