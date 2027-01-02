@@ -733,3 +733,19 @@ The owner decided the project storage layout on 2026-11-27, which also decides D
 - **Phase 4:** the `facts` table with the fact cache, the `renders` table with render output, the STEP `FILE_NAME` timestamp fixed in kernel export, docsets, and release packaging into `releases/<REV>/`.
 - **Phase 5:** the `preview` table with the preview host.
 - The `search` table lands with `standards.search`, `parts.search` and `docs.get`, and `work_units` with the scratch workspaces.
+
+## Project documents (2027-01-01)
+
+The owner's rc.11 walkthrough found that no version from 0.1.0 to 0.11.1 held the project's `docs/` folder, its print guide, joint test and pictures, and that no save said so (bead `bhn-lnuka`). [ADR-0032](adr/0032-git-store-and-project-format.md) decision 3 named `lib/**`, `assets/**` and the `[source] extra` globs as source, so every other folder was dropped without a word.
+
+- **Where documents go.** `docs/` holds the project's documents: guides, test reports, pictures, spreadsheets, any file the owner keeps beside the design. A version captures `docs/**` as it captures `assets/**`, unless a git ignore rule hides a file. A document elsewhere goes in by a `[source] extra` glob, such as `extra = ["notes/**"]`.
+- **The save warns.** `version.save` names each file below the project folder that looks like a document (Markdown, PDF, a picture, a spreadsheet, a text-processor file) and that the capture left out, in one `save.documents_left_out` warning with the fix: move it under `docs/`, or add a glob for it. The walk skips `.benchhand/`, `exports/`, hidden folders, `node_modules`, `__pycache__`, nested repositories and what an ignore rule hides. It looks at 20,000 entries at most and says when it stopped there. The warning never stops the save.
+- **Older versions.** A version saved before this change holds no `docs/`, and it reads, diffs, verifies and restores as before. The first save after it captures `docs/` as a change of plain files, a patch.
+
+## Review findings and the flow stage at a release (2027-01-01)
+
+The same walkthrough found the flow stage at `concept` through six stages of work and the release (bead `bhn-i7kb7`), and findings accepted as open risks without the owner, with others given no disposition at all (bead `bhn-q0dy6`). Nothing checked either.
+
+- **Findings and dispositions are recorded.** A decision's front matter holds `findings`, the ids a reviewer gave the findings it records, and `dispositions`, each finding's `resolved`, `declined` or `accepted_risk` (`project/decision` 0.4.0; `record.write_decision` takes both). The critique guide writes `findings`, and the reconcile guide `dispositions`.
+- **The release checks them.** `release.approve` reads the version's decisions and refuses with `release.findings_open` while a finding has no disposition whose own decision reads `accepted`, with the user's words in an approval whose digest covers that disposition, or has two dispositions that differ. A proposed decision answers nothing, and no other decision's acceptance stands in for it. A rejected decision, or one an accepted decision supersedes, records nothing; a proposed supersession removes nothing. `release.prepare` returns the gate view all the same, with the same code as a warning, so its checks stay readable as evidence during the reconcile. The finding lists each open finding.
+- **A stage behind the work warns.** `release.prepare` at a stage before the flow's `release` stage, and a `record.write_decision` that records findings before `critique` or dispositions before `reconcile`, warn with `project.stage_behind` and give `flow.advance` as the next action. They run all the same: the flow stays advisory (O3). `flow.advance` needs no restart: the server takes `[flow] stage` at the next call (bead `bhn-krsec`).

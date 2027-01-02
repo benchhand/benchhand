@@ -77,6 +77,7 @@ If the user says only "prototype", ask whether it is for fit and assembly, for a
 
 - Treat every request for transparency or see-through parts as a hard requirement. Do not claim see-through FDM.
 - Distinguish geometry, process planning, simulation and physical evidence. A preview, a heuristic, an envelope fit or a solver result does not prove physical performance.
+- Keep the project's documents, such as a print guide, a test report or pictures, under `docs/`: a version keeps `docs/`, and leaves out a document elsewhere unless a `[source] extra` glob names it.
 - Treat a change to the service, the material or its condition, the route, the orientation, the geometry, the interfaces, the criteria or a source as a possible change to the evidence. Go back with `flow.loop_back` to the earliest stage it affects, and save and build a new version.
 
 ## Tools

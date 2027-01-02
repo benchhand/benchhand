@@ -22,6 +22,7 @@ from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.project.decision_schema import ProjectDisposition
 from benchhand_contracts.models.record.write_decision_schema import RecordWriteDecisionArguments as Arguments
 
 from benchhand_core.envelope.builder import ResultParts, build
@@ -39,6 +40,7 @@ from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState
+from benchhand_core.project.stage_behind import CRITIQUE, RECONCILE, Behind, stage_behind
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.record.finding import error
 from benchhand_core.tools.write_replay import bound_project, stale_binding
@@ -88,17 +90,34 @@ def decision_site(root: Path | None, session: ProjectSession | None = None) -> D
 
 
 def answer(
-    written: Written, tool: str, again: str = _AGAIN, then: Sequence[EnvelopeNextAction] = ()
+    written: Written,
+    tool: str,
+    again: str = _AGAIN,
+    then: Sequence[EnvelopeNextAction] = (),
+    behind: Behind | None = None,
 ) -> Envelope:
-    """The envelope of a decision write: ``ok`` with the reply and the next actions ``then``, else ``refused`` or
-    ``error``."""
+    """The envelope of a decision write: ``ok`` with the reply and the next actions ``then``, and ``behind``'s
+    warning and next action when the write did a later stage's work, else ``refused`` or ``error``."""
     if written.reply is not None:
         payload = written.reply.model_dump(mode="json", exclude_none=True)
+        findings = [*written.findings, *([] if behind is None else [behind.finding])]
+        actions = [*then, *([] if behind is None else [behind.action])]
         parts = ResultParts(
-            status=EnvelopeStatus.ok, payload=payload, findings=written.findings, next_actions=then
+            status=EnvelopeStatus.ok, payload=payload, findings=findings, next_actions=actions
         )
         return build(parts)
     return _failed(written.findings, tool, again)
+
+
+def _behind(site: DecisionSite, arguments: Arguments) -> Behind | None:
+    """The warning of a write that records a later stage's work: a review's findings are the critique's, and their
+    dispositions the reconcile's (bead bhn-i7kb7)."""
+    opened = site.opened
+    if arguments.dispositions:
+        return stage_behind(opened.folder, opened.stage, RECONCILE, "recording dispositions of findings")
+    if arguments.findings:
+        return stage_behind(opened.folder, opened.stage, CRITIQUE, "recording a review's findings")
+    return None
 
 
 def _failed(findings: Sequence[Finding], tool: str, again: str) -> Envelope:
@@ -119,8 +138,14 @@ def _change(arguments: Arguments, decision_id: str) -> DecisionChange:
         body=arguments.body,
         supersedes=arguments.supersedes,
         affects=arguments.affects,
+        findings=arguments.findings,
+        dispositions=None if arguments.dispositions is None else _dispositions(arguments.dispositions),
         slug=arguments.slug,
     )
+
+
+def _dispositions(given: Sequence[ProjectDisposition]) -> list[dict[str, str]]:
+    return [each.model_dump(mode="json", exclude_none=True) for each in given]
 
 
 def _new(arguments: Arguments, today: datetime.date) -> NewDecision:
@@ -133,6 +158,8 @@ def _new(arguments: Arguments, today: datetime.date) -> NewDecision:
         body=arguments.body or "",
         supersedes=arguments.supersedes or (),
         affects=arguments.affects or (),
+        findings=arguments.findings or (),
+        dispositions=_dispositions(arguments.dispositions or ()),
     )
 
 
@@ -153,7 +180,9 @@ def record_write_decision_body(
         if isinstance(site, Finding):
             return _failed([site], TOOL, _AGAIN)
         if arguments.decision_id is None:
-            return answer(create_decision(site, _new(arguments, today())), TOOL)
-        return answer(update_decision(site, _change(arguments, arguments.decision_id)), TOOL)
+            written = create_decision(site, _new(arguments, today()))
+        else:
+            written = update_decision(site, _change(arguments, arguments.decision_id))
+        return answer(written, TOOL, behind=_behind(site, arguments) if written.reply is not None else None)
 
     return body

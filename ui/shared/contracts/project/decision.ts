@@ -10,6 +10,14 @@ export type ProjectDecisionId = string;
  */
 export type ProjectDecisionAffects = string;
 /**
+ * The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
+ */
+export type ProjectFindingId = string;
+/**
+ * How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
+ */
+export type ProjectDispositionKind = "resolved" | "declined" | "accepted_risk";
+/**
  * Who gave an approval: nonblank text of at most 200 characters
  */
 export type ProjectApprovalBy = string;
@@ -67,7 +75,26 @@ export interface DecisionFile {
    * @maxItems 100
    */
   affects?: ProjectDecisionAffects[];
+  /**
+   * The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6)
+   *
+   * @maxItems 100
+   */
+  findings?: ProjectFindingId[];
+  /**
+   * The dispositions it records, one for each finding it answers, at most 100
+   *
+   * @maxItems 100
+   */
+  dispositions?: ProjectDisposition[];
   approval?: ProjectDecisionApproval;
+}
+/**
+ * A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
+ */
+export interface ProjectDisposition {
+  finding: ProjectFindingId;
+  disposition: ProjectDispositionKind;
 }
 /**
  * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]

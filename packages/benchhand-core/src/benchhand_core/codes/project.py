@@ -25,6 +25,7 @@ CODES: Mapping[str, str] = {
     "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder: init is refused, and an open goes on only once a recovered write put the file back",
     "project.pending_work": "an interrupted restore or named save of this worktree, or a decision write a kill left in the folder, still names the folder the project was recorded in, or this worktree records the project nowhere, so the project isn't relocated or given a new id, and no ref changed; finish it under the project's own id first",
     "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
+    "project.stage_behind": "the project's flow stage comes before the stage whose work a call does, such as a release or a critique's findings, so the flow record is behind the work; the call runs all the same, and flow.advance moves the stage with no restart",
     "project.stage_edited": "benchhand.toml's [flow] stage isn't the stage the last flow move set, so it was edited by hand and the conditions of the stages between were never evaluated",
     "project.stage_unrecorded": "a flow move set the stage and couldn't record it in .benchhand/flow-stage.json, so a later edit by hand can't be told from it",
     "project.stale_open": "the folder an open project was opened in now holds another worktree or project, or moved in its worktree, such as after git worktree move and a new worktree at the old path, so a draft or a save wrote nothing; open the project again",
