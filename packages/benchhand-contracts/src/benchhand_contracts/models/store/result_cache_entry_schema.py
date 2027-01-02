@@ -323,6 +323,7 @@ class ResultCacheEntry(RootModel[SweepSideCacheEntry | PairCacheEntry | FeaCaseC
                             "range": [-45, 90],
                         },
                         "side": "low",
+                        "walk": "adaptive/1",
                         "parent_frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
                         "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
                         "chain": [

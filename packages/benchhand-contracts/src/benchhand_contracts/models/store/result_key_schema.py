@@ -107,6 +107,10 @@ class SweepSideKeyDocument(ContractModel):
     The swept joint's whole row, its range included
     """
     side: protocol_schema.KernelSweepSide
+    walk: Literal["adaptive/1"]
+    """
+    The sampling rule of the kernel walk that produced the side (ADR-0035): the top-down walk with conservative advancement. A side another walk stored is keyed apart and misses
+    """
     parent_frame: Annotated[list[float], Field(max_length=16, min_length=16)]
     """
     The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key
@@ -284,6 +288,7 @@ class ResultKeyDocument(RootModel[SweepSideKeyDocument | PairKeyDocument | FeaCa
                         "range": [-60, 60],
                     },
                     "side": "low",
+                    "walk": "adaptive/1",
                     "parent_frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
                     "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
                     "chain": [

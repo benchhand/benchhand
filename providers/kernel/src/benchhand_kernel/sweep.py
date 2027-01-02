@@ -8,9 +8,11 @@
 - **Poses.** Pinocchio poses the scene from the joint table (``benchhand_kernel.kinematics``). One joint moves and
   every other joint stays at ``nominal``. The moving occurrences are those that ride on the joint, and each is paired
   with every occurrence that doesn't.
-- **Samples.** A pose every 1 deg or 1 mm from ``nominal`` to the range's end, the end itself last. At each sample
-  every pair gets the exact overlap components (``measure.overlap_components``). A component that no qualified fit
-  explains is an unintended overlap, a collision. FCL only orders the pairs, nearest first; it never clears one.
+- **Samples.** A pose at ``nominal``, then the whole travel certified at once where it can be, and split only where it
+  can't, at a pose every 1 deg or 1 mm from ``nominal`` could take, the end itself sampled last (ADR-0035). At each
+  sample every pair still open gets the exact overlap components (``measure.overlap_components``). A component that
+  no qualified fit explains is an unintended overlap, a collision. FCL only orders the pairs, nearest first; it never
+  clears one.
 - **Between samples.** A sample proves nothing about the poses beside it. Between two samples, every pose is within
   half the motion the kinematic model evaluates between them of one of them. That motion is read from the two
   placements the model gives the moving occurrence, never from the configurations it was given: the displacement of
@@ -23,13 +25,18 @@
   lies in the other occurrence's bounding box and within that distance of the moving one's box at one of the two
   samples; its chord is no more than the largest at a corner of what those boxes share, since a rigid motion moves
   every point as far as the others at its distance from the axis. Where they share nothing the pair can't meet. A
-  pair is certified clear on the interval when its exact distance at both samples exceeds that bound. Otherwise
-  the step is halved, only for the pairs not yet certified, down to 1/64 of the first step. At
-  the floor an uncertified pair leaves the interval unbounded. The search goes from ``nominal`` outwards: an interval
-  is searched, its middle sample and then its earlier half first, before the sample at its end, so the collision a
-  side reports is the earliest the search reaches. The distance is the exact one between the boundaries
-  (``measure.distance``, spread over OCCT's thread pool, since it is most of a sweep's time), or the gap of the two
-  bounding boxes where that already exceeds the bound, which is never more than it.
+  pair is certified clear on the interval when its exact distance at both samples exceeds that bound, or, with no
+  exact distance, when a certified lower bound does (``Side.certified``: the world boxes' gap or the parts' enclosing
+  bounds placed as oriented boxes, ``oriented_gap``, which no OCCT distance enters), or when the certified bound at
+  its start exceeds the most any point moves over it (conservative advancement). An OCCT distance stands only at the
+  pose it was taken at, never carried to another: it can overestimate (OCCT #1123). The walk goes top down: the whole
+  travel first, an interval split at a first-step sample, as far as conservative advancement clears every open pair
+  when that is past the middle, only for the pairs it doesn't certify, and one longer than a step is certified
+  without an exact distance when each of its first steps is. A first-step interval is halved, only for the pairs not
+  yet certified, down to 1/64 of the first step. At the floor an uncertified pair leaves the interval unbounded. An
+  interval is searched, its split or middle sample and then its earlier part first, before its later part, so the
+  collision a side reports is the earliest the search reaches. The distance is the exact one between the boundaries
+  (``measure.distance``, spread over OCCT's thread pool, since it is most of a sweep's time).
 - **Magnitudes.** A request whose placements or joint values hold a number beyond ``MAX_MAGNITUDE`` (1e6 mm or
   deg) in magnitude is refused before anything is posed, as a rule of the kernel's admission, not of the wire. At ``2**48`` each evaluated pose
   rounds by more than the 1/64 a sweep resolves; at 1e6 a float's spacing is about 1e-10.
@@ -64,8 +71,9 @@
   so a joint's subjects are the same as in a sweep of every joint. For a host that negotiated ``REUSE``, each swept
   side also gives ``moving``, its moving occurrences, ``engaged``, each static occurrence whose box met a moving one
   at a sample or that took an exact distance or a halving, and ``envelope``: at most ``MAX_ENVELOPE`` world boxes,
-  each the union over consecutive first-step intervals walked of the moving occurrences' boxes at the samples in
-  them, grown by the interval's motion bound and ``CLEAR_SLACK_MM``. A static occurrence's box is its part's tight
+  each the union over consecutive first-step intervals up to the collision of the moving occurrences' boxes at the
+  samples in them, grown by each first step's or halved interval's motion bound and ``CLEAR_SLACK_MM``; the bound of
+  an interval of several steps reads a static box only where a step's would. A static occurrence's box is its part's tight
   bounds (``measure.bounds_of``, the ``bounds_mm`` its build record stores) placed at nominal: the box round the eight
   placed corners, as the host's lookup places the record's. OCCT's plain box of an unmeshed spline can reach its
   control poles, far past the geometry, so a box the host can't recompute would let a static occurrence the lookup
@@ -119,6 +127,10 @@ REUSE: Final = "sweep-reuse"
 """The feature a host negotiates to be given each side's ``moving``, ``engaged`` and ``envelope``."""
 MAX_ENVELOPE: Final = 64
 """The most boxes a side's swept envelope holds: consecutive first-step intervals share one past that."""
+AXIS_FLOOR: Final = 1e-9
+"""The shortest cross product of two box edges ``oriented_gap`` projects on: two edges nearer parallel add no axis."""
+STEP_SLACK: Final = 1e-12
+"""The rounding a first-step interval's length may carry past ``STEP``."""
 COLLISION: Final = "sweep.collision"
 FIT_BOUNDARY: Final = "sweep.fit_boundary"
 UNBOUNDED: Final = "sweep.clearance_unbounded"
@@ -319,6 +331,7 @@ class Scene:
         self._placed: dict[str, Any] = {}
         self._boxes: dict[str, Any] = {}
         self._bounds: dict[str, measure.Bounds] = {}
+        self._enclosing: dict[str, measure.Bounds] = {}
 
     def part(self, path: str) -> Any:
         return self.shape_of(self.pn[path])
@@ -345,6 +358,14 @@ class Scene:
                 self._bounds[pn] = measure.bounds_of(self.part(path))
             self._boxes[path] = _placed_box(self._bounds[pn], self.nominal[path])
         return self._boxes[path]
+
+    def enclosing(self, path: str) -> measure.Bounds:
+        """The bounds of the part of ``path`` in its own frame that never cut it (``measure.enclosing_bounds_of``): the
+        box a certified lower bound places."""
+        pn = self.pn[path]
+        if pn not in self._enclosing:
+            self._enclosing[pn] = measure.enclosing_bounds_of(self.part(path))
+        return self._enclosing[pn]
 
 
 class Pose:
@@ -381,6 +402,14 @@ class Pose:
         """The distance of the two bounding boxes, which never exceeds the distance of what they hold."""
         return float(self.box(pair.moving).Distance(self.box(pair.other)))
 
+    def oriented_gap(self, pair: Pair) -> float:
+        """A certified lower bound of the pair's distance read from no OCCT distance: the gap of each part's
+        enclosing bounds, placed in the world as an oriented box (``oriented_gap``)."""
+        return oriented_gap(
+            (self.scene.enclosing(pair.moving), self.matrix(pair.moving)),
+            (self.scene.enclosing(pair.other), self.matrix(pair.other)),
+        )
+
     def apart(self, pair: Pair, piece: Piece) -> float:
         """The exact distance ``piece`` of the pair takes: inf when its remainder has nothing left."""
         if piece.path is None:
@@ -415,6 +444,54 @@ def _placed_box(bounds: measure.Bounds, matrix: Sequence[float]) -> Any:
             )
         )
     return found
+
+
+def _world_corners(bounds: measure.Bounds, matrix: Sequence[float]) -> list[Point]:
+    """The eight corners of ``bounds`` placed by the row-major ``matrix``."""
+    return [
+        tuple(  # type: ignore[misc]
+            matrix[row] * x + matrix[row + 1] * y + matrix[row + 2] * z + matrix[row + 3] for row in (0, 4, 8)
+        )
+        for x, y, z in fit_region.corners(*bounds)
+    ]
+
+
+def _axes(one: Sequence[float], other: Sequence[float]) -> list[Point]:
+    """The separating axes of two placed boxes: each box's three edge directions and the nine cross products."""
+    edges = [
+        tuple(matrix[row + column] for row in (0, 4, 8)) for matrix in (one, other) for column in range(3)
+    ]
+    crossed = [
+        (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+        for a in edges[:3]
+        for b in edges[3:]
+    ]
+    return [*edges, *crossed]  # type: ignore[list-item]
+
+
+def oriented_gap(
+    one: tuple[measure.Bounds, Sequence[float]], other: tuple[measure.Bounds, Sequence[float]]
+) -> float:
+    """A lower bound of the distance between two placed boxes, each given as its bounds in its own frame and the
+    row-major matrix that places it: the largest gap between their projections on a separating axis, or 0. No
+    point of the one lies nearer a point of the other than along any unit axis, and a placed box projects onto an
+    axis between its lowest and its highest corner, so the bound never exceeds the distance of what the boxes hold.
+    It reads no OCCT distance, so no overestimate of one can reach it (OCCT #1123, bead bhn-zqruu)."""
+    first, second = (_world_corners(bounds, matrix) for bounds, matrix in (one, other))
+    best = 0.0
+    for axis in _axes(one[1], other[1]):
+        length = math.hypot(*axis)
+        if length < AXIS_FLOOR:
+            continue
+        low_a, high_a = _projected(first, axis)
+        low_b, high_b = _projected(second, axis)
+        best = max(best, (low_b - high_a) / length, (low_a - high_b) / length)
+    return best
+
+
+def _projected(corners: Sequence[Point], axis: Point) -> tuple[float, float]:
+    along = [corner[0] * axis[0] + corner[1] * axis[1] + corner[2] * axis[2] for corner in corners]
+    return min(along), max(along)
 
 
 def _inverse(matrix: Sequence[float], who: str) -> Matrix:
@@ -563,6 +640,15 @@ class Motion:
         corners = itertools.product(*zip(low, high, strict=True))
         return self.reach * max(self.chord(corner) for corner in corners) + MOTION_SLACK_MM
 
+    def sweeps(self, low: Sequence[float], high: Sequence[float]) -> float:
+        """The most a point of the box from ``low`` to ``high`` moves from its place at the first sample at any pose up
+        to the last, with ``MOTION_SLACK_MM``: on a line or an arc of less than ``MAX_TURN`` that is the chord to its
+        last place, and twice ``reach`` is at least 1."""
+        if math.isinf(self.reach):
+            return math.inf
+        corners = itertools.product(*zip(low, high, strict=True))
+        return 2 * self.reach * max(self.chord(corner) for corner in corners) + MOTION_SLACK_MM
+
 
 @dataclass
 class Outcome:
@@ -615,12 +701,17 @@ class Side:
         self._poses: dict[float, Pose] = {}
         self._apart: dict[tuple[float, str, str, int, int], float] = {}
         self._motions: dict[tuple[float, float, str], Motion] = {}
+        self._lower: dict[tuple[float, str, str], float] = {}
+        """The certified lower bound of each pair's distance at a travel (``certified``)."""
+        self._step_meets: dict[tuple[str, str, int], bool] = {}
+        """Whether a pair's bound over a first-step interval, by its index, lets it meet there."""
+        self._stops: list[float] | None = None
         self._fcl = run.fcl or collision.CollisionModel(self.scene.shape_of)
         self.consulted: set[str] = set()
         """The static occurrences the side took an exact distance or overlap with, or halved an interval for: the
         reply's ``engaged``, named apart from ``ReachSide.engaged``, the occurrences of a reach's unit."""
         self.walked: list[tuple[float, float]] = []
-        """The first-step intervals the walk entered, from nominal out."""
+        """The first-step intervals from nominal out to the collision, or to the end: those the envelope covers."""
 
     def value(self, travel: float) -> float:
         """The joint value ``travel`` from nominal on this side."""
@@ -634,10 +725,12 @@ class Side:
 
     def stops(self) -> list[float]:
         """The first-step samples: every whole step from nominal, then the end whenever it lies past the last."""
-        stops = [float(each) * STEP for each in range(int(math.floor(self.travel / STEP)) + 1)]
-        if self.travel > stops[-1]:
-            stops.append(self.travel)
-        return stops
+        if self._stops is None:
+            stops = [float(each) * STEP for each in range(int(math.floor(self.travel / STEP)) + 1)]
+            if self.travel > stops[-1]:
+                stops.append(self.travel)
+            self._stops = stops
+        return self._stops
 
     def sample(self, travel: float, pairs: Sequence[Pair], found: Outcome) -> Hit | None:
         """The first unintended overlap of ``pairs`` at ``travel``, the nearest pairs first. Without one, the first
@@ -673,13 +766,14 @@ class Side:
         return self._apart[cached] - CLEAR_SLACK_MM > bound
 
     def cleared(self, pair: Pair, start: float, end: float) -> bool:
-        """Whether no pose from ``start`` to ``end`` can bring the pair into an unintended overlap: the pair can't meet
-        there at all, or the boxes are apart by more than the bound at both ends, or every piece of one of the pair's
-        bounds is."""
-        bound = self._bound(pair, start, end)
-        if bound is None:
+        """Whether no pose from ``start`` to ``end`` can bring the pair into an unintended overlap: without an exact
+        distance (``_cheaply_cleared``), over the whole interval or over each first-step interval of it; or the
+        exact distance of every piece of one of the pair's bounds is farther than the bound at both ends. An exact
+        distance stands only at the pose it was taken at: no OCCT distance is carried to another."""
+        if self._cheaply_cleared(pair, start, end) or self._clear_by_steps(pair, start, end):
             return True
-        if all(self.pose(each).gap(pair) - CLEAR_SLACK_MM > bound for each in (start, end)):
+        bound = self._bound(pair, start, end)
+        if bound is None:  # read as clear above; kept for the type
             return True
         return any(
             all(
@@ -689,6 +783,54 @@ class Side:
             )
             for which, pieces in enumerate(pair.bounds)
         )
+
+    def _cheaply_cleared(self, pair: Pair, start: float, end: float) -> bool:
+        """Whether the pair is clear from ``start`` to ``end`` on no OCCT distance: it can't meet there at all, or the
+        certified lower bound exceeds the bound at both ends, or exceeds at ``start`` the most any point moves over
+        the interval (conservative advancement)."""
+        bound = self._bound(pair, start, end)
+        if bound is None:
+            return True
+        if all(self.certified(pair, each) - CLEAR_SLACK_MM > bound for each in (start, end)):
+            return True
+        return self._advances(pair, start, end)
+
+    def certified(self, pair: Pair, travel: float) -> float:
+        """A lower bound of the pair's distance at ``travel`` that no OCCT distance enters: the larger of the gap of
+        the two world boxes and the gap of the two parts' enclosing bounds placed as oriented boxes. Both boxes hold
+        what they bound, so it never exceeds the true distance, whatever ``measure.distance`` would read there."""
+        key = (travel, pair.moving, pair.other)
+        if key not in self._lower:
+            pose = self.pose(travel)
+            self._lower[key] = max(pose.gap(pair), pose.oriented_gap(pair))
+        return self._lower[key]
+
+    def _advances(self, pair: Pair, start: float, end: float) -> bool:
+        """Conservative advancement: whether the certified lower bound at ``start`` exceeds the most any point of the
+        moving occurrence moves from its place there at a pose up to ``end``. The distance can shrink by no more than
+        that, so the pair stays apart the whole way."""
+        motion = self._motion(pair.moving, start, end)
+        moved = motion.sweeps(*_corners(self.pose(start).box(pair.moving)))
+        return self.certified(pair, start) - CLEAR_SLACK_MM > moved
+
+    def _clear_by_steps(self, pair: Pair, start: float, end: float) -> bool:
+        """Whether, over an interval of more than one first step, the pair is clear of every first-step interval of
+        it on no OCCT distance. The whole interval's bound reads the static box against moving boxes grown by the
+        whole interval's motion, which reach past the envelope and past what a first step's certified bound
+        clears; read step by step, a static occurrence outside the envelope never takes a distance, and a pair the
+        boxes clear at each step takes none for the whole."""
+        if end - start <= STEP + STEP_SLACK:
+            return False
+        stops = self.stops()
+        first, last = bisect.bisect_right(stops, start) - 1, bisect.bisect_left(stops, end)
+        return all(self._step_clear(pair, index) for index in range(first, last))
+
+    def _step_clear(self, pair: Pair, index: int) -> bool:
+        key = (pair.moving, pair.other, index)
+        if key not in self._step_meets:
+            stops = self.stops()
+            self._step_meets[key] = self._cheaply_cleared(pair, stops[index], stops[index + 1])
+        return self._step_meets[key]
 
     def _bound(self, pair: Pair, start: float, end: float) -> float | None:
         """The most a point where the pair could meet strays from its place at the nearer of ``start`` and ``end``, or
@@ -743,17 +885,54 @@ class Side:
         return self.certify(middle, end, open_, found)
 
     def walk(self, found: Outcome | None = None) -> Outcome:
-        """The sweep from nominal to the end: each first-step interval searched, then the sample at its end. What it
-        finds goes to ``found``, a new ``Outcome`` when None, so a caller keeps what was found before a stop."""
+        """The sweep from nominal to the end, top down: the whole travel is certified at once where it can be, and an
+        interval is split, at a first-step sample, only for the pairs it doesn't certify, its split sample and then
+        its earlier part first; a first-step interval is halved as ``certify`` halves it. The end is sampled last.
+        What it finds goes to ``found``, a new ``Outcome`` when None, so a caller keeps what was found before a
+        stop."""
         found = Outcome() if found is None else found
         stops = self.stops()
         found.hit = self.sample(stops[0], self.pairs, found)
-        for start, end in itertools.pairwise(stops):
-            if found.hit is not None:
-                break
-            self.walked.append((start, end))
-            found.hit = self.certify(start, end, self.pairs, found) or self.sample(end, self.pairs, found)
+        if found.hit is None and len(stops) > 1:
+            found.hit = self._descend(0, len(stops) - 1, self.pairs, found) or self.sample(
+                stops[-1], self.pairs, found
+            )
+        reached = self.travel if found.hit is None else found.hit.pose
+        self.walked = [(start, end) for start, end in itertools.pairwise(stops) if start < reached]
         return found
+
+    def _descend(self, first: int, last: int, pairs: Sequence[Pair], found: Outcome) -> Hit | None:
+        """Certify ``pairs`` from the first-step sample ``first`` to ``last``, whose start is a clear sample: at once,
+        or split at a first-step sample for the pairs still open, the split sampled, then the earlier part searched
+        before the later one, so the hit is the earliest the search reaches."""
+        stops = self.stops()
+        if last - first == 1:
+            return self.certify(stops[first], stops[last], pairs, found)
+        open_ = [each for each in pairs if not self.cleared(each, stops[first], stops[last])]
+        if not open_:
+            found.clear(stops[first], stops[last])
+            return None
+        middle = self._split(first, last, open_)
+        hit = self.sample(stops[middle], open_, found)
+        earlier = self._descend(first, middle, open_, found)
+        if earlier is not None or hit is not None:
+            return earlier or hit
+        return self._descend(middle, last, open_, found)
+
+    def _split(self, first: int, last: int, pairs: Sequence[Pair]) -> int:
+        """Where to split the first-step samples ``first`` to ``last``: as far as conservative advancement clears
+        every open pair from ``first``, the certified lower bound at its start over the most a point moves, when
+        that lies past the middle; else the middle."""
+        stops = self.stops()
+        middle = (first + last) // 2
+        low, high = middle, last - 1
+        while low < high:
+            ahead = (low + high + 1) // 2
+            if all(self._advances(each, stops[first], stops[ahead]) for each in pairs):
+                low = ahead
+            else:
+                high = ahead - 1
+        return low
 
     def envelope(self) -> list[dict[str, list[float]]] | None:
         """The side's swept envelope once it is walked: at most ``MAX_ENVELOPE`` world boxes, each the union over
@@ -787,6 +966,8 @@ class Side:
                 self._motion(path, start, end)
         held = [(travel, travel, path, CLEAR_SLACK_MM) for travel in self._poses for path in self.moving]
         for (first, last, path), motion in self._motions.items():
+            if last - first > STEP + STEP_SLACK:
+                continue  # a bound over several first steps reads no static box the steps' own don't
             grow = motion.strays(*_corners(self.pose(first).box(path)))
             if math.isinf(grow):
                 return None

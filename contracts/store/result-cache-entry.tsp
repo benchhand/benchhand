@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `store/result-cache-entry.schema.json` 0.3.0 follows `store/result-key` 0.2.0: a sweep entry's `key_document` holds the required `walk`, the sampling rule of the kernel walk that produced the side (ADR-0035, bead `bhn-5tni5`). Migration note: an entry the grid walk stored has no `walk`, so it fails this schema and is read as a miss; the side reruns and is stored again.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `store/result-cache-entry.schema.json` 0.2.0 binds a sweep side's `near` to its entry (result cache design §2; slice 3, bead `bhn-amdbz`). `SweepSideCacheEntry` gains the required `near_sha256`, the sha256 of the RFC 8785 bytes of the typed form of its key document's `near`, in the request's occurrence order. The key leaves `near` out, so without it an edit to a stored `near` would let a lookup reuse the side in a scene it wasn't swept in. Migration note: a 0.1.0 sweep entry has no `near_sha256`, so it fails the schema and is a miss that runs again; a pair or load-case entry is unchanged.
@@ -41,7 +47,7 @@ namespace Store.ResultCacheEntry;
 /** Provisional: one result-cache entry. key is the sha256 of the RFC 8785 bytes of key_document's typed form, as store/result-key defines it, and payload_sha256 that of payload's. A reader goes by format and kind first. Each entry is closed */
 @summary("ResultCacheEntry")
 @id("${ID_PREFIX}store/result-cache-entry.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @oneOf
 union ResultCacheEntry {
@@ -292,6 +298,7 @@ model ResultCacheProduced {
         range: #[-45.0, 90.0],
       },
       side: "low",
+      walk: "adaptive/1",
       parent_frame: #[
         1.0,
         0.0,

@@ -118,6 +118,7 @@
               ]
             },
             "side": "low",
+            "walk": "adaptive/1",
             "parent_frame": [
               1,
               0,
@@ -696,6 +697,7 @@
                 ]
               },
               "side": "low",
+              "walk": "adaptive/1",
               "parent_frame": [
                 1,
                 0,
@@ -874,6 +876,7 @@
                 ]
               },
               "side": "low",
+              "walk": "adaptive/1",
               "parent_frame": [
                 1,
                 0,
@@ -1053,6 +1056,7 @@
                 ]
               },
               "side": "low",
+              "walk": "adaptive/1",
               "parent_frame": [
                 1,
                 0,

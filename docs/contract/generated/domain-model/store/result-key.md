@@ -53,6 +53,7 @@ One side of one joint's sweep. The key hashes every field but near; a lookup reu
 | `kind` | `const sweep` | yes |  |
 | `joint` | `KernelSweepJoint` | yes | The swept joint's whole row, its range included |
 | `side` | `KernelSweepSide = low\|high` | yes |  |
+| `walk` | `const adaptive/1` | yes | The sampling rule of the kernel walk that produced the side (ADR-0035): the top-down walk with conservative advancement. A side another walk stored is keyed apart and misses |
 | `parent_frame` | `number[16]` | yes | The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key |
 | `topology` | `Sha256` | yes | The sha256 of the RFC 8785 bytes of the typed list of every joint's id, type, parent and child, in the request's joint order: a joint added, removed or re-parented changes it |
 | `chain` | `ResultKeyChainJoint[1..5000]` | yes | Each joint at or below the swept one, the swept one first, then in the request's joint order, without its range |
