@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.1",
+      note: """
+        `model/build.schema.json` moves from 0.5.0 to 0.5.1 (owner's rc.11 walkthrough: a silent stage after `assemble`; bead `bhn-07scr`). The description of `BuildStage.detail` says that a `request` stage of a `kernel/inspect` request names the operation it asked after its hook, such as `kernel-build123d kernel/inspect joint_sweep`, so each check's request is told apart. No field or constraint changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `model/build.schema.json` moves from 0.4.0 to 0.5.0 (owner's rc.11 walkthrough, where the time of a build goes; beads `bhn-u5t3d` and `bhn-2folh`). `BuildPayload` gains the optional `stages`, at most 10,000 `BuildStage` rows, one per timed stage in the order each ended: `stage` names it (the build's top-level `parts`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish` and `attach`; `kernel`, one kernel's `parts` request; `part`, one part's own seconds as its kernel provider reports them; `provider_start`, a provider process started for a request, its kernel import included; and `request`, one provider request), `detail` what it ran on, a provider, a part number or `<provider> <hook>`, `offset_s` the seconds from the build's start to the stage's, and `seconds` how long it took. The same stages are written to the job's log: a top-level stage a `start` and an `end` line, and one timed elsewhere (`part`, `provider_start`, `request`) its `end` line alone, with its seconds. The descriptor's description says that a `model.build` of a version and inputs a running build of this server already builds follows that job, with the info finding `build.coalesced`, rather than start another. Migration note: a consumer that reads `BuildPayload` may ignore `stages`.
@@ -71,7 +77,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("${ID_PREFIX}model/build.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.5.1")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
@@ -123,7 +129,7 @@ model BuildPayload {
 model BuildStage {
   stage: BuildStageName;
 
-  /** What the stage ran on: a provider, a part number, or a provider and its hook */
+  /** What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep */
   @minLength(1)
   @maxLength(200)
   detail?: string;

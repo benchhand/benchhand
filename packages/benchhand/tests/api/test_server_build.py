@@ -34,7 +34,9 @@ import pytest
 from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
+from benchhand.server import job_wait
 from benchhand_core.freecad.locator import FreeCADLocator
+from benchhand_core.jobs.changes import JobChange, JobChanges
 from benchhand_core.jobs.service import JobService
 from benchhand_core.kernel import build_job
 from benchhand_core.project import stage_moves
@@ -197,8 +199,10 @@ class Served:
         self.edge = edge
         self.client = Client(edge)
 
-    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return self.client.call(tool, arguments)
+    def call(
+        self, tool: str, arguments: dict[str, Any], meta: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return self.client.call(tool, arguments, meta)
 
     def end(self) -> None:
         try:
@@ -1110,3 +1114,121 @@ def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follo
     assert [(each["code"], each["severity"]) for each in again["findings"]] == [("build.coalesced", "info")]
     assert [each["jobId"] for each in _builds(world.lamp)] == [row["jobId"]]
     assert handle["status"] == "succeeded", handle
+
+
+class _Entered(JobChanges):
+    """The server's job changes, telling ``entered`` once a wait of ``jobs.status`` began."""
+
+    def __init__(self, changes: JobChanges) -> None:
+        self._changes = changes
+        self.entered = threading.Event()
+
+    def seen(self, job_id: str) -> JobChange | None:
+        return self._changes.seen(job_id)
+
+    def wait(self, job_id: str, after: int, timeout: float) -> JobChange | None:
+        self.entered.set()
+        return self._changes.wait(job_id, after, timeout)
+
+
+def _held_at_assemble(monkeypatch: pytest.MonkeyPatch) -> _Entered:
+    """Hold each build at its assemble stage until a ``jobs.status`` of this server is waiting on a change."""
+    changes = _Entered(job_wait.JOB_CHANGES)
+    monkeypatch.setattr(job_wait, "JOB_CHANGES", changes)
+    assemble = build_job._assemble
+
+    def held(*args: Any) -> None:
+        assert changes.entered.wait(WAIT_S), "no jobs.status waited on the build"
+        assemble(*args)
+
+    monkeypatch.setattr(build_job, "_assemble", held)
+    return changes
+
+
+def test_a_jobs_status_that_waits_answers_as_the_build_s_stage_changes_with_no_poll_between(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-etzaf: the owner's agent learnt of five finished builds 1,724 s late, sleeping between polls. A
+    ``jobs.status`` with ``wait_s``, made while the build is held in its assemble stage, answers once the build moved
+    on, with the new stage as its progress, and never at the wait's end; a second one follows the build to its end.
+    On main the contract refused ``wait_s``.
+
+    Over 1 s: a server and a provider process. PR-justified: the wait is ``jobs.status``'s contract (``jobs/tools``
+    0.3.0), and a regression brings back the minutes the walkthrough lost."""
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    _held_at_assemble(monkeypatch)
+    job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
+
+    moved = _ok(server.call("jobs.status", {"job_id": job_id, "wait_s": 60}))
+    handles = [moved]
+    while handles[-1]["status"] in RUNNING and len(handles) < 20:
+        handles.append(_ok(server.call("jobs.status", {"job_id": job_id, "wait_s": 60})))
+
+    assert moved["status"] in (*RUNNING, "succeeded"), moved
+    assert moved["progress"]["message"] not in (None, "assemble running"), moved
+    assert handles[-1]["status"] == "succeeded", handles
+    answers = [(each["status"], each["progress"]["message"]) for each in handles]
+    assert len(answers) == len(set(answers)), answers  # each answer a change, never the wait's end
+
+
+def test_a_jobs_status_that_waits_with_a_progress_token_sends_each_stage_and_answers_at_the_build_s_end(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-etzaf: a ``jobs.status`` with ``wait_s`` and a ``progressToken`` gets each later stage of the build as a
+    ``notifications/progress`` of its token, each with a higher progress than the one before, and answers once, when
+    the build succeeded. On main the contract refused ``wait_s`` and no notification was sent.
+
+    Over 1 s: a server and a provider process. PR-justified: as the case above."""
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    _held_at_assemble(monkeypatch)
+    job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
+    server.client.notifications.clear()
+
+    ended = _ok(
+        server.call("jobs.status", {"job_id": job_id, "wait_s": 60}, meta={"progressToken": "build-1"})
+    )
+
+    sent = [
+        each["params"] for each in server.client.notifications if each["method"] == "notifications/progress"
+    ]
+    assert ended["status"] == "succeeded", ended
+    assert sent and {each["progressToken"] for each in sent} == {"build-1"}, sent
+    progress = [each["progress"] for each in sent]
+    assert progress == sorted(progress) and len(set(progress)) == len(progress), sent
+    assert "checks running" in {each.get("message") for each in sent}, sent
+
+
+def test_a_build_s_requests_of_one_provider_run_on_one_process_it_started_once(
+    world: World, served: list[Served]
+) -> None:
+    """bhn-32rvi: the owner's build started a provider process for each request of its FDM process chain, about
+    1.2 s each of the 2.7 s a sub-step took. A build keeps its lease of each provider between its requests, so each
+    provider it asked more than once starts once: one ``provider_start`` stage of it, and every other request of it
+    on that process (on main one ``provider_start`` per request). The ``request`` stage of an inspection names its
+    operation (bhn-07scr), so the joint sweep's time is told from the other checks'.
+
+    Over 1 s: a server and a provider process. PR-justified: a regression adds a process start to every request of
+    every build."""
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
+    assert _finished(server, job_id)["status"] == "succeeded"
+    stages = _ok(server.call("jobs.result", {"job_id": job_id}))["result"]["payload"]["stages"]
+
+    requests: dict[str, int] = {}
+    for each in stages:
+        if each["stage"] == "request":
+            provider = each["detail"].split(" ")[0]
+            requests[provider] = requests.get(provider, 0) + 1
+    starts = {provider: 0 for provider in requests}
+    for each in stages:
+        if each["stage"] == "provider_start":
+            starts[each["detail"]] = starts.get(each["detail"], 0) + 1
+    assert any(count > 1 for count in requests.values()), requests
+    assert starts == dict.fromkeys(requests, 1), (starts, requests)
+    assert f"{SWEEPER} kernel/inspect joint_sweep" in {each.get("detail") for each in stages}, stages

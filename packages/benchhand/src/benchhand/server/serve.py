@@ -71,6 +71,7 @@ from benchhand_core.preview import running
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
+from mcp.shared.jsonrpc_dispatcher import progress_token_from_params
 from mcp_types import (
     INTERNAL_ERROR,
     CallToolRequestParams,
@@ -89,6 +90,7 @@ from benchhand.cli.output import envelope_wire
 from benchhand.server.alongside import alongside
 from benchhand.server.autosave import ServerAutosave
 from benchhand.server.caller import CallingClient
+from benchhand.server.job_wait import Notify, wait_of, waited
 from benchhand.server.lifecycle import Lifecycle
 from benchhand.server.session import ClientProfile, RootsDiscovery
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
@@ -146,6 +148,25 @@ def _result(envelope: Envelope) -> CallToolResult:
         structured_content=wire,
         is_error=wire.get("status") == "error",
     )
+
+
+def _notifier(ctx: ServerRequestContext[Any, Any]) -> Notify | None:
+    """What sends a progress notification of the call ``ctx`` runs, when the call gave a ``progressToken``."""
+    token = progress_token_from_params(ctx.params)
+    if token is None:
+        return None
+    request_id = ctx.request_id
+
+    async def notify(progress: float, message: str | None) -> None:
+        await ctx.session.send_progress_notification(
+            token,
+            progress,
+            total=1.0,
+            message=message,
+            related_request_id=None if request_id is None else str(request_id),
+        )
+
+    return notify
 
 
 class _Handlers:
@@ -214,9 +235,16 @@ class _Handlers:
         profile = ClientProfile.of(ctx.session)
         self._discovery.start(profile)
         await self._discovery.settled()
+        asked = wait_of(
+            params.name, raw
+        )  # before the call, so a change while it runs counts (bead bhn-etzaf)
         envelope = await anyio.to_thread.run_sync(
             self._call, params.name, raw, profile, limiter=self._one_at_a_time
         )
+        if asked is not None and await waited(asked, _notifier(ctx), self._lifecycle.stopping):
+            envelope = await anyio.to_thread.run_sync(
+                self._call, params.name, raw, profile, limiter=self._one_at_a_time
+            )
         return _result(envelope)
 
     def _call(self, name: str, raw: bytes, profile: ClientProfile) -> Envelope:

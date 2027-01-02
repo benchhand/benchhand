@@ -57,6 +57,10 @@ class JobStatusInput(ContractModel):
         populate_by_name=True,
     )
     job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    wait_s: Annotated[float | None, Field(ge=0.0, le=60.0)] = None
+    """
+    On the MCP server, the most seconds the call waits for the job's status or progress to change, or for the job to end, before it answers; with a progressToken, for the job to end, each progress change sent as a progress notification. 0 or none answers at once, and so does a job that already ended or that this server doesn't run
+    """
 
 
 class JobResultInput(ContractModel):

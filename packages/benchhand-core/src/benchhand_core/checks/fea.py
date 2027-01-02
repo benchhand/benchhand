@@ -16,7 +16,8 @@ core's judgement of the levels a load case was solved at:
   size, show no refinement. A level with no node outside the zone has no stress there, which is not a measured
   zero: it compares with another such level, so two refined levels that are both empty can still converge on their
   displacement, but never with a level that has a stress. The finest level's values are the reported ones. Five
-  levels without that is ``fea.not_converged``.
+  levels without that is ``fea.not_converged``, and so is a ladder stopped before a level whose predicted nodes
+  pass :data:`NODE_BUDGET` (bead bhn-6tdl8); the report's ``stopped`` says which.
 - *Strength eligibility [C-06].* A converged stress is evidence of the strength of the region it was read in, the
   part outside the zone, only when that region is not empty, keeps at least 10 % of the nodes on each of the two
   levels compared and at least 1,000 on the finest, and its peak lies farther than one coarse element (the first
@@ -67,6 +68,7 @@ __all__ = [
     "DEFAULT_EXCLUDE_MM",
     "LABEL",
     "MAX_LEVELS",
+    "NODE_BUDGET",
     "STIFFNESS",
     "STRENGTH",
     "Band",
@@ -89,6 +91,10 @@ MAX_LEVELS: Final = 5
 FIRST_DIVISOR: Final = 20.0
 REFINE: Final = 1.5
 CRITERION_PCT: Final = 3.0
+NODE_BUDGET: Final = 150_000
+"""The most nodes the ladder meshes a next level at, as predicted from the last two (bead bhn-6tdl8): the owner's
+level 5 of a 25.8 MB mesh took one 548.6 s solve, as a solve's cost grows faster than its nodes. Past it the study
+stops ``not_converged``, ``stopped`` ``node_budget``, rather than mesh the level."""
 DEFAULT_EXCLUDE_MM: Final = 5.0
 KEPT_SHARE: Final = 0.1
 KEPT_NODES: Final = 1000
@@ -238,8 +244,23 @@ class Study:
     levels: list[Level]
 
     def done(self) -> bool:
-        """Whether the study can stop: converged, or the levels ran out."""
-        return _converged(self.levels) or len(self.levels) >= MAX_LEVELS
+        """Whether the study can stop: converged, the levels ran out, or the next level would pass the node
+        budget."""
+        return self.stopped() is not None
+
+    def stopped(self) -> str | None:
+        """Why the study stops at its last level, None while it goes on: ``converged``, ``levels``, or
+        ``node_budget`` when the next level's predicted nodes, the last level's times its growth over the one
+        before, pass :data:`NODE_BUDGET`."""
+        if _converged(self.levels):
+            return "converged"
+        if len(self.levels) >= MAX_LEVELS:
+            return "levels"
+        if len(self.levels) >= 2 and self.levels[-2].nodes > 0:  # noqa: PLR2004 - the growth needs two levels
+            last, before = self.levels[-1].nodes, self.levels[-2].nodes
+            if last * last / before > NODE_BUDGET:
+                return "node_budget"
+        return None
 
     def _base(self) -> dict[str, object]:
         value: dict[str, object] = {
@@ -260,15 +281,17 @@ class Study:
     def report(self, loads: Sequence[dict[str, object]], reaction_n: Sequence[float]) -> AnalysisReport:
         """The report once :meth:`done`: converged, with the finest level's values, the loads and the reaction, or
         ``fea.not_converged`` with the values per level and neither value."""
+        stopped = self.stopped() or "levels"
         if not _converged(self.levels):
             return AnalysisReport.model_validate(
-                {**self._base(), "status": "not_converged", "code": NOT_CONVERGED}
+                {**self._base(), "status": "not_converged", "code": NOT_CONVERGED, "stopped": stopped}
             )
         finest = self.levels[-1]
         eligible = eligibility(self.levels, self.exclude_mm)
         value = {
             **self._base(),
             "status": "converged",
+            "stopped": stopped,
             "loads": list(loads),
             "reaction_n": list(reaction_n),
             "eligibility": eligible,
@@ -316,6 +339,14 @@ def unknown_results(
     ]
 
 
+_STOPS: Final = {
+    "converged": "it converged",
+    "levels": "its five levels ran out",
+    "node_budget": f"the next level's predicted nodes passed the budget of {NODE_BUDGET:,}",
+}
+"""What a report's ``stopped`` says, as a result's message names it."""
+
+
 def _levels_text(report: AnalysisReport) -> str:
     return "; ".join(
         f"level {each.level} at {each.size_mm:.4g} mm: {each.max_displacement_mm:.4g} mm, "
@@ -329,7 +360,12 @@ def results(report: AnalysisReport, strength_mpa: float | None) -> list[CheckRes
     ``measured``; any other gives both ``unknown`` with its code and its values per level."""
     pn, case = report.part, report.load_case
     if report.status.value != "converged" or report.displacement_mm is None:
-        why = f"the solve is {report.status.value} ({_levels_text(report) or 'no level ran'})"
+        stop = (
+            ""
+            if report.stopped is None
+            else f", stopped at level {len(report.levels)}: {_STOPS[report.stopped.value]}"
+        )
+        why = f"the solve is {report.status.value}{stop} ({_levels_text(report) or 'no level ran'})"
         return unknown_results(pn, case, report.code or NOT_CONVERGED, why, report)
     subject = load_case_subject(pn, case)
     stiffness = _result(

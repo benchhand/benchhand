@@ -22,7 +22,7 @@ export type AnalysisReport = {
    */
   label: "homogeneous solid model; infill and orientation not modelled";
   /**
-   * converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it
+   * converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it
    *
    * This interface was referenced by `undefined`'s JSON-Schema
    * via the `definition` "AnalysisStatus".
@@ -52,6 +52,10 @@ export type AnalysisReport = {
     | [AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel]
     | [AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel];
   convergence?: AnalysisChange;
+  /**
+   * Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget
+   */
+  stopped?: "converged" | "levels" | "node_budget";
   zone: AnalysisZone;
   /**
    * One check for each force of the load case, against the authored force

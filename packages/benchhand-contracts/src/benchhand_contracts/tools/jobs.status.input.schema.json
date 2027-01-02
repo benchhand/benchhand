@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/jobs.status.input.schema.json",
-  "x-version": "0.2.2",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
-    "version": "0.2.2"
+    "version": "0.3.0"
   },
   "description": "The arguments of jobs.status, whose payload is the job's handle",
   "type": "object",
@@ -15,6 +15,12 @@
   "properties": {
     "job_id": {
       "$ref": "#/$defs/jobs.job.JobId"
+    },
+    "wait_s": {
+      "description": "On the MCP server, the most seconds the call waits for the job's status or progress to change, or for the job to end, before it answers; with a progressToken, for the job to end, each progress change sent as a progress notification. 0 or none answers at once, and so does a job that already ended or that this server doesn't run",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 60
     }
   },
   "examples": [

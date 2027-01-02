@@ -139,7 +139,7 @@ export interface BuildAttach {
 export interface BuildStage {
   stage: BuildStageName;
   /**
-   * What the stage ran on: a provider, a part number, or a provider and its hook
+   * What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep
    */
   detail?: string;
   /**

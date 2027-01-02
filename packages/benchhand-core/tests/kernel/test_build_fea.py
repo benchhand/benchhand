@@ -31,6 +31,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
+from benchhand_core.checks import fea
 from benchhand_core.checks.fea import LABEL, results
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
@@ -370,6 +371,39 @@ def test_a_stress_that_grows_at_every_level_is_not_converged_with_the_values_per
         assert [each["max_von_mises_mpa"] for each in report["levels"]] == [10.0, 12.0, 14.4, 17.3, 20.7]
         assert "displacement_mm" not in report
         assert "level 5 at" in result.message
+
+
+def test_a_ladder_whose_next_level_would_pass_the_node_budget_stops_there_and_says_why(
+    tmp_path: Path,
+) -> None:
+    """bhn-6tdl8: the owner's ``hold`` case climbed all five levels, the last one 548.6 s of solve, and never
+    converged. A ladder whose next level's predicted nodes, the last level's times its growth, pass
+    ``NODE_BUDGET`` stops at the level it reached: ``not_converged``, ``stopped`` ``node_budget``, and the checks'
+    message says so; it meshes and solves no further level (on main all five ran). A ladder that converges says
+    ``converged``, and one whose levels ran out ``levels``."""
+    project, version = beam(tmp_path)
+    budget = fea.NODE_BUDGET
+    climbing = [
+        solved(2.0, stress, nodes=nodes) for stress, nodes in ((10.0, budget // 20), (12.0, budget // 4))
+    ]
+    solver = FakeSolver(climbing)
+
+    found = built(project, version, solver)
+
+    assert solver.solves() == 2
+    assert [each[0] for each in solver.calls].count("solver/mesh") == 2
+    for name in ("fea.strength", "fea.stiffness"):
+        result = found[name]
+        assert (result.status.value, result.reason, result.measured) == ("unknown", "fea.not_converged", None)
+        assert ((result.report or {})["status"], (result.report or {})["stopped"]) == (
+            "not_converged",
+            "node_budget",
+        )
+        assert "stopped at level 2: the next level's predicted nodes passed the budget" in result.message
+    converged = built(*beam(tmp_path / "converged"), FakeSolver(CONVERGING))["fea.stiffness"]
+    growing = [solved(2.0, stress) for stress in (10.0, 12.0, 14.4, 17.3, 20.7)]
+    ran_out = built(*beam(tmp_path / "ran-out"), FakeSolver(growing))["fea.stiffness"]
+    assert [(each.report or {})["stopped"] for each in (converged, ran_out)] == ["converged", "levels"]
 
 
 @pytest.mark.parametrize(

@@ -519,7 +519,7 @@ def _follow_ups(jobs: Sequence[JobHandle], listed: Sequence[EnvelopeNextAction])
     user."""
     follow_ups: list[EnvelopeNextAction] = []
     for job in jobs:
-        arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json")
+        arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json", exclude_none=True)
         if not any(action.tool == JOB_FOLLOW_UP_TOOL and action.arguments == arguments for action in listed):
             follow_ups.append(
                 EnvelopeNextAction(

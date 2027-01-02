@@ -34,6 +34,7 @@ Relationships in diagram 1:
 | `code` | `AnalysisCode` | no | Why the analysis isn't converged: required for any status but converged, and refused for converged |
 | `levels` | `AnalysisLevel[0..5]` | yes | The values at each mesh size, coarsest first, at most five. The finest level's values are the reported ones |
 | `convergence` | `AnalysisChange` | no | The change between the last two levels. Present once two levels have run |
+| `stopped` | `AnalysisStop = converged\|levels\|node_budget` | no | Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget |
 | `zone` | `AnalysisZone` | yes |  |
 | `loads` | `AnalysisLoadCheck[0..64]` | no | One check for each force of the load case, against the authored force |
 | `reaction_n` | `ProjectVec3` | no | The sum of the reaction forces at the held faces in N, which a solve that kept its loads balances against the applied total |
@@ -110,6 +111,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `AnalysisStatus` | `converged`, `not_converged`, `failed` | converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out. failed: a mesh, a solver run, a bound or a check of the loads stopped it |
+| `AnalysisStatus` | `converged`, `not_converged`, `failed` | converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it |
+| `AnalysisStop` | `converged`, `levels`, `node_budget` | Why a ladder stopped: converged, levels (the five levels ran out) or node_budget (the next level's predicted nodes, the last level's times its growth over the one before, passed 150,000) |
 | `AnalysisCode` | `fea.not_converged`, `fea.mesh_failed`, `fea.solver_failed`, `fea.timeout`, `fea.feature_unknown`, `fea.load_unapplied`, `fea.load_mismatch` | The finding code of a report that isn't converged. `fea.material_missing` and `fea.solver_missing` aren't here: they come before any solve, so no report exists |
 | `StrengthIneligibleReason` | `region_empty`, `region_small`, `peak_at_zone_edge`, `zone_may_govern` |  |

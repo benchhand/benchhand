@@ -42,6 +42,7 @@ runs the same backup cases in process, against the checkout, and isn't part of i
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tomllib
@@ -51,6 +52,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+import build_speed
 import pytest
 from _mixed_checks import assert_checked_by_own_process
 from _rc_candidate import Candidate, build_candidate, user_of
@@ -535,16 +537,20 @@ class FullLamp:
 
     journey: Journey
     freecadcmd: Path | None
+    candidate: str = ""
+    runner_before: dict[str, Any] = field(default_factory=dict)
+    runner_after: dict[str, Any] = field(default_factory=dict)
 
 
 @pytest.fixture(scope="module")
 def full(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> FullLamp:
     """One run of the journey on lamp-fdm-full, for the module, with the large-file threshold lowered and this host's
-    FreeCAD, when it has one."""
+    FreeCAD, when it has one, and the runner before and after it (``build_speed.runner``)."""
     env, freecadcmd = freecad_host()
     scratch = tmp_path_factory.mktemp("lamp-full")
+    before = build_speed.runner()
     journey = run_journey(candidate, scratch, LAMP_FDM_FULL, LAMP_BRIEF, Host(env, LARGE_BYTES))
-    return FullLamp(journey, freecadcmd)
+    return FullLamp(journey, freecadcmd, candidate.version, before, build_speed.runner())
 
 
 def _made(source: Path) -> list[str]:
@@ -651,6 +657,27 @@ def test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made(ful
     assert document in found["files"] and document in found["listed"]
     assert document not in found["mismatched"]
     assert (Path(found["folder"]) / document).read_bytes()[:4] == b"PK\x03\x04"
+
+
+def test_the_lamp_fdm_full_build_records_where_its_time_went(full: FullLamp, tmp_path: Path) -> None:
+    """[bhn-7tkbu] The journey's one build of ``lamp-fdm-full`` reports each top-level stage it ran, and its record,
+    the payload's stages with the runner and its load, goes to the file ``BENCHHAND_BUILD_SPEED`` names, which a
+    heavy-tier run uploads and the release notes compare with the previous candidate's (tools/ci/build_speed.py).
+    It records and reports: no stage's time is ever a failure."""
+    lamp = full.journey
+    stages = lamp.payload("result")["result"]["payload"]["stages"]
+    ran = {stage["stage"] for stage in stages}
+    assert {"parts", "process", "plates", "assemble", "checks", "export", "finish"} <= ran, sorted(ran)
+    kept = build_speed.record(
+        stages,
+        fixture=LAMP_FDM_FULL.name,
+        candidate=full.candidate,
+        before=full.runner_before,
+        after=full.runner_after,
+    )
+    target = Path(os.environ.get(build_speed.VARIABLE) or tmp_path / "build-speed.json")
+    build_speed.write(target, kept)
+    assert build_speed.load(target)["top_level"].keys() <= set(build_speed.TOP_LEVEL)
 
 
 def _large_files(restored_folder: Path) -> dict[str, int]:

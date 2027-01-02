@@ -43,6 +43,7 @@ The arguments of jobs.status, whose payload is the job's handle
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `job_id` | `JobId` | yes |  |
+| `wait_s` | `number` | no | On the MCP server, the most seconds the call waits for the job's status or progress to change, or for the job to end, before it answers; with a progressToken, for the job to end, each progress change sent as a progress notification. 0 or none answers at once, and so does a job that already ended or that this server doesn't run |
 
 ### `JobResultInput`
 
