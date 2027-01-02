@@ -59,3 +59,8 @@ path = "packages/benchhand-core/tests/flow/test_shipped_scopes.py"
 disposition = "port"
 bead = "M2.13"
 reason = "the CEL scopes of the shipped flow stay with flow.toml (O3 (c))"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_advance_kills.py"
+disposition = "keep"
+reason = "new v8 test module: a flow.advance killed between its stage install and its result store replays the move it made, and a refused advance leaves the stage record as it was"

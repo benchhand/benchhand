@@ -58,6 +58,7 @@ CONDITION_UNMET = "flow.condition_unmet"
 NO_TRANSITION = "flow.no_transition"
 REASON_MISSING = "flow.reason_missing"
 NOT_EARLIER = "flow.not_earlier"
+OUTCOME_UNKNOWN = "flow.outcome_unknown"
 
 # Every value is a plain string literal, never an f-string, a concatenation or a call.
 SUMMARIES: Mapping[str, str] = {
@@ -76,6 +77,7 @@ SUMMARIES: Mapping[str, str] = {
     NO_TRANSITION: "no transition out of the current stage leads to the stage asked for",
     REASON_MISSING: "a loop back needs a reason that isn't blank",
     NOT_EARLIER: "a loop back goes only to a stage earlier in the flow than the current one",
+    OUTCOME_UNKNOWN: "a kill hid whether a flow.advance installed its stage, so a retry of its op_id is refused rather than run again",
 }
 
 

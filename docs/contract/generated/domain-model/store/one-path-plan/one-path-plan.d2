@@ -17,13 +17,18 @@ direction: right
     "allocated": "string"
     "limit": "ReadLimit"
     "existing": "boolean"
-    "reply": "DecisionReply or ExplorationReply"
+    "reply": "DecisionReply or ExplorationReply or AdvanceReply"
   }
   "store_one_path_plan__reply": {
     class: union
     label: "one-path-plan.reply  «union»"
     shape: sql_table
   }
+}
+"stub__store_result__AdvanceReply": {
+  class: stub
+  label: "AdvanceReply\n(store/result)"
+  link: "../result/result.svg"
 }
 "stub__store_result__DecisionReply": {
   class: stub
@@ -38,4 +43,5 @@ direction: right
 
 "stub__store_result__DecisionReply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": { class: inheritance }
 "stub__store_result__ExplorationReply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": { class: inheritance }
+"stub__store_result__AdvanceReply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": { class: inheritance }
 "aggregate__store_one_path_plan"."store_one_path_plan"."reply" -> "aggregate__store_one_path_plan"."store_one_path_plan__reply": "reply [0..1]" { class: composition }
