@@ -447,7 +447,7 @@ def test_a_kept_build_that_reused_a_load_case_is_replaced_by_a_fresh_build_which
     assert isinstance(kept, Attached)
     assert kept.outcome == ATTACHED
     _, status, reason, message = _outputs_present(project, version)
-    assert (status, reason) == (CheckResultStatus.fail, "output.reuse_unbound")
+    assert (status, reason) == (CheckResultStatus.fail, "release.reused_results")
     assert "fresh" in message
 
     fresh = _whole_build(project, version, FakeSolver(CONVERGING, key="tools-1"), fresh=True)

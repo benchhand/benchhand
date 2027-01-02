@@ -11,7 +11,9 @@ The registry's six release checks always run, whatever ``flow.toml``'s ``[releas
 - ``build_checks`` covers every build result of the kept build's ``checks.json``, and each pair its receipt expected
   that has no build-milestone result, as ``missing``: a result of another milestone meets no expectation;
 - ``outputs_present`` is the build's own result, and ``fail`` with ``output.reuse_unbound`` when a receipt part row's
-  key doesn't recompute from the version's source [O19];
+  key doesn't recompute from the version's source [O19], or with ``release.reused_results`` when the receipt lists a
+  result the build reused from the result cache (result cache design §5.3). That reads the receipt's list alone: it
+  doesn't cross-check the reused marks of the build's checks or stage times against it;
 - ``requirements_met`` is one result per ``must`` requirement (:mod:`~benchhand_core.release.requirements`), judged
   on the build-milestone results alone;
 - ``drift_accepted`` is the build's own result (M4.4), such as ``not_applicable`` with ``drift.first_build``; a build
@@ -64,6 +66,7 @@ __all__ = [
     "MACHINE_NOT_NEEDED",
     "PASSING",
     "PROJECT",
+    "REUSED_RESULTS",
     "REUSE_UNBOUND",
     "WAIVABLE",
     "ReleaseFacts",
@@ -80,6 +83,9 @@ CHECK_NOT_RUN = "check.not_run"
 MACHINE_MISSING = "machine.missing"
 MACHINE_NOT_NEEDED = "machine.not_needed"
 REUSE_UNBOUND = "output.reuse_unbound"
+REUSED_RESULTS = "release.reused_results"
+_UNCOVERED = frozenset({REUSE_UNBOUND, REUSED_RESULTS})
+"""The reasons an ``outputs_present`` failure is about the build as a whole, never the pairs it covers."""
 MACHINE_PROCESSES = ("fdm", "sheet")
 """The processes that have a machine kind (design-v8.7 §7)."""
 AGGREGATES = frozenset({ReleaseCheckId.save_checks, ReleaseCheckId.build_checks})
@@ -94,7 +100,8 @@ WAIVABLE = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown, "missin
 class ReleaseFacts:
     """What the release checks read: the version's save results, its kept build's results and the pairs its receipt
     expected, its requirements, parts and flow, the machine snapshot sha256 its manifest records and the sha256 of the
-    snapshot it holds for each process, and why a receipt part row's key doesn't bind, if it doesn't."""
+    snapshot it holds for each process, why a receipt part row's key doesn't bind, if it doesn't, and why the build
+    can't be released for the results its receipt lists as reused from the result cache, if it lists any."""
 
     save_results: Sequence[CheckResult]
     build_results: Sequence[CheckResult]
@@ -105,6 +112,7 @@ class ReleaseFacts:
     machines: Mapping[str, str]
     snapshots: Mapping[str, str | None]
     reuse_unbound: str | None = None
+    reused_results: str | None = None
 
 
 def _pairs(results: Iterable[CheckResult], milestone: CheckResultMilestone) -> list[ReleasePair]:
@@ -209,6 +217,9 @@ def _build_own(facts: ReleaseFacts, check: ReleaseCheckId, absent: str, *, cover
 
 def _outputs_present(facts: ReleaseFacts) -> list[ReleaseResult]:
     check = ReleaseCheckId.outputs_present
+    if facts.reused_results is not None:
+        message = facts.reused_results
+        return [release_result(check, PROJECT, CheckResultStatus.fail, message, code=REUSED_RESULTS)]
     if facts.reuse_unbound is not None:
         message = facts.reuse_unbound
         return [release_result(check, PROJECT, CheckResultStatus.fail, message, code=REUSE_UNBOUND)]
@@ -342,7 +353,7 @@ def _judged_pairs(result: ReleaseResult) -> list[ReleasePair]:
     if result.check in AGGREGATES:
         own = [_own(result)] if result.reason is not None else []
         return [*result.covers, *own]
-    if result.check is ReleaseCheckId.outputs_present and result.covers and result.reason != REUSE_UNBOUND:
+    if result.check is ReleaseCheckId.outputs_present and result.covers and result.reason not in _UNCOVERED:
         return list(result.covers)
     return [_own(result)]
 

@@ -8,8 +8,10 @@ A :class:`StageClock` times the stages of one build. ``stage`` is a context mana
 job's log as the stage begins, and an ``end`` line with its seconds as it ends, however it ends, and keeps a
 :class:`StageTime` for the payload's ``stages``. ``add`` keeps a stage timed elsewhere, such as a part's own seconds,
 which the kernel provider reports, and writes only its ``end`` line, which carries its seconds: its start was never
-seen here. Each stage kept is also recorded as a metric, by its name and the provider it ran on
-(:func:`~benchhand_core.telemetry.stage_seconds`, ADR-0035), never by its detail, which may name a part. The build's top-level stages also set the job's progress: the fraction of them
+seen here. ``reused`` keeps a ``sweep``, ``interference`` or ``fea`` row whose output the result cache gave: its
+seconds are 0, and it names the build that ran it (``reused_from``). Each stage kept is also recorded as a metric, by
+its name and the provider it ran on (:func:`~benchhand_core.telemetry.stage_seconds`, ADR-0035), never by its detail,
+which may name a part; a reused row is not, as it ran nothing. The build's top-level stages also set the job's progress: the fraction of them
 done and the one running.
 
 As each top-level stage ends, the clock also takes the findings the build holds that no earlier stage ended with, from
@@ -32,7 +34,7 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -60,8 +62,8 @@ BUILD_STAGES = (
 )
 """The build's top-level stages, in the order it runs them: the fraction of them done is the job's progress, and the
 one running its message, ``attach`` the last (``model.build`` runs it after the build)."""
-INNER_STAGES = ("kernel", "part", "provider_start", "request_wait", "request")
-"""The stages timed inside a top-level one: a kernel's session, one part, a provider's start, one request's wait for a slot and one request."""
+INNER_STAGES = ("kernel", "part", "provider_start", "request_wait", "request", "interference")
+"""The stages timed inside a top-level one: a kernel's session, one part, a provider's start, one request's wait for a slot, one request and the interference request."""
 telemetry.bound(telemetry.STAGE, (*BUILD_STAGES, *INNER_STAGES))
 MAX_STAGES = 10000
 """The most stages a payload lists, the contract's bound: a build past it keeps its first ones."""
@@ -95,6 +97,9 @@ class StageTime:
     detail: str | None
     offset_s: float
     seconds: float
+    reused_from: Mapping[str, str] | None = None
+    """The version, commit and job that ran a reused row's output (``CheckResultReusedFrom``), or None for a row this
+    build ran."""
 
     def to_wire(self) -> dict[str, Any]:
         """The payload's ``BuildStage``."""
@@ -105,6 +110,9 @@ class StageTime:
         }
         if self.detail is not None:
             wire["detail"] = self.detail[:_DETAIL_MAX]
+        if self.reused_from is not None:
+            wire["source"] = "reused"
+            wire["reused_from"] = dict(self.reused_from)
         return wire
 
 
@@ -193,6 +201,14 @@ class StageClock:
                 self._times.append(kept)
         self._write(name, detail, f"end {kept.seconds:.3f} s")
         telemetry.stage_seconds(name, kept.seconds, provider)
+
+    def reused(self, name: str, detail: str | None, reused_from: Mapping[str, str]) -> None:
+        """Keep a row of ``name`` whose output the result cache gave, with 0 seconds, and write its line."""
+        kept = StageTime(name, detail, max(self.since_start(), 0.0), 0.0, dict(reused_from))
+        with self._lock:
+            if len(self._times) < MAX_STAGES:
+                self._times.append(kept)
+        self._write(name, detail, f"reused from {reused_from.get('version')}")
 
     def since_start(self) -> float:
         """The seconds since the build started, on the clock's own reading."""
