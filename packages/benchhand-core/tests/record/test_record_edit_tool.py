@@ -312,7 +312,7 @@ def test_an_edit_in_a_folder_no_open_recorded_writes_nothing(tmp_path: Path) -> 
 
 
 def test_the_guide_says_the_agents_own_editor_creates_a_new_file() -> None:
-    note = GuideReader(GuidePackage.shipped(), lambda _read: None).tool_note("record.edit")
+    note = GuideReader(GuidePackage.shipped(), lambda _read: None, ()).tool_note("record.edit")
     assert (
         "Your own editor creates a new file, such as a new part's `part.toml`, since `record.edit` changes only a "
         "file that exists."

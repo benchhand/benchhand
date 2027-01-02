@@ -28,6 +28,7 @@ import re
 import tomllib
 import typing
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -129,26 +130,42 @@ def _tool_notes() -> dict[str, str]:
     return {parts[index]: parts[index + 1].strip() for index in range(1, len(parts), 2)}
 
 
+@dataclass(frozen=True)
+class Guides:
+    """What one unbound server with the shipped flags lists and serves: its tools, the guide for each stage and
+    role, the agent map and the text of each topic."""
+
+    listed: set[str]
+    stages: dict[tuple[str, str], Any]
+    overview: str
+    topics: dict[str, str]
+
+
 @pytest.fixture(scope="module")
-def guides(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[set[str], dict[tuple[str, str], Any]]]:
-    """What an unbound server with the shipped flags lists, and the guide it serves for each stage and role."""
+def guides(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Guides]:
+    """Everything ``Guides`` holds, read through one client, which the tests of this module share."""
     base = tmp_path_factory.mktemp("guides")
     work = base / "work"
     work.mkdir()
     client = Client(build_edge(None, host(work, base), server=True))
     try:
-        served = {
+        stages = {
             (stage, role): _guide(client, stage, role) for stage, roles in STAGES.items() for role in roles
         }
-        yield _listed(client), served
+        overview = _ok(client.call("flow.guide", {"overview": True}))
+        topics = {
+            entry["topic"]: str(_ok(client.call("flow.guide", {"topic": entry["topic"]}))["text"])
+            for entry in overview["topics"]
+        }
+        yield Guides(_listed(client), stages, str(overview["overview"]), topics)
     finally:
         client.end_input()
 
 
 def test_every_name_a_served_guide_uses_in_its_steps_or_notes_is_a_listed_tool_a_code_a_check_or_a_field(
-    guides: tuple[set[str], dict[tuple[str, str], Any]],
+    guides: Guides,
 ) -> None:
-    listed, served = guides
+    listed, served = guides.listed, guides.stages
     problems = {}
     for (stage, role), payload in served.items():
         steps, notes = _served_text(payload)
@@ -161,34 +178,32 @@ def test_every_name_a_served_guide_uses_in_its_steps_or_notes_is_a_listed_tool_a
     assert len(served) == sum(len(roles) for roles in STAGES.values())
 
 
-def test_every_name_a_served_topic_uses_is_a_listed_tool_a_code_a_check_or_a_field(
-    guides: tuple[set[str], dict[tuple[str, str], Any]], tmp_path: Path
+def test_every_name_the_served_map_and_topics_use_is_a_listed_tool_a_code_a_check_or_a_field(
+    guides: Guides,
 ) -> None:
-    """bhn-ve3j8: a topic, as each stage's guide, names only what the server lists or the core
-    defines, so a topic can't point the agent at a tool or a code that was renamed or removed."""
-    listed, _ = guides
-    work = tmp_path / "work"
-    work.mkdir()
-    client = Client(build_edge(None, host(work, tmp_path), server=True))
-    try:
-        overview = _ok(client.call("flow.guide", {"overview": True}))
-        # The map's tool family lines list every v8 tool, a flag's too, which the server may not list: only its
-        # topics are judged here, and the map by test_walkthrough_guides.
-        texts = {}
-        for entry in overview["topics"]:
-            texts[entry["topic"]] = str(_ok(client.call("flow.guide", {"topic": entry["topic"]}))["text"])
-    finally:
-        client.end_input()
-    problems = {topic: bad for topic, text in texts.items() if (bad := unknown_references(text, listed))}
+    """bhn-ve3j8 and bhn-nipd6: the agent map and each topic, as each stage's guide, name only what the server
+    lists or the core defines, so none can point the agent at a tool or a code that was renamed, removed or left
+    off by a flag (`jobs.start`)."""
+    texts = {"overview": guides.overview, **guides.topics}
+    assert guides.topics, "the server served no topic"
+    problems = {name: bad for name, text in texts.items() if (bad := unknown_references(text, guides.listed))}
     assert problems == {}
 
 
-def test_tools_md_holds_a_note_only_for_a_tool_the_server_lists(
-    guides: tuple[set[str], dict[tuple[str, str], Any]],
+def test_the_served_map_names_every_tool_the_server_lists_and_not_one_a_flag_leaves_off(
+    guides: Guides,
 ) -> None:
-    listed, _ = guides
-    assert sorted(set(_tool_notes()) - listed) == []
-    assert "jobs.start" not in listed
+    """bhn-nipd6: the map's family lines hold each tool the server lists and no other; with the shipped flags, which
+    leave `jobs.start` off, the `jobs` line holds the other jobs tools."""
+    named = set(REFERENCE.findall(guides.overview))
+    assert sorted(name for name in guides.listed if f"`{name}`" not in guides.overview) == []
+    assert "jobs.start" not in guides.listed and "jobs.start" not in named
+    assert {"jobs.status", "jobs.result"} <= named
+
+
+def test_tools_md_holds_a_note_only_for_a_tool_the_server_lists(guides: Guides) -> None:
+    assert sorted(set(_tool_notes()) - guides.listed) == []
+    assert "jobs.start" not in guides.listed
 
 
 @pytest.mark.parametrize(
@@ -206,11 +221,9 @@ def test_tools_md_holds_a_note_only_for_a_tool_the_server_lists(
         "unknown-name-in-a-note",
     ],
 )
-def test_a_planted_name_in_a_step_or_a_note_is_reported(
-    where: str, planted: str, guides: tuple[set[str], dict[tuple[str, str], Any]]
-) -> None:
-    listed, served = guides
-    payload = served[("analysis", "lead")]
+def test_a_planted_name_in_a_step_or_a_note_is_reported(where: str, planted: str, guides: Guides) -> None:
+    listed = guides.listed
+    payload = guides.stages[("analysis", "lead")]
     steps, notes = _served_text(payload)
     if where == "steps":
         steps = f"{steps}\n{planted}"

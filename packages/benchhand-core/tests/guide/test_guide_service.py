@@ -44,6 +44,7 @@ from benchhand_core.guide.service import (
     guide,
     render_fragment,
 )
+from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.record.finding import Finding, Severity
 
 SHIPPED = Path(benchhand_core.__file__).resolve().parent / "flow" / "data"
@@ -186,7 +187,9 @@ class Call:
 def call(state: FlowState | NoProject, **request: Any) -> Call:
     engine = FixtureEngine(state)
     reads: list[Any] = []
-    envelope = guide(GuideRequest(**request), engine, GuideReader(GuidePackage.shipped(), reads.append))
+    envelope = guide(
+        GuideRequest(**request), engine, GuideReader(GuidePackage.shipped(), reads.append, v8_tool_names())
+    )
     return Call(envelope, engine, reads)
 
 
@@ -479,7 +482,7 @@ def set_ground_lead(package: Path, reference: str) -> None:
 
 def call_in(package: Path, state: FlowState | NoProject, **request: Any) -> Call:
     engine = FixtureEngine(state)
-    reader = GuideReader(GuidePackage(root=package), lambda _read: None)
+    reader = GuideReader(GuidePackage(root=package), lambda _read: None, v8_tool_names())
     return Call(guide(GuideRequest(**request), engine, reader), engine)
 
 

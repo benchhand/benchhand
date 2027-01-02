@@ -43,7 +43,7 @@ def test_the_message_is_fr_029s_text() -> None:
 
 
 def test_the_instructions_open_with_the_whole_message_within_512_characters() -> None:
-    assert server_instructions().startswith(MESSAGE)
+    assert server_instructions(()).startswith(MESSAGE)
     assert len(MESSAGE) <= 512
 
 

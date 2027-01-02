@@ -20,6 +20,7 @@ import pygit2
 import pytest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
 from benchhand_core.guide.service import FlowState
+from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.project import named_save
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.job import Job, open_job
@@ -583,7 +584,7 @@ def test_the_guide_reads_a_versions_save_checks_where_its_tag_found_it_never_ano
     moved = open_project(linked / "hw" / "b", adopt_repository=True)
     assert isinstance(moved, Opened) and moved.project_id == own.project_id, moved
 
-    state = OpenProjectSource(cast(ProjectSession, _Bound(moved.folder))).read()
+    state = OpenProjectSource(cast(ProjectSession, _Bound(moved.folder)), None, v8_tool_names()).read()
 
     assert isinstance(state, FlowState), state
     [saved_checks] = [each for each in state.conditions or () if each.cel.startswith("version.save_checks")]

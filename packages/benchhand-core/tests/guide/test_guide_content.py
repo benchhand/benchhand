@@ -251,7 +251,7 @@ def stage(request: pytest.FixtureRequest) -> str:
 
 def served_text(path: Path) -> str:
     """A guide file as the server renders it: its made parts filled in, as ``flow.guide`` serves them."""
-    return fill(GuideReader(GuidePackage.shipped(), lambda _read: None), path.read_text(encoding="utf-8"))
+    return fill(GuideReader(GuidePackage.shipped(), lambda _read: None, ()), path.read_text(encoding="utf-8"))
 
 
 def reference_problems(root: Path, stage_name: str, role: str, reference: str) -> list[str]:

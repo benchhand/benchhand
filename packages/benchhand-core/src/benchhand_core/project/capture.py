@@ -33,7 +33,10 @@ bead bhn-gp6tx.4).
   never absent. The walk and every read go through one descriptor of the project folder.
 - **Contained, bounded reads** (:mod:`~benchhand_core.project.source_read`). Each read opens the path folder by
   folder from the project folder with no link followed, and reads at most ``TOML_CAP_BYTES`` of a project file a
-  loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. Only a
+  loader reads and ``SOURCE_CAP_BYTES`` of other source; a file past its cap is ``record.too_large``. The glob
+  matches together are bounded too, a save's only: past ``GLOB_SOURCE_MAX_FILES`` files or ``GLOB_SOURCE_CAP_BYTES``
+  bytes, by their sizes as the walk finds them and before any is read, the save is ``save.source_too_large``; a
+  read without a save, and an inventory, stay tolerant. Only a
   confirmed missing path is absent: a folder or file the operating system won't search or read is
   ``record.unreadable``, never a deletion.
 - **A whole snapshot.** Each file is staged once, with its stamp (device, inode, size, mtime, ctime, mode) taken
@@ -104,10 +107,13 @@ from benchhand_core.record.ignore import is_junk
 
 __all__ = [
     "FILES_CHANGING",
+    "GLOB_SOURCE_CAP_BYTES",
+    "GLOB_SOURCE_MAX_FILES",
     "PROJECT_FILES_CAP",
     "RESTAGES",
     "SOURCE_CAP_BYTES",
     "SOURCE_IGNORED",
+    "SOURCE_TOO_LARGE",
     "Captured",
     "CapturedFile",
     "InventoryBounds",
@@ -126,10 +132,17 @@ __all__ = [
 
 FILES_CHANGING = "save.files_changing"
 SOURCE_IGNORED = "save.source_ignored"
+SOURCE_TOO_LARGE = "save.source_too_large"
 RESTAGES = 3  # attempts after the first that saw something move, before save.files_changing
 SOURCE_CAP_BYTES = 100 * 1024 * 1024
 """The most bytes of one source file that isn't a project file a loader reads, such as a STEP model: GitHub's
 limit for one file, past which no push of a version would succeed."""
+GLOB_SOURCE_CAP_BYTES = 1024 * 1024 * 1024
+"""The most bytes of the glob matches (``lib/**``, ``assets/**``, ``explorations/**`` and
+``[source] extra``) that one save captures together: ten of the files :data:`SOURCE_CAP_BYTES` allows, and the size
+past which a repository is too large to push to most hosts. A read without a save has no such bound."""
+GLOB_SOURCE_MAX_FILES = 10_000
+"""The most glob matches one save captures together, each a blob in the version."""
 PROJECT_FILES_CAP = 256 * 1024 * 1024
 """The most bytes of the project files a loader reads, all together: a save or a diff of the live project holds them
 at once while they load."""
@@ -340,6 +353,8 @@ def capture(
                 except Moved as changed:
                     moved = changed.path
             return _changing(moved)
+    except _Refused as refused:
+        return refused.finding
     except (LinkedFolder, NotAFile, TooLarge, Unreadable) as refused:
         return _refusal(refused)
 
@@ -389,6 +404,9 @@ class _Capture:
             CONFIG_FILE in source.paths() and CONFIG_FILE not in staged
         ):  # it appeared since the rules were taken
             raise Moved(CONFIG_FILE)
+        self._bound_globbed(
+            source.matched | {path for path in to_read if not any(r.named(path) for r in rules)}
+        )
         for path in sorted((source.paths() | to_read) - set(staged)):
             staged[path] = self._staged(path, self._read(path))
         self._recheck(rules, source, staged, started)
@@ -457,6 +475,21 @@ class _Capture:
             else:
                 to_read.add(path)
         return to_read, absent
+
+    def _bound_globbed(self, globbed: Iterable[str]) -> None:
+        """Refuse the save, before any file is read, when the glob matches ``globbed`` are more than
+        :data:`GLOB_SOURCE_MAX_FILES` files or their sizes together past :data:`GLOB_SOURCE_CAP_BYTES`: one stat
+        each, the files counted before the first. A path that is gone meanwhile counts for nothing, and the
+        recheck finds that it moved."""
+        paths = sorted(globbed)
+        if len(paths) > GLOB_SOURCE_MAX_FILES:
+            raise _Refused(_too_many_globbed(len(paths)))
+        total = 0
+        for path in paths:
+            found = probe(self.root, path)
+            total += 0 if found is None else found[2]
+            if total > GLOB_SOURCE_CAP_BYTES:
+                raise _Refused(_globbed_too_large(path))
 
     def _staged(self, path: str, entry: Entry | None) -> _Staged:
         if entry is None:
@@ -596,6 +629,10 @@ class _Reading(_Capture):
 
     def _read(self, path: str) -> Entry | None:
         return load(self.root, path, self._cap(path))
+
+    def _bound_globbed(self, globbed: Iterable[str]) -> None:
+        """A read without a save stays tolerant: it reads the project files and the sketches, and no other glob
+        match."""
 
     def _cap(self, path: str) -> int:
         """A file a loader reads has the cap its loader reads it under, whatever rule makes it source."""
@@ -759,6 +796,27 @@ def _link_refused(path: str, what: str) -> Finding:
         "file or folder it points to, then try again"
     )
     return error("record.path_refused", path, message, subject="source")
+
+
+def _too_many_globbed(count: int) -> Finding:
+    message = (
+        f"the glob matches (lib/**, assets/**, explorations/** and [source] extra) are {count:,} files, "
+        f"past the {GLOB_SOURCE_MAX_FILES:,} a save captures together, so nothing was captured"
+    )
+    action = "move what isn't source out of those folders, or narrow [source] extra in benchhand.toml, then save again"
+    return error(SOURCE_TOO_LARGE, ".", message, subject="source", action=action)
+
+
+def _globbed_too_large(path: str) -> Finding:
+    message = (
+        f"the glob matches (lib/**, assets/**, explorations/** and [source] extra) are past "
+        f"{GLOB_SOURCE_CAP_BYTES:,} bytes together at {path}, so nothing was captured"
+    )
+    action = (
+        "move large files that aren't source out of those folders, or narrow [source] extra in benchhand.toml, "
+        "then save again"
+    )
+    return error(SOURCE_TOO_LARGE, path, message, subject="source", action=action)
 
 
 def _files_too_large() -> Finding:
@@ -1094,6 +1152,9 @@ class _Inventory(_Capture):
     def _walker(self, rules: tuple[SourceRules, ...]) -> _Walker:
         self.walker = _InventoryWalker(self.repo, self.prefix, rules, self.bounds.entries)
         return self.walker
+
+    def _bound_globbed(self, globbed: Iterable[str]) -> None:
+        """An inventory stays tolerant: it has the bounds of its caller, and stops at them."""
 
     def _read(self, path: str) -> Entry | None:
         """The entry at ``path``, read under its cap and the bytes left of the bound; :data:`_UNREAD` for a path past

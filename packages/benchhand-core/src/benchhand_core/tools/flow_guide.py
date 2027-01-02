@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import functools
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -55,7 +56,7 @@ from benchhand_core.flow.advisory import BuildChecks, Condition, conditions, rea
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, guide
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
-from benchhand_core.middleware.registry import v8_tool_names
+from benchhand_core.middleware.registry import served_tool_names
 from benchhand_core.project.open import Opened, Refused, handle_site, inspect_project
 from benchhand_core.project.plan import ABORT, RESULT_RECORDED, RESUME, Directions, replay_directions
 from benchhand_core.tools.project_open import needs_user
@@ -115,11 +116,12 @@ def _own(name: str | None) -> str | None:
 class OpenProjectSource:
     """The flow's state of the session's project, read once per call and writing nothing. After a read, ``refused``
     is the bound folder when it didn't open, else None. ``builds`` reads the newest version's build; None leaves
-    ``build`` unknown."""
+    ``build`` unknown. ``served`` is the tools the run serves, the only ones a next action may name."""
 
-    def __init__(self, session: ProjectSession, builds: BuildChecks | None = None) -> None:
+    def __init__(self, session: ProjectSession, builds: BuildChecks | None, served: Collection[str]) -> None:
         self._session = session
         self._builds = builds
+        self._served = served
         self.refused: Path | None = None
 
     def read(self) -> FlowState | NoProject:
@@ -143,12 +145,12 @@ class OpenProjectSource:
         site = handle_site(opened)
         directions = None if isinstance(site, Finding) else replay_directions(site)
         if directions is None:
-            return _advised(opened, self._builds)
+            return _advised(opened, self._builds, self._served)
         actions, findings = _replay_guidance(directions)
         return FlowState(stage=stage, flow_stage=_own(opened.stage), next_actions=actions, findings=findings)
 
 
-def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
+def _advised(opened: Opened, builds: BuildChecks | None, served: Collection[str]) -> FlowState:
     """The state of the open project, with the advisory engine's conditions out of its stage. The conditions are
     those of the stage the project's own flow is at, ``[flow] stage`` or that flow's first stage, as
     ``flow.advance`` reads it; only the guide fragment falls back to the first shipped stage, for a stage the
@@ -168,7 +170,7 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
     return FlowState(
         stage=_stage(facts.stage),
         flow_stage=_own(facts.stage),
-        next_actions=[first, *preview, *_condition_actions(evaluated)],
+        next_actions=[first, *preview, *_condition_actions(evaluated, served)],
         findings=[*unmet, *facts.limitations],
         conditions=[each.model() for each in evaluated],
         fidelity=None if facts.fidelity is None else Fidelity(facts.fidelity),
@@ -181,14 +183,14 @@ def _preview() -> EnvelopeNextAction:
     return EnvelopeNextAction(tool=SERVE, arguments={}, reason=_PREVIEW_REASON, needs_user=False)
 
 
-def _condition_actions(evaluated: list[Condition]) -> list[EnvelopeNextAction]:
+def _condition_actions(evaluated: list[Condition], served: Collection[str]) -> list[EnvelopeNextAction]:
     """A next action for each condition that fails or is unknown and whose ``next`` starts with the name of a tool
     the guide can give as an action, such as ``record.edit(requirements.toml)``, each tool once, in flow order.
     Any other ``next``, such as a name a project's own flow.toml made up, stays the warning's action text only."""
     actions: dict[str, EnvelopeNextAction] = {}
     for each in evaluated:
         tool = _TOOL.match(each.next)
-        if each.finding() is None or tool is None or tool[0] in actions or not _renderable(tool[0]):
+        if each.finding() is None or tool is None or tool[0] in actions or not _renderable(tool[0], served):
             continue
         actions[tool[0]] = EnvelopeNextAction(
             tool=tool[0], arguments={}, reason=each.message, needs_user=False
@@ -196,15 +198,17 @@ def _condition_actions(evaluated: list[Condition]) -> list[EnvelopeNextAction]:
     return list(actions.values())
 
 
+def _renderable(tool: str, served: Collection[str]) -> bool:
+    """Whether the guide can give ``tool`` as a next action: the run serves it (``served``, as
+    :func:`~benchhand_core.middleware.registry.served_tool_names` gives them), and the tool notes hold its note,
+    which the guide lists with every next action's tool."""
+    return tool in served and _has_note(tool)
+
+
 @functools.lru_cache(maxsize=256)
-def _renderable(tool: str) -> bool:
-    """Whether the guide can give ``tool`` as a next action: an agent may call it on a v8 project
-    (:func:`~benchhand_core.middleware.registry.v8_tool_names`), and the tool notes hold its note, which the guide
-    lists with every next action's tool."""
-    if tool not in v8_tool_names():
-        return False
+def _has_note(tool: str) -> bool:
     try:
-        GuideReader(GuidePackage.shipped(), lambda _read: None).tool_note(tool)
+        GuideReader(GuidePackage.shipped(), lambda _read: None, ()).tool_note(tool)
     except FragmentInvalid:
         return False
     return True
@@ -241,8 +245,9 @@ def flow_guide_body(session: ProjectSession, builds: BuildChecks | None = None) 
         request = call.input
         if not isinstance(request, GuideRequest):
             raise TypeError("flow.guide runs only on its validated arguments")
-        reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
-        source = OpenProjectSource(session, builds)
+        served = served_tool_names(call.facts.enabled_flags)
+        reader = GuideReader(GuidePackage.shipped(), lambda _read: None, served)
+        source = OpenProjectSource(session, builds, served)
         envelope = guide(request, source, reader)
         if source.refused is not None:
             call.refused_folder = source.refused

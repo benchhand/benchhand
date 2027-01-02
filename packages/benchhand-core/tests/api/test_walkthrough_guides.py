@@ -30,7 +30,7 @@ from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_core.flow.loader import shipped_source
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, INSTRUCTIONS_BUDGET_BYTES, server_instructions
 from benchhand_core.kernel.part_plan import DEFAULT_KERNEL
-from benchhand_core.middleware.registry import v8_tool_names
+from benchhand_core.middleware.registry import served_tool_names, v8_tool_names
 from benchhand_core.project.ulid import new_ulid
 from project.save_support import saved, world
 from project.test_explorations import PNG
@@ -275,9 +275,19 @@ def test_the_agent_map_lists_every_stage_tool_and_kernel_within_its_budget(serve
 def test_the_initialize_instructions_open_with_the_bootstrap_and_give_the_map_in_brief() -> None:
     """bhn-4nv94: the instructions hold the bootstrap message first, then every stage and tool family, within their
     budget. The stdio server sends them byte for byte (packages/benchhand/tests/api/test_server_stdio.py)."""
-    text = server_instructions()
+    text = server_instructions(("kernel-tools", "jobs-start"))
     assert text.startswith(BOOTSTRAP_MESSAGE)
     assert len(text.encode()) <= INSTRUCTIONS_BUDGET_BYTES
     families = {tool.partition(".")[0] for tool in v8_tool_names()}
     assert [family for family in sorted(families) if f"`{family}`" not in text] == []
     assert [each["id"] for each in _flow()["stages"] if each["id"] not in text] == []
+
+
+def test_the_instructions_and_the_map_name_only_the_tools_a_run_serves() -> None:
+    """bhn-nipd6: with every flag off the instructions leave out the family of tools a flag gates (`model`), and the
+    registry's served set holds no flagged tool; the flags the edge turns on bring them back."""
+    every = ("kernel-tools", "jobs-start")
+    off, on = server_instructions(()), server_instructions(every)
+    assert served_tool_names(every) == v8_tool_names()
+    assert {tool for tool in v8_tool_names() - served_tool_names(())} >= {"jobs.start", "model.build"}
+    assert "`model`" in on and "`model`" not in off
