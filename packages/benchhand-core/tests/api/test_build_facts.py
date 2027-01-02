@@ -525,11 +525,25 @@ def _legacy_bounds(document: dict[str, Any]) -> None:
     ]
 
 
-def test_an_older_build_s_unbounded_passes_read_as_unknown_in_the_build_facts(server: Server) -> None:
+_LINK_MASS_UNKNOWN = (
+    f'build.checks.exists(c, c.check == "mass_target" && c.subject == "{_LINK}" && c.status == "unknown" && '
+    'has(c.reason) && c.reason == "mass.record_missing")'
+)
+"""An own condition that holds only when the solid link's mass pass is withheld for want of its part record."""
+
+
+def test_an_older_build_s_unbounded_passes_read_as_unknown_in_the_build_facts(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Over 1 s: a build through a provider process. The review's P1 (PR #1817 r1): the build facts read a kept
     build through the credit policy ``release.prepare`` and the saved preview use, judged against the version's
     ``part.toml`` files: an unbounded stiffness pass is ``limit.missing`` and a mass pass on a part that doesn't print
-    solid is ``mass.upper_bound``, while the bounded pass and the solid part's pass stay passes."""
+    solid is ``mass.upper_bound``, while the bounded pass and the solid part's pass stay passes.
+
+    Bead bhn-aal4t: when the version commit the kept build names can't be resolved to its part records, a mass_target
+    pass can't be told to be no upper bound, so flow.guide reads even the solid part's ``unknown`` with
+    ``mass.record_missing``, never a pass."""
+    _at(server, "parts", _LINK_MASS_UNKNOWN)
     job_id = _built(server)
     _rewrite_checks(server, job_id, _legacy_bounds)
     _bind(server)
@@ -549,25 +563,7 @@ def test_an_older_build_s_unbounded_passes_read_as_unknown_in_the_build_facts(se
     assert rows[("fea.stiffness", f"{_LINK}/drop")] == ("pass", None)
     assert rows[("mass_target", _LINK)] == ("pass", None)
 
-
-_LINK_MASS_UNKNOWN = (
-    f'build.checks.exists(c, c.check == "mass_target" && c.subject == "{_LINK}" && c.status == "unknown" && '
-    'has(c.reason) && c.reason == "mass.record_missing")'
-)
-"""An own condition that holds only when the solid link's mass pass is withheld for want of its part record."""
-
-
-def test_a_mass_pass_with_no_part_record_to_judge_it_reads_unknown_in_the_guide(
-    server: Server, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Over 1 s: a build through a provider process. Bead bhn-aal4t: when the version commit a kept build names can't
-    be resolved to its part records, a mass_target pass can't be told to be no upper bound, so flow.guide reads it
-    ``unknown`` with ``mass.record_missing``, never a pass."""
-    _at(server, "parts", _LINK_MASS_UNKNOWN)
-    job_id = _built(server)
-    _rewrite_checks(server, job_id, _legacy_bounds)
     monkeypatch.setattr(build_evidence, "committed_version", lambda _root, _commit: None)
-
     assert _guided(server, _LINK_MASS_UNKNOWN) == ("pass", [])
 
 

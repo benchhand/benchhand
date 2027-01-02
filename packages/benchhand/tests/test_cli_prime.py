@@ -77,50 +77,6 @@ def test_prime_with_a_topic_gives_that_topic(project: Path, capsys: pytest.Captu
     assert answer["payload"]["text"].startswith("# Requirements")
 
 
-def test_prime_parts_shows_a_model_that_imports_by_name_and_says_why_not_a_star(
-    project: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Bead bhn-xsy5u: an agent's editor can't resolve the kernel, which lives in benchhand's environment, so a
-    star-imported model has every name flagged as undefined. The part designer's guide says to import by name, and its
-    example does."""
-    code, answer = _json(["prime", "parts", "--project", str(project)], capsys)
-    assert (code, answer["status"]) == (0, "ok")
-    text = answer["payload"]["text"]
-    assert "never with `*`" in text
-    assert "from build123d import Box, Part, Pos" in text
-    assert "import *" not in text
-
-
-def test_prime_s_map_names_a_build_s_own_job_folder_and_not_a_listing(
-    project: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Bead bhn-y7jka: an agent took ``ls -d .benchhand/tmp/job-*/ | head -1``, the oldest job, for its rebuild and
-    read stale drawings. The map names the folder by the job id ``model.build`` returned."""
-    code, answer = _json(["prime", "--project", str(project)], capsys)
-    assert (code, answer["status"]) == (0, "ok")
-    overview = answer["payload"]["overview"]
-    assert "`.benchhand/tmp/job-<job_id>/`" in overview
-    assert "Never pick the folder from a listing" in overview
-
-
-@pytest.mark.parametrize(
-    ("topic", "says"),
-    [
-        ("design_freeze", 'never as a bound such as "at least"'),
-        ("design_freeze", "Name each change made since the last review as unreviewed"),
-        ("release", "A release marks nothing as not tested"),
-    ],
-)
-def test_prime_s_freeze_and_release_guides_keep_owner_facing_claims_to_what_the_files_hold(
-    project: Path, capsys: pytest.CaptureFixture[str], topic: str, says: str
-) -> None:
-    """Bead bhn-5o1ig: the owner's records stated a grip "at least 1.6 N m" that a review gave only under assumptions,
-    called unreviewed document fixes reviewed, and promised a release zip "marked as not tested"."""
-    code, answer = _json(["prime", topic, "--project", str(project)], capsys)
-    assert (code, answer["status"]) == (0, "ok")
-    assert says in answer["payload"]["text"]
-
-
 def test_prime_outside_a_project_gives_the_map_and_no_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

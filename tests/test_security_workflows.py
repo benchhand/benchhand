@@ -288,12 +288,11 @@ def test_the_nightly_and_smoke_jobs_upload_only_junit_and_coverage_files() -> No
         for name, job in _eval_jobs().items()
     }
     assert uploaded["release.yml:smoke"] == []
-    assert {path for paths in uploaded.values() for path in paths} <= {
-        "junit-shard-${{ matrix.group }}.xml",
-        "coverage-shard-${{ matrix.group }}.data",
-        # the heavy tier's build stage times and the runner's load, no file of the project (bhn-7tkbu)
-        "${{ runner.temp }}/build-speed/build-speed.json",
-    }
+    shard_files = {"junit-shard-${{ matrix.group }}.xml", "coverage-shard-${{ matrix.group }}.data"}
+    # the heavy tier's build stage times and the runner's load, no file of the project, from the wheel job (bhn-7tkbu)
+    also = {"ci.yml:wheels": {"${{ runner.temp }}/build-speed/build-speed.json"}}
+    for name, paths in uploaded.items():
+        assert set(paths) <= shard_files | also.get(name, set()), name
 
 
 def test_one_static_checks_job_runs_the_shared_workflow_with_the_parts_the_separate_workflows_ran() -> None:

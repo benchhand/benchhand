@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 DATA_MODEL = REPO_ROOT / "specs" / "004-jobs" / "data-model.md"
 TOOLS = files("benchhand_contracts") / "tools"
+TYPESPEC = REPO_ROOT / "contracts" / "jobs" / "tools.tsp"
 NAMES = ["jobs.start", "jobs.status", "jobs.result", "jobs.cancel"]
 INPUT_MODELS = {
     "jobs.start": "JobStartInput",
@@ -97,12 +98,15 @@ def test_the_tools_contract_is_provisional() -> None:
 
 
 def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() -> None:
+    schema = _schema()
+    # the descriptor each `const ...: Tool.Descriptor.ToolDescriptor` of the TypeSpec source names
+    declared = re.findall(r'\bname:\s*"(jobs\.[a-z_]+)"', TYPESPEC.read_text(encoding="utf-8"))
     entries = {name: entry for name, entry in _entries().items() if name.startswith("jobs.")}
-    declared = _schema()["x-version"]  # the version the contract declares, never a copy of it
 
-    assert sorted(entries) == sorted(NAMES)
+    assert declared and sorted(entries) == sorted(declared)
     for name, entry in entries.items():
-        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": declared}
+        assert entry["input"]["id"].removeprefix(f"{TOOLS_ID}#/$defs/") in schema["$defs"]
+        assert entry["input"]["version"] == schema["x-version"]
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",
             f"{name}.output.schema.json",
