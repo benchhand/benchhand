@@ -13,6 +13,7 @@ layout's storage source went in M5.7 slice (f2)."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -42,6 +43,8 @@ from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.providers.environments import record as record_module
+from benchhand_core.providers.environments.record import RECORDS_FOLDER
 from benchhand_core.providers.environments.store import cache_root
 from repo_support import CHECKOUT
 from typer.testing import CliRunner, Result
@@ -762,40 +765,132 @@ def test_setup_plans_a_step_for_a_provider_environment_and_its_apply_builds_it_a
     assert ("user-config", "beta/benchhand-provider.toml") in inputs
 
 
-def test_after_setup_a_plain_doctor_reads_the_environment_unknown_and_names_the_warm_up_that_finds_it_ready(
+def _environment_check(result: Result, name: str = "beta") -> dict[str, Any]:
+    envelope = json.loads(result.stdout)
+    [check] = [each for each in envelope["payload"]["checks"] if each["id"] == f"provider.environment.{name}"]
+    return check
+
+
+WARM_FIX = "Run benchhand doctor --warm, which builds or checks the environment of beta."
+
+
+def test_a_plain_doctor_after_a_warm_up_in_another_process_reads_the_environment_built_and_passes(
     project: Path, make_edge: MakeEdge, uv_provider: str
 ) -> None:
-    """Bead bhn-z49g3: ``setup`` built the environment and said ok, and a plain ``doctor`` run after it read it
-    ``unknown`` with a fix that sent the user back to ``setup``. A plain doctor reads the warm-ups of its own process
-    only, so unknown is the truth, and it exits 1. Its reason and fix now say so and name ``doctor --warm``, which
-    reuses the finished environment and reads it ``ready`` without building it again; setup ends with that hint."""
+    """Bead bhn-kv5q6: a warm-up in one process built the environment, and a plain ``doctor`` in a new one read it
+    ``unknown`` (bhn-z49g3), so its verdict was unknown. The builder now records the provider's key, and a plain doctor
+    reads that record: built, as of when, with no resolution or build. A locked provider passes; the warm-up built
+    nothing the plain doctor then rebuilt."""
     assert UV_PROGRAM is not None
     envs = cache_root({}) / "envs"
 
     def command(args: list[str]) -> Result:
         return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
 
-    applied = command(["setup", "--yes"])
-    assert applied.exit_code == 0, applied.output
-    assert "benchhand doctor --warm --project" in applied.stdout
+    warmed = command(["doctor", "--warm"])
+    assert "  beta: finished, ready\n" in warmed.stdout, warmed.output
     [marker] = envs.glob("*/benchhand-environment.json")
     built = marker.read_bytes(), marker.stat().st_mtime_ns
 
     plain = command(["doctor", "--json"])
 
-    envelope = json.loads(plain.stdout)
-    [check] = [each for each in envelope["payload"]["checks"] if each["id"] == "provider.environment.beta"]
-    assert (plain.exit_code, check["status"], check["required"]) == (1, "unknown", True)
-    assert "another process" in check["reason"]
-    assert "benchhand doctor --warm" in check["fix"]
-    assert "reports it ready" in check["fix"]
-
-    warmed = command(["doctor", "--warm"])
-
-    assert "  beta: finished, ready\n" in warmed.stdout
+    check = _environment_check(plain)
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], check["required"], facts["recorded"]) == ("pass", True, "built")
+    assert check["reason"] == f"Built as of {facts['built_at']}."
+    assert "ready" not in check["reason"]
+    blocking = {
+        each["subject"] for each in json.loads(plain.stdout)["findings"] if each["severity"] == "error"
+    }
+    assert not {each for each in blocking if each.startswith("provider.environment.")}, blocking
+    payload = json.loads(plain.stdout)["payload"]
+    failing = {
+        each["id"] for each in payload["checks"] if each["required"] and each["status"] in ("fail", "unknown")
+    }
+    # the verdict fails on the fixture's own checks only, never on the environment the receipt credits
+    assert (payload["status"], sorted(failing)) == ("fail", ["provider.manifests", "uv"])
     assert [
         (each.read_bytes(), each.stat().st_mtime_ns) for each in envs.glob("*/benchhand-environment.json")
-    ] == [built]  # reused, not built again
+    ] == [built]  # read, not built again
+
+    args = ["doctor", "--json"]
+    without_uv = CliRunner().invoke(cli_app, args, obj=make_edge(args, provider_dirs=()))
+    check = _environment_check(without_uv)  # review of PR #1862: the store is read whether or not uv is found
+    assert (check["status"], check["reason"]) == ("pass", f"Built as of {facts['built_at']}.")
+
+
+def test_a_plain_doctor_with_no_warm_up_reads_the_environment_not_built(
+    project: Path, make_edge: MakeEdge, uv_provider: str
+) -> None:
+    """Bead bhn-kv5q6: with no warm-up or build at all the store records nothing, so the environment is not built:
+    a failed check with the one-sentence fix that names the warm-up, not an unknown."""
+    assert UV_PROGRAM is not None
+    args = ["doctor", "--json"]
+    plain = CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    check = _environment_check(plain)
+    assert (check["status"], check["fix"]) == ("fail", WARM_FIX)
+    assert check["reason"] == "The environment store holds no finished environment of the provider."
+    assert (json.loads(plain.stdout)["payload"]["status"], plain.exit_code) == ("fail", 1)
+    assert not (cache_root({}) / "envs").exists()  # the plain doctor built nothing
+
+
+def test_a_plain_doctor_reads_the_environment_unknown_with_the_reason_when_the_store_cant_be_read(
+    project: Path, make_edge: MakeEdge, uv_provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-kv5q6: unknown only when the store can't be read, and then with why and no path. The access error
+    is made at the read boundary; the warm-to-cold path is the test above."""
+    assert UV_PROGRAM is not None
+
+    def denied(*_: object) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(cache_root({}) / RECORDS_FOLDER))
+
+    monkeypatch.setattr(record_module, "read_file_at", denied)
+    (cache_root({}) / RECORDS_FOLDER).mkdir(parents=True)
+    args = ["doctor", "--json"]
+    plain = CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    check = _environment_check(plain)
+    assert (check["status"], check["fix"]) == ("unknown", WARM_FIX)
+    assert check["reason"] == (
+        "The environment store can't be read (the provider's record can't be read: Permission denied), so whether "
+        "the environment is built is unknown."
+    )
+    assert str(cache_root({})) not in plain.stdout
+
+
+@pytest.mark.parametrize("damage", ["removed", "dangling"])
+def test_a_plain_doctor_fails_an_environment_whose_interpreter_is_gone_and_repairs_nothing(
+    project: Path, make_edge: MakeEdge, uv_provider: str, damage: str
+) -> None:
+    """Review of PR #1862 (P1): a partial cache cleanup removed ``bin/python`` or left its link dangling, the marker
+    and the receipt survived, and a plain doctor said "Built as of" though a launch refuses. It now fails the
+    required check, and so the verdict, and writes nothing: the interpreter stays gone and the receipt unchanged."""
+    assert UV_PROGRAM is not None
+
+    def command(args: list[str]) -> Result:
+        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    assert "  beta: finished, ready\n" in command(["doctor", "--warm"]).stdout
+    [marker] = (cache_root({}) / "envs").glob("*/benchhand-environment.json")
+    python = marker.parent / "bin" / "python"
+    python.unlink()
+    if damage == "dangling":
+        python.symlink_to(marker.parent / "gone")
+    receipt = cache_root({}) / RECORDS_FOLDER / "beta.json"
+    kept = receipt.read_bytes(), receipt.stat().st_mtime_ns
+
+    plain = command(["doctor", "--json"])
+
+    check = _environment_check(plain)
+    assert (check["status"], check["required"], check["fix"]) == ("fail", True, WARM_FIX)
+    assert check["reason"] == (
+        "The environment store holds no environment of the provider that a launch can use: the environment has no "
+        "bin/python."
+    )
+    assert (json.loads(plain.stdout)["payload"]["status"], plain.exit_code) == ("fail", 1)
+    assert not python.exists()
+    assert (receipt.read_bytes(), receipt.stat().st_mtime_ns) == kept
 
 
 @pytest.fixture
@@ -865,11 +960,16 @@ def test_doctor_warm_builds_a_second_environment_when_an_unlocked_provider_resol
 
     warmed = command(["doctor", "--warm", "--json"])
 
-    prior = json.loads(warmed.stdout)  # stdout is the one doctor envelope, from before the warm-up
-    [check] = [each for each in prior["payload"]["checks"] if each["id"] == "provider.environment.beta"]
-    assert "builds a new one when none matches" in check["fix"]
-    assert check["status"] == "unknown"
-    assert warmed.exit_code == 1  # the pre-warm verdict's code, whatever the warm-up then built
+    check = _environment_check(warmed)  # stdout is the one doctor envelope, from before the warm-up
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], facts["recorded"]) == (
+        "pass",
+        "built",
+    )  # the record of setup's build, in another host
+    assert check["reason"] == (
+        f"Built as of {facts['built_at']}. The provider has no lock, so benchhand doctor --warm checks for a newer "
+        "wheel."
+    )
     assert "  beta: finished, ready\n" in warmed.stderr
     assert len(list(envs.glob("*/benchhand-environment.json"))) == 2
     assert first.exists()

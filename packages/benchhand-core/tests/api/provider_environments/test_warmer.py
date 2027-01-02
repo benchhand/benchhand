@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_for_first
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -31,6 +32,7 @@ from benchhand_core.providers.environments.builder import (
     EnvironmentBuilder,
     EnvironmentBuildFailure,
 )
+from benchhand_core.providers.environments.record import read_record
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
 from benchhand_core.providers.manifests import MANIFEST_FILE
 from benchhand_core.providers.process import Cancellation
@@ -329,6 +331,36 @@ def test_warm_lease_on_another_provider_whose_key_is_building_joins_that_build(
         assert (warmer.state("twin").warm_up, builder.started) == ("running", ["bravo"])
         builder.release()
         assert first.result(WAIT_SECONDS).path == second.result(WAIT_SECONDS).path
+    assert builder.started == ["bravo"]
+
+
+@pytest.mark.hard_timeout(6)
+def test_warm_providers_whose_jobs_merged_into_one_build_each_get_their_own_receipt(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
+) -> None:
+    """Review of PR #1862: only the build's owner wrote a receipt, so a plain doctor in the next process read the
+    provider whose job merged into it unbuilt. Each finished participant gets one, with its own inputs."""
+    builder = gated(tmp_path)
+    builder.gates["bravo"] = threading.Event()
+    requests = {
+        name: replace(locked(wheels, "1.1", name), inputs=digit * 64)
+        for name, digit in (("bravo", "b"), ("twin", "c"))
+    }
+    warmer = warmers(builder, requests, pool_size=2)
+    with leasing(warmer, builder) as leases:
+        first = leases.submit(warmer.environment, requests["bravo"])
+        builder.wait_started(1)
+        second = leases.submit(warmer.environment, requests["twin"])
+        building = warmer.state("bravo").key
+        assert wait_until(lambda: warmer.state("twin").key == building, WAIT_SECONDS)
+        builder.release()
+        key = first.result(WAIT_SECONDS).key
+        assert second.result(WAIT_SECONDS).key == key
+    receipts = {name: read_record(builder.cache, name) for name in requests}
+    assert {name: (each.key, each.inputs) for name, each in receipts.items() if each is not None} == {
+        "bravo": (key.digest, "b" * 64),
+        "twin": (key.digest, "c" * 64),
+    }
     assert builder.started == ["bravo"]
 
 

@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/provider/environment-receipt.schema.json",
+  "title": "benchhand provider environment receipt, provisional",
+  "description": "Provisional: the receipt of a provider's last environment, env-records/<provider>.json in the environment store. key is the complete key of the environment, inputs the sha256 of the manifest inputs the key was resolved from, files the pinned files it was built with, and at when it was written. The file holds each member once",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "provider",
+    "key",
+    "inputs",
+    "files",
+    "at"
+  ],
+  "properties": {
+    "provider": {
+      "description": "The provider the environment is for",
+      "$ref": "manifest.schema.json#/$defs/ProviderName"
+    },
+    "key": {
+      "description": "The complete key of the environment, 64 lowercase hex digits",
+      "$ref": "protocol.schema.json#/$defs/Sha256"
+    },
+    "inputs": {
+      "description": "The sha256 of the manifest inputs the key was resolved from: its name and its environment table",
+      "$ref": "protocol.schema.json#/$defs/Sha256"
+    },
+    "files": {
+      "description": "The pinned files the environment was built with; empty when the manifest pins none",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/PinnedFileRef"
+      }
+    },
+    "at": {
+      "description": "When the receipt was written, UTC to the second",
+      "$ref": "#/$defs/ReceiptTime"
+    }
+  },
+  "examples": [
+    {
+      "provider": "solver-calculix",
+      "key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      "inputs": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d",
+      "files": [
+        {
+          "name": "ccx_2.21.src.tar.bz2",
+          "sha256": "bb619198d37780b31d836255beb46f31e79296ed9974f12e174662cbad3f0bc7"
+        }
+      ],
+      "at": "2027-01-02T09:30:00Z"
+    },
+    {
+      "provider": "kernel-build123d",
+      "key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      "inputs": "3770188f2b2afb697c0c5238caca76ea9483d244170012cf614925b476f22a7d",
+      "files": [],
+      "at": "2027-01-02T09:30:00Z"
+    }
+  ],
+  "$defs": {
+    "ReceiptTime": {
+      "description": "A UTC time to the second, YYYY-MM-DDTHH:MM:SSZ. The not refuses a final newline, which a pattern's $ admits in some engines",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "PinnedFileRef": {
+      "description": "A pinned file the environment was built with: its name in the environment's files folder and the sha256 of its bytes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "description": "The file's name in the files folder",
+          "$ref": "manifest.schema.json#/$defs/PinnedFileName"
+        },
+        "sha256": {
+          "description": "The sha256 of the file's bytes",
+          "$ref": "protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    }
+  }
+}

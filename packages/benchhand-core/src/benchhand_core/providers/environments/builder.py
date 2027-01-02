@@ -101,6 +101,7 @@ from benchhand_core.providers.environments.python_range import (
     cpython_versions,
     meets_supported,
 )
+from benchhand_core.providers.environments.record import write_record
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
     Bounds,
@@ -213,6 +214,10 @@ class BuildRequest:
     """Distributions the sync takes only as wheels (``uv pip sync --only-binary``): benchhand's own pins of an
     installed release, which are never built from source (bhn-l1veq). It changes nothing installed from a wheel, so
     the key doesn't hold it."""
+    inputs: str | None = None
+    """The digest of the manifest inputs the request comes from (``record.declared_inputs``), or None: each
+    finished environment of a request that has one is recorded for a plain doctor to read (``record.write_record``,
+    bead bhn-kv5q6). It never enters the key."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -421,6 +426,7 @@ class EnvironmentBuilder:
                 path, built = self._ensure(resolved, call, envs)
         except ToolStopped as stopped:
             raise _stopped(stopped, call) from None
+        self.record(resolved.request, resolved.key)
         return BuiltEnvironment(
             resolved.key,
             path,
@@ -523,6 +529,7 @@ class EnvironmentBuilder:
         ).found
         if ready is None:
             return None
+        self.record(resolved.request, resolved.key)
         return BuiltEnvironment(
             resolved.key,
             ready.path,
@@ -549,6 +556,23 @@ class EnvironmentBuilder:
         if progress is None:
             return None
         return lambda line: progress(sinks.cap(line, PROGRESS_BYTES))
+
+    def record(self, request: BuildRequest, key: EnvironmentKey) -> None:
+        """Record ``key`` as the finished environment of ``request``'s provider when the request names its inputs
+        (``record.write_record``), with the pinned files it was built with. The warm-up calls it too for each
+        request merged into another's build of the same key. The receipt is derivable, so a write that fails is
+        logged and the environment is still handed out."""
+        if request.inputs is None:
+            return
+        try:
+            write_record(self.cache, request.provider, key, request.inputs, request.file_refs())
+        except (OSError, ValueError) as error:
+            why = error.strerror if isinstance(error, OSError) else None
+            log.warning(
+                "the environment record of provider %s can't be written: %s",
+                request.provider,
+                why or type(error).__name__,
+            )
 
     def _note_key(self, request: BuildRequest, key: EnvironmentKey) -> EnvironmentKey | None:
         """Remember the key this call returned for an unlocked provider's declared inputs, and give the one it

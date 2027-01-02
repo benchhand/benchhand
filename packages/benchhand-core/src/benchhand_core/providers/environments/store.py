@@ -58,6 +58,18 @@ _NOT_A_FILE = frozenset({errno.ELOOP, errno.EMLINK, errno.EISDIR, errno.ENXIO})
 """What opening gives for a link (``ELOOP``, ``EMLINK`` on some systems), a folder or a socket."""
 
 Availability = Literal["ready", "prebuilt"]
+PROGRAM_FOLDER = "bin"
+"""The folder of a ``uv`` environment that holds its interpreter and the scripts its installs put there."""
+INTERPRETER = "python"
+"""The interpreter every ``uv`` environment holds in ``PROGRAM_FOLDER``."""
+
+
+class Unreadable(str):
+    """A reason a folder isn't used that says its bytes couldn't be read, not that they are wrong: an ``OSError``
+    other than a missing file. ``RefusedEnvironment.unreadable`` tells it apart, so a read-only caller can say the
+    evidence is unavailable rather than the environment broken."""
+
+    __slots__ = ()
 
 
 def _value(environ: Mapping[str, str] | None, name: str) -> str | None:
@@ -124,14 +136,15 @@ def write_marker(folder: Path, key: EnvironmentKey) -> None:
     temporary.replace(folder / MARKER_FILE)
 
 
-def _unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """The object of ``pairs``, a ``json.loads`` hook: ``ValueError`` when a member appears twice."""
     names = [name for name, _ in pairs]
     if len(set(names)) != len(names):
         raise ValueError("a member appears twice")
     return dict(pairs)
 
 
-def _read_root_file(folder: Path, name: str, cap: int) -> bytes:
+def read_root_file(folder: Path, name: str, cap: int) -> bytes:
     """The bytes of ``folder/name``, a regular file of at most ``cap`` bytes. The folder is resolved, as the provider
     resolves the environment it is given, and the file is opened directly, as the provider opens it
     (``benchhand_cad_app_freecad.runtime_report``): never through a link, without waiting for a writer, and needing
@@ -139,8 +152,18 @@ def _read_root_file(folder: Path, name: str, cap: int) -> bytes:
     FIFO, a socket or a folder is ``NotRegularFileError``, a larger file ``FileOverCapError``. The type and size are those of
     the open descriptor, so a file swapped in after the open isn't the one judged."""
     path = folder.resolve() / name
+    return _read_capped(path, name, cap)
+
+
+def read_file_at(folder_fd: int, name: str, cap: int) -> bytes:
+    """``read_root_file`` of ``name`` through the open folder ``folder_fd``, so a folder of the path swapped for a
+    link after the caller opened it sends the read nowhere else."""
+    return _read_capped(Path(name), name, cap, folder_fd)
+
+
+def _read_capped(path: Path, name: str, cap: int, folder_fd: int | None = None) -> bytes:
     try:
-        fd = os.open(path, _PINNED_READ)
+        fd = os.open(path, _PINNED_READ, dir_fd=folder_fd)
     except OSError as error:
         if error.errno in _NOT_A_FILE:
             raise NotRegularFileError(f"{name}: not a regular file") from None
@@ -168,7 +191,7 @@ def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:
     folder is refused unread, and it must hold exactly one member, ``key``, once: a marker that names a key twice
     is refused whichever value comes last. A link in its place is refused too."""
     try:
-        raw = _read_root_file(folder, MARKER_FILE, MAX_MARKER_BYTES)
+        raw = read_root_file(folder, MARKER_FILE, MAX_MARKER_BYTES)
     except NotRegularFileError:
         return "the marker isn't a regular file"
     except FileOverCapError:
@@ -176,9 +199,9 @@ def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:
     except FileNotFoundError:
         return "the folder has no marker"
     except OSError:
-        return "the marker can't be read"
+        return Unreadable("the marker can't be read")
     try:
-        recorded = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_members)
+        recorded = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_members)
     except (ValueError, RecursionError, MemoryError):
         return "the marker isn't one unambiguous key"
     if not isinstance(recorded, dict) or set(recorded) != {"key"} or not isinstance(recorded["key"], str):
@@ -202,9 +225,10 @@ def _open_pinned(folder: Path, name: str) -> int:
     return fd
 
 
-def _file_problem(folder: Path, pinned: PinnedFileRef) -> str | None:
+def _file_problem(folder: Path, pinned: PinnedFileRef, cap: int | None = None) -> str | None:
     """Why the pinned file no longer matches its sha256, or None. The bytes hashed are those of the handle the
-    regular-file check ran on, so a file swapped between the check and the read is not the one hashed."""
+    regular-file check ran on, so a file swapped between the check and the read is not the one hashed. With
+    ``cap``, a file larger than it, the most a download keeps, is refused unread."""
     try:
         fd = _open_pinned(folder, pinned.name)
     except PathOutsideRootError:
@@ -214,17 +238,57 @@ def _file_problem(folder: Path, pinned: PinnedFileRef) -> str | None:
     except FileNotFoundError:
         return f"the pinned file {pinned.name} is missing"
     except OSError:
-        return f"the pinned file {pinned.name} can't be read"
+        return Unreadable(f"the pinned file {pinned.name} can't be read")
     try:
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        actual = _capped_digest(fd, cap)
+    except FileOverCapError:
+        return f"the pinned file {pinned.name} is larger than a download keeps"
     except OSError:
-        return f"the pinned file {pinned.name} can't be read"
+        return Unreadable(f"the pinned file {pinned.name} can't be read")
     finally:
         os.close(fd)
     if actual != pinned.sha256:
         return f"the pinned file {pinned.name} no longer hashes to its sha256"
     return None
+
+
+def _capped_digest(fd: int, cap: int | None) -> str:
+    """The sha256 of the open file ``fd``, read to its end, or ``FileOverCapError`` once it holds more than ``cap``."""
+    if cap is not None and (size := os.fstat(fd).st_size) > cap:
+        raise FileOverCapError(Path(), cap, size)
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := os.read(fd, 1 << 20):
+        size += len(chunk)
+        if cap is not None and size > cap:  # it grew while it was read
+            raise FileOverCapError(Path(), cap, size)
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def program_problem(folder: Path, program: str) -> str | None:
+    """Why the ``uv`` environment ``folder`` can't start ``program``, a manifest command's first word, or None: it
+    must be a bare name, and ``bin/<program>`` a file, a link to one included, as the launcher requires
+    (``ProviderHost``); a dangling link is missing. Reads only the folder's entries."""
+    if "/" in program or program in ("", ".", ".."):
+        return f"the program {program} isn't a bare name in the environment's {PROGRAM_FOLDER} folder"
+    try:
+        found = (folder / PROGRAM_FOLDER / program).stat()
+    except FileNotFoundError:
+        return f"the environment has no {PROGRAM_FOLDER}/{program}"
+    except OSError:
+        return Unreadable(f"the environment's {PROGRAM_FOLDER}/{program} can't be read")
+    if not stat.S_ISREG(found.st_mode):
+        return f"the environment's {PROGRAM_FOLDER}/{program} isn't a file"
+    return None
+
+
+def uv_layout_problem(folder: Path, program: str) -> str | None:
+    """Why the ``uv`` environment ``folder`` lacks the least a launch needs, or None: its interpreter
+    ``bin/python`` and the manifest's ``program`` (``program_problem``). It says nothing of the packages."""
+    return program_problem(folder, INTERPRETER) or (
+        None if program == INTERPRETER else program_problem(folder, program)
+    )
 
 
 def _layout_problem(folder: Path, layout: Sequence[str]) -> str | None:
@@ -254,7 +318,7 @@ def _record_problem(folder: Path, record: RootRecord) -> str | None:
     """Why the folder's ``record.name`` doesn't hold ``record.content``, or None. It is read as a regular file up to
     the length of the content, so a link, a FIFO or a folder is refused unread and a longer file is refused at once."""
     try:
-        raw = _read_root_file(folder, record.name, len(record.content))
+        raw = read_root_file(folder, record.name, len(record.content))
     except NotRegularFileError:
         return f"the environment's {record.name} isn't a regular file"
     except FileNotFoundError:
@@ -262,18 +326,19 @@ def _record_problem(folder: Path, record: RootRecord) -> str | None:
     except FileOverCapError:
         return f"the environment's {record.name} isn't the one its build writes"
     except OSError:
-        return f"the environment's {record.name} can't be read"
+        return Unreadable(f"the environment's {record.name} can't be read")
     if raw != record.content:
         return f"the environment's {record.name} isn't the one its build writes"
     return None
 
 
-def _folder_problem(
+def _folder_problem(  # noqa: PLR0913 - locate_environment's inputs, passed on
     folder: Path,
     key: EnvironmentKey,
     files: Sequence[PinnedFileRef],
     layout: Sequence[str],
     records: Sequence[RootRecord],
+    cap: int | None = None,
 ) -> str | None:
     problem = _marker_problem(folder, key) or _layout_problem(folder, layout)
     for record in records:
@@ -283,7 +348,7 @@ def _folder_problem(
     for pinned in files:
         if problem:
             break
-        problem = _file_problem(folder, pinned)
+        problem = _file_problem(folder, pinned, cap)
     return problem
 
 
@@ -302,6 +367,11 @@ class RefusedEnvironment:
     path: Path
     reason: str
 
+    @property
+    def unreadable(self) -> bool:
+        """Whether the folder was refused because its bytes couldn't be read, not because they are wrong."""
+        return isinstance(self.reason, Unreadable)
+
 
 @dataclass(frozen=True)
 class Lookup:
@@ -319,12 +389,13 @@ def locate_environment(  # noqa: PLR0913 - the key and files, then keyword-only 
     prebuilt: Path | None = None,
     layout: Sequence[str] = (),
     records: Sequence[RootRecord] = (),
+    max_file_bytes: int | None = None,
 ) -> Lookup:
     """Look for the key's environment, the prebuilt folder first, then the cache's (research R9). A folder is used
     only when its marker records ``key``, it holds each folder of ``layout``, the folders its kind's build makes
     (a ``freecad`` environment's ``site/``, ``user/``, ``Mod/`` and ``Mod/<addon>`` of each addon, spec 015), each
     of ``records`` holds exactly its bytes (a ``freecad`` environment's ``addons.json``), and each of ``files``
-    hashes again to its sha256 (FR-039). Nothing is built, changed or removed here: a refused
+    hashes again to its sha256 (FR-039), a file larger than ``max_file_bytes`` refused unread. Nothing is built, changed or removed here: a refused
     cache folder is the builder's to rebuild, a refused prebuilt one stays.
 
     The answer holds only for the moment it is given: the launcher calls this right before it starts the provider,
@@ -337,7 +408,7 @@ def locate_environment(  # noqa: PLR0913 - the key and files, then keyword-only 
     for folder, availability in candidates:
         if not folder.is_dir():
             continue
-        problem = _folder_problem(folder, key, files, layout, records)
+        problem = _folder_problem(folder, key, files, layout, records, max_file_bytes)
         if problem is None:
             return Lookup(ReadyEnvironment(folder, availability), tuple(refused))
         refused.append(RefusedEnvironment(folder, problem))

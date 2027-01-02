@@ -1094,6 +1094,7 @@ def _provider_host(  # noqa: PLR0913 - the loaded settings, their roots, the hos
         cli_limits=cli,
         cache_refusal=_cache_refusal(host),
         reload=reload,
+        record_cache=_record_cache(host),
     )
 
 
@@ -1284,6 +1285,15 @@ def _cache_refusal(host: Host) -> Finding | None:
     except CacheDirRefused as refused:
         return refused.finding
     return None
+
+
+def _record_cache(host: Host) -> Path | None:
+    """The user cache folder a plain doctor reads the environment receipts from, with its links resolved, whether
+    or not the host has ``uv`` (bead bhn-kv5q6), or None when ``BENCHHAND_CACHE_DIR`` can't name it."""
+    try:
+        return _resolved(cache_root(host.environ))
+    except CacheDirRefused:
+        return None
 
 
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
