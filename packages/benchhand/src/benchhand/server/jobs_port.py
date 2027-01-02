@@ -42,7 +42,6 @@ from benchhand_core.middleware import (
     RegisteredProvider,
 )
 from benchhand_core.providers import ProviderHost
-from benchhand_core.tools.build_running import OPEN_KEY_PREFIX
 
 from benchhand.server.job_thread import JobThread
 
@@ -59,7 +58,7 @@ CATCH_UP_S = (0.5, 1.0, 2.0, 4.0, 8.0)
 after the last, the next call about any job writes it, as it did before the watcher."""
 
 BUILD_TOOL = "model.build"
-BUILD_KEY_PREFIX = OPEN_KEY_PREFIX
+BUILD_KEY_PREFIX = "open-attach:"
 """The idempotency key of the build Open starts of a version is this prefix and the commit the version's tag names:
 a fixed length, so every valid version name fits the key's bound, and a tag moved to another commit starts a new
 build rather than replay the old commit's (PR #1381 delta review, P2). Before M4.3 the key was

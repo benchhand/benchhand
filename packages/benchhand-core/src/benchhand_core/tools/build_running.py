@@ -43,7 +43,8 @@ from benchhand_core.record.finding import info
 __all__ = ["OPEN_KEY_PREFIX", "SUPERSEDED", "Builds", "Running", "Supersedable", "newest_mainline"]
 
 OPEN_KEY_PREFIX = "open-attach:"
-"""The idempotency key prefix of the builds ``project.open`` starts on its own (``benchhand.server.jobs_port``)."""
+"""The idempotency key prefix of the builds ``project.open`` starts on its own: ``BUILD_KEY_PREFIX`` of
+``benchhand.server.jobs_port``, which the edge can't import from a tool body's module, so the two must agree."""
 SUPERSEDED = "build.superseded"
 _TOOL = "model.build"
 _RUNNING = frozenset({JobStatus.queued, JobStatus.running})
