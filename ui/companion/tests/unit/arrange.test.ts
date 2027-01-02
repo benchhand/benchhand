@@ -163,6 +163,16 @@ describe("arrangeParts", () => {
     expect(sorted("change")).toEqual(["DLT-0002", "DLT-0003", "DLT-0001", "DLT-0005", "DLT-0004"]);
   });
 
+  it("breaks a tie of titles by part number, whatever order the parts come in", () => {
+    const twins: PartItem[] = [
+      { row: row("DLT-0009", "Spacer", "make"), mark: null, change: null },
+      { row: row("DLT-0007", "Spacer", "make"), mark: null, change: null },
+      { row: row("DLT-0008", "Axle", "make"), mark: null, change: null },
+    ];
+    const order = arrangeParts(twins, "none", "title")[0]?.items.map((i) => i.row.pn);
+    expect(order).toEqual(["DLT-0008", "DLT-0007", "DLT-0009"]);
+  });
+
   it("does not change the list it is given", () => {
     const before = parts.map((p) => p.row.pn);
     arrangeParts(parts, "status", "title");

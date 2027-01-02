@@ -7,11 +7,14 @@
 // the parts it stands for on the model. On the latch, whose 0.6.0 has one of every status.
 
 import { expect, type Page, test } from "@playwright/test";
-import { type Site, startSite } from "./site";
+import { fixture, type Site, startSite } from "./site";
 
 let site: Site;
 test.beforeAll(async () => {
   site = await startSite("latch");
+});
+test.afterEach(() => {
+  site.reset();
 });
 test.afterAll(async () => {
   await site.close();
@@ -139,6 +142,27 @@ test.describe("Checks", () => {
     await expect(eye).toHaveAttribute("aria-pressed", "true");
   });
 
+  test("a part's group keeps a subject that says more than the part's number: a load case shows", async ({ page }) => {
+    const body = (await fixture("checks/0.6.0")) as { checks: { checks: Record<string, unknown>[] } };
+    const loadCase = {
+      milestone: "build",
+      check: "fea.stress",
+      subject: "DLT-0002/drop",
+      status: "pass",
+      message: "m",
+    };
+    site.override("checks/0.6.0", {
+      body: JSON.stringify({ ...body, checks: { ...body.checks, checks: [...body.checks.checks, loadCase] } }),
+    });
+    await open(page, "version=0.6.0&tab=checks");
+    await choose(page, "arrange:group", "Part");
+    const group = page.locator('.arranged-group[data-group="DLT-0002"]');
+    await expect(group.locator('li.check[data-subject="DLT-0002/drop"] .row-head')).toContainText("DLT-0002/drop");
+    await expect(
+      group.locator('li.check[data-subject="DLT-0002"] .row-head .muted, li.check[data-subject="DLT-0002"] .ref'),
+    ).toHaveCount(0);
+  });
+
   test("keeps the choice when the version changes", async ({ page }) => {
     await open(page, "version=0.6.0&tab=checks");
     await choose(page, "arrange:group", "Check");
@@ -148,6 +172,33 @@ test.describe("Checks", () => {
 });
 
 test.describe("Parts", () => {
+  test("groups, sorts and hides with the keyboard alone", async ({ page }) => {
+    await open(page, "version=0.6.0&compare=0.4.0&tab=parts");
+    // From the tab, Tab reaches the list's Group by control; arrow keys change a native select as a person would.
+    await page.getByRole("tab", { name: "Parts" }).focus();
+    const group = page.locator('[data-key="arrange:group"]');
+    for (let i = 0; i < 10 && !(await group.evaluate((el) => el === document.activeElement)); i += 1) {
+      await page.keyboard.press("Tab");
+    }
+    await expect(group).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(group).toHaveValue("status");
+    expect(await groupNames(page)).toEqual(["Not verified", "Warning", "Passed", "No result"]);
+    await expect(group).toBeFocused();
+    await page.keyboard.press("Tab");
+    const sort = page.locator('[data-key="arrange:sort"]');
+    await expect(sort).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(sort).toHaveValue("title");
+    await expect(sort).toBeFocused();
+    // Tab moves on to the first group's eye, and Space hides its parts on the model.
+    await page.keyboard.press("Tab");
+    const eye = page.locator(".arranged-group").first().locator(".group-eye");
+    await expect(eye).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(eye).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => drawn(page)).not.toContain("DLT-0003");
+  });
   test("groups by kind by default, and by check status, change or not at all", async ({ page }) => {
     await open(page, "version=0.6.0&compare=0.4.0&tab=parts");
     await expect(page.locator('[data-key="arrange:group"]')).toHaveValue("kind");

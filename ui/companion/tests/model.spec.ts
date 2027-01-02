@@ -332,7 +332,9 @@ test("a failed load case or a failed pair paints its parts failed, and a failure
     .poll(() => paintOf(page))
     .toBe("DLT-0001:own DLT-0002:own DLT-0003:unknown DLT-0004:warn DLT-0102:own DLT-0901:own");
   await expect(page.locator("#legend")).not.toContainText("All checks passed");
-  await expect(page.locator("#legend .legend-note")).toContainText("1 check that didn't pass isn't about one part");
+  await expect(page.locator("#legend .legend-note")).toContainText(
+    "1 check that didn't pass can't be placed on a part of the model",
+  );
 });
 
 test("side by side on Checks paints each pane from its own build's checks, and a failed refresh withdraws them", async ({

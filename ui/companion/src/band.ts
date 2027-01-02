@@ -71,7 +71,7 @@ function stage(flow: ServeFlow) {
   const at = currentStage(flow);
   return h(
     "p.stage",
-    {},
+    { tabindex: "-1" },
     term(h("span.muted", {}, copy.band.stage), stageDefinition(flow), "stage"),
     " ",
     h("span.stage-title", {}, at ? at.title : copy.band.noStage),
@@ -310,14 +310,22 @@ function brand(project: Section<ServeProject>) {
     {},
     h("span.product", {}, copy.product),
     project.ok
-      ? h("span.project", {}, projectName(project.value))
+      ? h("span.project", { tabindex: "-1" }, projectName(project.value))
       : bandError(copy.load.project, project.error, "project-error"),
   );
 }
 
+/** Where focus goes when a retry succeeds and its button goes with the error: to what the retry brought back. */
+const RECOVERED: Record<string, string> = {
+  "retry:flow-error": "#band .stage",
+  "retry:project-error": "#band .project",
+};
+
 export function drawBand(): void {
   const band = byId("band");
   const { project, flow } = model();
+  const active = document.activeElement;
+  const was = active instanceof HTMLElement && band.contains(active) ? active.dataset.key : undefined;
   keepFocus(band, () =>
     fill(
       band,
@@ -333,6 +341,8 @@ export function drawBand(): void {
       phases(flow.ok ? flow.value : null),
     ),
   );
+  const recovered = was ? RECOVERED[was] : undefined;
+  if (recovered && !band.contains(document.activeElement)) document.querySelector<HTMLElement>(recovered)?.focus();
 }
 
 export function initBand(record: RecordModel, reread: () => void): void {

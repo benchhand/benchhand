@@ -223,8 +223,10 @@ test("the Stage term says on hover and on focus what the stage is and what it st
   await expect(tip).toBeVisible();
   await expect.poll(() => tipReadable(page)).toBe(true);
   await expect(tip).toContainText("Specify, in Brief");
-  await expect(tip).toContainText("This stage writes requirements.toml, interfaces.toml.");
-  await expect(tip).toContainText("2 conditions are still unmet");
+  await expect(tip).toContainText(
+    "The flow declares these outputs for this stage: requirements.toml, interfaces.toml.",
+  );
+  await expect(tip).toContainText("2 conditions for moving on are unmet");
   // The unmet count is a disclosure, not a question mark that promises a tooltip.
   await expect(page.locator('[data-key="unmet-toggle"] .icon-circle-help')).toHaveCount(0);
   // From the keyboard: the pointer leaves, focus comes to the term, and the same tooltip opens readable.

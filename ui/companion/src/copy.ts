@@ -20,9 +20,9 @@ export const copy = {
     noStage: "None set",
     noStageTip: "The flow doesn't say which stage the project is at, so no stage is marked as current.",
     stageIs: (title: string, phase: string) => `The project is at ${title}, in ${phase}.`,
-    writes: (outputs: readonly string[]) => (outputs.length ? `This stage writes ${outputs.join(", ")}.` : ""),
-    needs: (n: number) =>
-      `${n} ${n === 1 ? "condition is" : "conditions are"} still unmet before the project moves on.`,
+    writes: (outputs: readonly string[]) =>
+      outputs.length ? `The flow declares these outputs for this stage: ${outputs.join(", ")}.` : "",
+    needs: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"} for moving on ${n === 1 ? "is" : "are"} unmet.`,
     needsNone: "Every condition for moving on is met.",
     needsUnknown: "Which conditions are unmet isn't known: the server didn't check every one.",
     advice: "Conditions are advice. An unmet one never blocks the next stage.",
@@ -206,7 +206,8 @@ export const copy = {
     fullOn: "Full screen (F)",
     fullOff: "Leave full screen (F or Esc)",
     xray: "X-ray",
-    xrayTip: "See through every part, so inner parts and the fit between parts show. Off, parts are solid.",
+    xrayTip:
+      "See through every part, so inner parts and the fit between parts show. Off, parts are drawn at their usual opacity.",
     selectColour: "Selection color",
     selectColourTip: "Highlight selected parts on the model. Off, they keep their own paint.",
     hiddenCount: (n: number) => `${n} hidden`,
@@ -241,7 +242,7 @@ export const copy = {
       select: "Selected",
       withheld: "Check colors are hidden because the record couldn't be refreshed, so its checks may be out of date.",
       unplaced: (n: number) =>
-        `No part is marked passed: ${n} ${n === 1 ? "check that didn't pass isn't" : "checks that didn't pass aren't"} about one part. See the Checks tab.`,
+        `No part is marked passed: ${n} ${n === 1 ? "check" : "checks"} that didn't pass can't be placed on a part of the model. See the Checks tab.`,
       noBaseChecks: "The checks of the compared build didn't load, so its pane has no check colors.",
     },
     change: { added: "added", removed: "removed" },
@@ -308,7 +309,7 @@ export const copy = {
 
   checks: {
     heading: (v: string) => `Checks on ${v}`,
-    notBuilt: (v: string) => `${v} has no kept build, so no check has run on it.`,
+    notBuilt: (v: string) => `${v} has no kept build, so the record holds no check results for it.`,
     counts: (c: { pass: number; fail: number; warn: number; unknown: number; not_applicable: number }) =>
       [
         `${c.pass} passed`,
@@ -317,7 +318,7 @@ export const copy = {
         `${c.unknown} not verified`,
         `${c.not_applicable} not applicable`,
       ].join(" · "),
-    none: (v: string) => `No checks ran on ${v}.`,
+    none: (v: string) => `The kept build of ${v} records no check results.`,
     milestone: { save: "Save", build: "Build", release: "Release" },
     measured: (quantity: string, value: number, unit: string) =>
       `Measured ${quantity} ${Number(value.toFixed(4))} ${unit}`,
@@ -378,6 +379,8 @@ export const copy = {
     parts: (n: number) => `${n} ${n === 1 ? "part" : "parts"}`,
     noPart: "Not about one part",
     noPartTip: "These checks are about a joint, the project or a pair the model can't place.",
+    pairNote:
+      "A check of a pair of parts is listed under each of the two, so the groups' counts add up to more results than there are.",
     noChange: "No comparison",
     eye: (group: string) => `Show ${group} on the model`,
     hideTip: (group: string, n: number) => `Hide ${n} ${n === 1 ? "part" : "parts"}: ${group}`,

@@ -8,7 +8,7 @@
 // contracts of `serve` carry; what they leave out (a part's parameters, the check's evidence, the phases) is M6.2b's
 // and M6.2c's, and has no slot here.
 
-import { fileUrl, getChecks, getFiles, getPart, getParts } from "./adapter/api";
+import { fileUrl, getFiles, getPart, getParts } from "./adapter/api";
 import type { CheckResult, PartFile, ServeFile, ServePartRow, ServeVersion } from "./adapter/contract";
 import {
   arrangeChecks,
@@ -48,6 +48,9 @@ import {
   byLabel,
   type Changes,
   changesBetween,
+  compareKinds,
+  countsOf,
+  keptChecks,
   type ParameterDelta,
   parameterLabel,
   type PartChange,
@@ -57,14 +60,13 @@ import {
   type ResultMark,
   resultMarks,
   subjectParts,
-  compareKindOf,
   valueText,
   versionOf,
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
 import { geometryNote } from "./partsfold";
 import { STATUS_KIND } from "./status";
-import { modelGeometry, shownChecks } from "./viewer";
+import { modelGeometry, shownOccurrences } from "./viewer";
 import { fetchFile, RecordFetchError } from "./url";
 import { packAll, save } from "./zip";
 
@@ -178,7 +180,9 @@ async function changesTab(cur: ServeVersion): Promise<Child[]> {
     out.push(h("h4.group-heading", {}, copy.changes.parts), h("ul.rows", {}, d.parts.map(partChange)));
   } else if (d.complete && !d.uncompared.length && !d.record.length) {
     // Only a compare that answered for every part can say nothing changed.
-    out.push(emptyState(copy.changes.noChange(base.version, cur.version)));
+    const none = emptyState(copy.changes.noChange(base.version, cur.version));
+    none.dataset.outcome = "unchanged";
+    out.push(none);
   }
   if (d.record.length) {
     out.push(
@@ -212,8 +216,9 @@ const partsView: { group: PartGroup; sort: PartSort } = { group: "kind", sort: "
 
 /** One result of a check, as the kept build recorded it: the check, its subject, its status in its own word and
  * shape, what it measured and what it says. Only a `pass` result takes the pass colour (status.ts). A group that names
- * the check or the subject leaves it out of its rows. */
-function checkRow(r: CheckResult, group: CheckGroup) {
+ * the check leaves it out of its rows; a group of a part leaves out only a subject that is the part's number itself, so a
+ * load case, the other end of a pair or a subject that names no part still shows. */
+function checkRow(r: CheckResult, group: CheckGroup, key: string) {
   const kind = STATUS_KIND[r.status];
   return h(
     `li.check.check-${kind}`,
@@ -222,7 +227,11 @@ function checkRow(r: CheckResult, group: CheckGroup) {
       "div.row-head",
       {},
       group === "check" ? null : h("span.check-name", {}, h("code", {}, r.check)),
-      group === "part" ? null : titles.has(r.subject) ? partRef(r.subject) : h("span.muted", {}, r.subject),
+      group === "part" && r.subject === key
+        ? null
+        : titles.has(r.subject)
+          ? partRef(r.subject)
+          : h("span.muted", {}, r.subject),
       h("span.row-end", {}, status(kind)),
     ),
     r.measured
@@ -262,7 +271,7 @@ function checkGroup(g: Group<CheckItem>, marks: ReadonlyMap<string, ResultMark>)
   const list = h(
     "ul.rows",
     {},
-    g.items.map((i) => checkRow(i.result, group)),
+    g.items.map((i) => checkRow(i.result, group, g.key)),
   );
   if (group === "none") return list;
   const { name, heading } = checkGroupHeading(group, g.key, marks);
@@ -284,20 +293,21 @@ async function checksTab(cur: ServeVersion): Promise<Child[]> {
   if (!cur.build) return [emptyState(copy.checks.notBuilt(cur.version))];
   // The tally comes from a record the page could not read again: it is not shown as current.
   if (state.stale) return [errorState(copy.tabs.checks, state.stale)];
-  const [checks] = await Promise.all([getChecks(cur.version), partsOf(cur)]);
-  const results = checks.checks.checks;
+  const [results] = await Promise.all([keptChecks(cur), partsOf(cur)]);
   const head = [
     h("h3.panel-heading", {}, copy.checks.heading(cur.version)),
-    h("p.counts", {}, copy.checks.counts(cur.build.counts)),
+    // The tally is the rows' own, so it never disagrees with the list under it.
+    h("p.counts", {}, copy.checks.counts(countsOf(results))),
   ];
   if (!results.length) return [...head, emptyState(copy.checks.none(cur.version))];
-  // The marks are the ones the model paints, so a group's eye hides the parts drawn in the group's colour.
+  // The marks come from these rows alone; the shown model only places a pair's two ends on their parts, and only when
+  // it is the model of this same build. A group's eye then hides the parts the model paints in the group's colour.
   const known = new Set(titles.keys());
-  const shown = shownChecks();
-  const marks = shown?.marks ?? resultMarks(results, known);
+  const occurrences = shownOccurrences(cur) ?? new Map<string, string>();
+  const marks = resultMarks(results, known, occurrences);
   const items: CheckItem[] = results.map((result) => ({
     result,
-    parts: subjectParts(result.subject, known, shown?.occurrences ?? new Map()),
+    parts: subjectParts(result.subject, known, occurrences),
   }));
   const groups = arrangeChecks(items, marks.marks, checksView.group, checksView.sort);
   return [
@@ -317,6 +327,10 @@ async function checksTab(cur: ServeVersion): Promise<Child[]> {
       },
     }),
     marks.unplaced ? h("p.note", {}, copy.viewer.paint.unplaced(marks.unplaced)) : null,
+    // A pair's result is listed under each of its two parts, so the parts' counts add up to more than the results.
+    checksView.group === "part" && items.some((i) => i.parts.length > 1)
+      ? h("p.note", {}, copy.arrange.pairNote)
+      : null,
     groups.map((g) => checkGroup(g, marks.marks)),
   ];
 }
@@ -403,15 +417,15 @@ function parameterDetail(cur: ServeVersion, base: ServeVersion | null, pn: strin
   return box;
 }
 
-/** Each part's mark for the Parts tab's status group and sort: the ones the model paints, or the results read here.
- * None, and the reason, when the version has no kept build, the record can't be read again, or the checks don't load. */
+/** Each part's mark for the Parts tab's status group and sort, from the rows of the version's kept build as the Checks
+ * tab reads them. None, and the reason, when the version has no kept build, the record can't be read again, or the
+ * checks don't load. */
 async function marksForParts(cur: ServeVersion): Promise<{ marks: Map<string, ResultMark>; note: string | null }> {
   if (!cur.build) return { marks: new Map(), note: copy.parts.noBuild(cur.version) };
   if (state.stale) return { marks: new Map(), note: copy.parts.statusStale };
   try {
-    const { checks } = await getChecks(cur.version);
-    const shown = shownChecks();
-    const marks = shown?.marks ?? resultMarks(checks.checks, new Set(titles.keys()));
+    const results = await keptChecks(cur);
+    const marks = resultMarks(results, new Set(titles.keys()), shownOccurrences(cur) ?? new Map());
     return { marks: marks.marks, note: null };
   } catch (err) {
     const why = err instanceof RecordFetchError ? err.why : err instanceof Error ? err.message : String(err);
@@ -481,12 +495,13 @@ async function partsTab(cur: ServeVersion): Promise<Child[]> {
   const base = (state.base ? byLabel(model(), state.base) : null) ?? null;
   const compare = base ? await changesBetween(model(), base, cur) : null;
   const changed = new Map((compare?.parts ?? []).map((p) => [p.pn, p.change]));
+  const kindOf = compareKinds(compare);
   const byStatus = partsView.group === "status" || partsView.sort === "status";
   const { marks, note } = byStatus ? await marksForParts(cur) : { marks: new Map<string, ResultMark>(), note: null };
   const items: PartItem[] = parts.map((row) => ({
     row,
     mark: marks.get(row.pn) ?? null,
-    change: compareKindOf(compare, row.pn),
+    change: kindOf(row.pn),
   }));
   const groups = arrangeParts(items, partsView.group, partsView.sort);
   const group = (g: Group<PartItem>) => {
@@ -767,6 +782,20 @@ const RENDER: Record<Tab, (cur: ServeVersion) => Promise<Child[]>> = {
   files: filesTab,
 };
 
+/** Fill `el` later, with focus back on the control of it that has focus now, by its key, only while focus hasn't moved:
+ * still on that control, or dropped to the page when the placeholder took the control away. A person who moved on
+ * while the draw ran keeps their place. */
+function fillKeepingFocus(el: HTMLElement): (content: Child[]) => void {
+  const active = document.activeElement;
+  const key = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
+  return (content) => {
+    const now = document.activeElement;
+    const unmoved = now === active || now === null || now === document.body;
+    fill(el, content);
+    if (key && unmoved) el.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus();
+  };
+}
+
 async function drawBody(force = false): Promise<void> {
   const cur = versionOf(model(), state.version);
   const key = `${state.tab}|${cur.version}|${state.base}`;
@@ -788,13 +817,11 @@ async function drawBody(force = false): Promise<void> {
   const slow = setTimeout(() => {
     if (current()) fill(el, skeleton(4));
   }, 120);
-  const active = document.activeElement;
-  const focusKey = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : null;
+  const put = fillKeepingFocus(el);
   try {
     const content = await RENDER[tab](cur);
     if (!current()) return;
-    fill(el, content);
-    if (focusKey) el.querySelector<HTMLElement>(`[data-key="${focusKey}"]`)?.focus();
+    put(content);
   } catch (err) {
     if (current()) {
       fill(
@@ -875,7 +902,8 @@ export function initPanel(record: RecordModel): void {
   byId("tabs").setAttribute("aria-label", copy.tabs.label);
   subscribe((_s, patch) => {
     if ("tab" in patch) drawTabs();
-    if ("stale" in patch && state.tab === "checks") void drawBody(true);
+    // A refresh, good or failed, invalidates both lists that show check status: they read the record again.
+    if ("stale" in patch && (state.tab === "checks" || state.tab === "parts")) void drawBody(true);
     if ("tab" in patch || "version" in patch || "base" in patch || "selected" in patch || "hidden" in patch) {
       void drawBody();
     }

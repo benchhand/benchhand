@@ -7,15 +7,17 @@
 // (adapter/contract.ts); the only types it adds are the page's own views of them, which hold no field the record
 // holds under another name. No words of its own.
 
-import { forget, getCompare, getFlow, getProject, getVersions } from "./adapter/api";
+import { forget, getChecks, getCompare, getFlow, getProject, getVersions } from "./adapter/api";
 import type {
   CheckResult,
   CompareRow,
   EntityDiffChange,
+  ServeCheckCounts,
   ServeFlow,
   ServeProject,
   ServeVersion,
 } from "./adapter/contract";
+import { ShapeError } from "./adapter/parse";
 import { countsStatus, type CheckStatus } from "./status";
 
 /** A body the page can do without: what it read, or why it couldn't. One field that fails its validator fails the body
@@ -234,11 +236,35 @@ export async function changesBetween(rec: RecordModel, from: ServeVersion, to: S
   return { parts, uncompared, record, same, complete: d.complete };
 }
 
-/** What a compare says of a part: its change, `same` when the compare judged it unchanged, `uncompared` when it gave no
- * answer for it (a part with no row too), and null with no compare. The one reading the Parts tab and the model share. */
-export function compareKindOf(d: Pick<Changes, "parts" | "same"> | null, pn: string): CompareKind | null {
-  if (!d) return null;
-  return d.parts.find((p) => p.pn === pn)?.change ?? (d.same.includes(pn) ? "same" : "uncompared");
+/** What a compare says of each part: its change, `same` when the compare judged it unchanged, `uncompared` when it
+ * gave no answer for it (a part with no row too), and null with no compare. The one reading the Parts tab and the model
+ * share. The compare is indexed once, so asking of every part of a large version stays linear. */
+export function compareKinds(d: Pick<Changes, "parts" | "same"> | null): (pn: string) => CompareKind | null {
+  if (!d) return () => null;
+  const changed = new Map(d.parts.map((p) => [p.pn, p.change]));
+  const same = new Set(d.same);
+  return (pn) => changed.get(pn) ?? (same.has(pn) ? "same" : "uncompared");
+}
+
+/** The check results of a version's kept build, read again only through the API's cache. The body must name the
+ * build the record keeps for the version: results of another build (a rebuild the page's record doesn't hold yet, or
+ * one it replaced) are refused, so no mark, count or colour borrows a build it doesn't describe. */
+export async function keptChecks(v: ServeVersion): Promise<readonly CheckResult[]> {
+  if (!v.build) throw new ShapeError(`${v.version} has no kept build`);
+  const body = await getChecks(v.version);
+  if (body.build_commit !== v.build.build_commit) {
+    throw new ShapeError(
+      `api/checks/${v.version} is about build ${body.build_commit}, not the kept build ${v.build.build_commit}`,
+    );
+  }
+  return body.checks.checks;
+}
+
+/** How many results of each status a build's checks hold: the tally of the rows themselves. */
+export function countsOf(results: readonly CheckResult[]): ServeCheckCounts {
+  const counts: ServeCheckCounts = { pass: 0, fail: 0, warn: 0, unknown: 0, not_applicable: 0 };
+  for (const r of results) counts[r.status] += 1;
+  return counts;
 }
 
 /** A value of the record as the page prints it: a number or a word as it is, a list in brackets, anything else as

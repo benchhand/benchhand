@@ -9,11 +9,15 @@
 import { expect, test } from "@playwright/test";
 import { fixture, type Site, startSite } from "./site";
 
+// One build for the file; each test's overrides are dropped after it, so none leaks into the next.
 let site: Site;
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   site = await startSite("lamp");
 });
-test.afterEach(async () => {
+test.afterEach(() => {
+  site.reset();
+});
+test.afterAll(async () => {
   await site.close();
 });
 

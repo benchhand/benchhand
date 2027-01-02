@@ -14,7 +14,7 @@
 // Checks, every part shown; a click on one selects and frames its part.
 
 import * as THREE from "three";
-import { getChecks, getParts, modelUrl } from "./adapter/api";
+import { getParts, modelUrl } from "./adapter/api";
 import type { CheckResult, ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
 import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus } from "./dom";
@@ -26,6 +26,7 @@ import {
   changesBetween,
   type CompareKind,
   hasModel,
+  keptChecks,
   numberOf,
   nearestModel,
   type PartChange,
@@ -62,6 +63,9 @@ let lastSide = false;
 let labelled = false;
 /** The version whose model has loaded and shows, or null while none does: a part's geometry is known only then. */
 let shownModel: string | null = null;
+/** The kept build whose model shows, read off the record when its load began: a rebuild under the same label is
+ * another model. */
+let shownBuild: string | null = null;
 let prevSelected: string[] = [];
 let fromViewer = false;
 const model = (): RecordModel => {
@@ -580,14 +584,12 @@ export function modelGeometry(pn: string): { drawn: boolean; standIn: boolean } 
   return { drawn: !!view?.parts.get(pn)?.length, standIn: isStandIn(pn, view) };
 }
 
-/** What the shown model says of the checks, for the lists that group by it: each part's mark as it is painted, and the
- * instance paths of its parts. Null while the model isn't shown, or while the record can't be read again, so a list
- * reads the results itself then. */
-export function shownChecks(): { marks: ResultMarks; occurrences: ReadonlyMap<string, string> } | null {
+/** The instance paths of the parts the shown model draws (instance path -> PN), for the lists that place a pair's
+ * results on its parts: only while the model of `v`'s own kept build shows, whatever its paint read, else null. */
+export function shownOccurrences(v: ServeVersion): ReadonlyMap<string, string> | null {
   const view = stage?.views.at(-1);
-  const marks = viewMarks.at(-1);
-  if (!view || !marks || shownModel !== state.version || state.stale) return null;
-  return { marks, occurrences: view.occurrences };
+  if (!view || shownModel !== v.version || !v.build || shownBuild !== v.build.build_commit) return null;
+  return view.occurrences;
 }
 
 /** What the model paints from: the compare's changes, the shown version's part titles and its check results. */
@@ -604,8 +606,8 @@ const noPaint = (): PaintData => ({ changes: new Map(), same: new Set(), titles:
  * pane then shows no check, and the rest of the viewer still paints. */
 async function baseChecks(v: ServeVersion): Promise<BaseChecks> {
   try {
-    const [checks, parts] = await Promise.all([getChecks(v.version), getParts(v.version)]);
-    return { results: checks.checks.checks, titles: new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title])) };
+    const [results, parts] = await Promise.all([keptChecks(v), getParts(v.version)]);
+    return { results, titles: new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title])) };
   } catch {
     return null;
   }
@@ -622,7 +624,7 @@ async function readPaint(
   const [changed, parts, checks, base] = await Promise.all([
     want ? changesBetween(model(), want, cur) : null,
     getParts(cur.version),
-    hasModel(cur) ? getChecks(cur.version) : null,
+    hasModel(cur) ? keptChecks(cur) : null,
     sideBase ? baseChecks(sideBase) : null,
   ]);
   const titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
@@ -630,7 +632,7 @@ async function readPaint(
     changes: new Map((changed?.parts ?? []).map((p) => [p.pn, p])),
     same: new Set(changed?.same ?? []),
     titles,
-    checks: checks?.checks.checks ?? [],
+    checks: checks ?? [],
     base,
   };
 }
@@ -647,6 +649,7 @@ export async function drawViewer(force = false): Promise<void> {
   }
   loadedKey = key;
   shownModel = null;
+  shownBuild = null;
   drawn += 1;
   const gen = drawn;
   let paintFailure: string | null = null;
@@ -694,6 +697,7 @@ export async function drawViewer(force = false): Promise<void> {
     if (gen !== drawn) return;
     document.getElementById("views")?.removeAttribute("aria-busy");
     shownModel = cur.version;
+    shownBuild = cur.build?.build_commit ?? null;
     drawPartsFold();
     for (const fn of shownListeners) fn(cur.version);
   } catch (err) {

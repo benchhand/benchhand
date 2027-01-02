@@ -61,11 +61,18 @@ function reread(rec: RecordModel): Promise<boolean> {
       return false;
     }
     if (started !== generation) return false;
+    const was = byLabel(rec, state.version)?.build?.build_commit ?? null;
     adoptRecord(rec, next);
     // An offer the refreshed record disproves (its build is gone, or the version) is withdrawn with its button.
     const offered = state.ready ? byLabel(rec, state.ready) : null;
     if (state.ready && !(offered && hasModel(offered))) set({ ready: null });
     set({ stale: null, versions: true });
+    // The shown version was rebuilt under its own label (a build event, or a retry that read it): its model and its
+    // checks are another build's now, so the model loads again and the lists that show status follow it.
+    if ((byLabel(rec, state.version)?.build?.build_commit ?? null) !== was) {
+      void drawViewer(true);
+      redrawPanel();
+    }
     return true;
   });
   reading = read.then(() => undefined);
@@ -77,11 +84,9 @@ async function attached(rec: RecordModel, label: string): Promise<void> {
   if (!(await reread(rec))) return;
   const v = byLabel(rec, label);
   if (!v || !hasModel(v)) return;
-  if (label === state.version) {
-    // The shown version was rebuilt: draw its model, checks and parts again.
-    await drawViewer(true);
-    redrawPanel();
-  } else if (state.follow) {
+  // The shown version was rebuilt: `reread` drew its model, checks and parts again when its kept build changed.
+  if (label === state.version) return;
+  if (state.follow) {
     announceWhenShown = label;
     show(label);
   } else set({ ready: label });

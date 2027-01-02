@@ -57,7 +57,7 @@ for (const { mode, panes } of MODES) {
     await expect(rows.first().locator('[data-param="cap_wall"] ins')).toHaveText("3.25");
     await expect(rows.first()).toContainText("Added 23520 mm³");
     await expect(rows.first()).toContainText("Removed 5880 mm³");
-    await expect(page.locator("#panel-body")).not.toContainText("Nothing changed");
+    await expect(page.locator('#panel-body [data-outcome="unchanged"]')).toHaveCount(0);
   });
 }
 
@@ -84,7 +84,7 @@ test("a compare that could not judge LMP-0004 tints nothing and never says no pa
   await expect(panel).toContainText("Not compared");
   await expect(panel).toContainText("The comparison is incomplete");
   await expect(panel.locator("li.row[data-pn='LMP-0004']")).toContainText("holds no STEP for LMP-0004");
-  await expect(panel).not.toContainText("Nothing changed");
+  await expect(panel.locator('[data-outcome="unchanged"]')).toHaveCount(0);
 });
 
 test("the URL reopens the same view: version, compare, mode, tab and the hidden parts", async ({ page }) => {

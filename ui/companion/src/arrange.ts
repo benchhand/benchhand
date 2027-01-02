@@ -26,7 +26,13 @@ function inOrder<T>(groups: Map<string, T[]>, order: readonly string[]): [string
 /** `items` by each key `keysOf` gives (an item with several keys is in several groups, one with none is in none). */
 function split<T>(items: readonly T[], keysOf: (item: T) => readonly string[]): Map<string, T[]> {
   const out = new Map<string, T[]>();
-  for (const item of items) for (const key of new Set(keysOf(item))) out.set(key, [...(out.get(key) ?? []), item]);
+  for (const item of items) {
+    for (const key of new Set(keysOf(item))) {
+      const bucket = out.get(key);
+      if (bucket) bucket.push(item);
+      else out.set(key, [item]);
+    }
+  }
   return out;
 }
 
