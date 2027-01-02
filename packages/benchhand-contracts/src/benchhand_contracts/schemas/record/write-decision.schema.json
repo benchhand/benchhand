@@ -73,7 +73,7 @@
       }
     },
     "review": {
-      "description": "A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved",
+      "description": "A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved",
       "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionReview"
     },
     "slug": {
@@ -208,6 +208,7 @@
       ],
       "review": {
         "version": "0.4.0",
+        "version_commit": "2222222222222222222222222222222222222222",
         "reviewer": "mechanical"
       }
     }

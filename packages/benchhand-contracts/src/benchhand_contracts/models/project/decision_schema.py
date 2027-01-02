@@ -80,7 +80,7 @@ class ProjectApprovalChannel(Enum):
 
 class ProjectDecisionReview(ContractModel):
     """
-    The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+    The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
     """
 
     model_config = ConfigDict(
@@ -92,6 +92,10 @@ class ProjectDecisionReview(ContractModel):
     ]
     """
     A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
+    """
+    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits
     """
     reviewer: ProjectReviewer
 

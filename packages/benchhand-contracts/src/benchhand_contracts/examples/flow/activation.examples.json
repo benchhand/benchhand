@@ -162,6 +162,7 @@
                 "status": "proposed",
                 "review": {
                   "version": "0.4.0",
+                  "version_commit": "2222222222222222222222222222222222222222",
                   "reviewer": "mechanical"
                 }
               },
@@ -170,6 +171,7 @@
                 "status": "proposed",
                 "review": {
                   "version": "0.3.0",
+                  "version_commit": "1111111111111111111111111111111111111111",
                   "reviewer": "manufacturing"
                 }
               }
@@ -177,6 +179,7 @@
           },
           "version": {
             "name": "0.4.0",
+            "commit": "2222222222222222222222222222222222222222",
             "save_checks": []
           },
           "rules": {
@@ -588,6 +591,7 @@
                 "status": "proposed",
                 "review": {
                   "version": "0.4.0",
+                  "version_commit": "2222222222222222222222222222222222222222",
                   "reviewer": "mechanical"
                 }
               },
@@ -596,6 +600,7 @@
                 "status": "proposed",
                 "review": {
                   "version": "0.3.0",
+                  "version_commit": "1111111111111111111111111111111111111111",
                   "reviewer": "manufacturing"
                 }
               }
@@ -603,6 +608,7 @@
           },
           "version": {
             "name": "0.4.0",
+            "commit": "2222222222222222222222222222222222222222",
             "save_checks": []
           },
           "rules": {
@@ -773,6 +779,7 @@
                   "status": "proposed",
                   "review": {
                     "version": "0.4.0",
+                    "version_commit": "2222222222222222222222222222222222222222",
                     "reviewer": "mechanical"
                   }
                 },
@@ -781,6 +788,7 @@
                   "status": "proposed",
                   "review": {
                     "version": "0.3.0",
+                    "version_commit": "1111111111111111111111111111111111111111",
                     "reviewer": "manufacturing"
                   }
                 }
@@ -788,6 +796,7 @@
             },
             "version": {
               "name": "0.4.0",
+              "commit": "2222222222222222222222222222222222222222",
               "save_checks": []
             },
             "rules": {
@@ -833,6 +842,7 @@
                   "status": "proposed",
                   "review": {
                     "version": "0.4.0",
+                    "version_commit": "2222222222222222222222222222222222222222",
                     "reviewer": "mechanical"
                   }
                 },
@@ -841,6 +851,7 @@
                   "status": "proposed",
                   "review": {
                     "version": "0.3.0",
+                    "version_commit": "1111111111111111111111111111111111111111",
                     "reviewer": "manufacturing"
                   }
                 }
@@ -848,6 +859,7 @@
             },
             "version": {
               "name": "0.4.0",
+              "commit": "2222222222222222222222222222222222222222",
               "save_checks": []
             },
             "rules": {
@@ -893,6 +905,7 @@
                   "status": "proposed",
                   "review": {
                     "version": "0.4.0",
+                    "version_commit": "2222222222222222222222222222222222222222",
                     "reviewer": "mechanical"
                   }
                 },
@@ -901,6 +914,7 @@
                   "status": "proposed",
                   "review": {
                     "version": "0.3.0",
+                    "version_commit": "1111111111111111111111111111111111111111",
                     "reviewer": "manufacturing"
                   }
                 }
@@ -908,6 +922,7 @@
             },
             "version": {
               "name": "0.4.0",
+              "commit": "2222222222222222222222222222222222222222",
               "save_checks": []
             },
             "rules": {

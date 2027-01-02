@@ -1517,6 +1517,10 @@ export interface FlowVersionFacts {
    */
   name: string;
   /**
+   * The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit
+   */
+  commit?: string;
+  /**
    * The results of the save's checks, one for each (check, subject) pair the save expected
    */
   save_checks: FlowCheckResult[];
@@ -1592,13 +1596,17 @@ export interface FlowDecisionResult {
   review?: ProjectDecisionReview;
 }
 /**
- * The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale
+ * The version a reviewer's verdict reviewed, the commit its tag named, and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name, or whose commit isn't version.commit, is stale
  */
 export interface ProjectDecisionReview {
   /**
    * A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
    */
   version: string;
+  /**
+   * The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits
+   */
+  version_commit: string;
   /**
    * Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
    */
@@ -1649,6 +1657,10 @@ export interface FlowVersionFacts1 {
    * The version's name, such as v1.2.0
    */
   name: string;
+  /**
+   * The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit
+   */
+  commit?: string;
   /**
    * The results of the save's checks, one for each (check, subject) pair the save expected
    */

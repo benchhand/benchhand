@@ -79,13 +79,17 @@ export interface ProjectDisposition {
   disposition: "resolved" | "declined" | "accepted_risk";
 }
 /**
- * A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved
+ * A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved
  */
 export interface ProjectDecisionReview {
   /**
    * A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
    */
   version: string;
+  /**
+   * The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits
+   */
+  version_commit: string;
   /**
    * Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
    */

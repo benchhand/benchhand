@@ -46,6 +46,7 @@
           ],
           "review": {
             "version": "0.4.0",
+            "version_commit": "2222222222222222222222222222222222222222",
             "reviewer": "mechanical"
           }
         }
@@ -184,6 +185,7 @@
             ],
             "review": {
               "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
               "reviewer": "mechanical"
             }
           }
@@ -205,6 +207,7 @@
             ],
             "review": {
               "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
               "reviewer": "mechanical"
             },
             "x-conformance-unknown": true
@@ -227,6 +230,7 @@
             ],
             "review": {
               "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
               "reviewer": "mechanical"
             }
           }

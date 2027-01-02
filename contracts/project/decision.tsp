@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.5.0",
       note: """
-        `project/decision.schema.json` 0.5.0 adds the optional `review` table, the scope of a reviewer's verdict: `version`, the saved mainline version the reviewer reviewed, such as `0.4.0`, and `reviewer`, `mechanical` or `manufacturing` (bead `bhn-khv8h`). The flow reads a verdict that names an older version than the newest as stale, so the critique's review conditions need a verdict on the version that is newest now, and no review of an older version credits a newer one. The decision digest an approval binds covers it, as it covers `findings`. It is optional, so a decision of 0.4.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds it. Migration note: none for an upgrade; a verdict written before this version has no `review`, so it credits no version: write it again with `review` once the reviewer has reviewed the newest version.
+        `project/decision.schema.json` 0.5.0 adds the optional `review` table, the scope of a reviewer's verdict: `version`, the saved mainline version the reviewer reviewed, such as `0.4.0`, `version_commit`, the commit that version's tag named when the reviewer reviewed it, 40 lowercase hex digits, and `reviewer`, `mechanical` or `manufacturing` (bead `bhn-khv8h`). The flow reads a verdict as stale unless both its version and its commit are the newest version's, so the critique's review conditions need a verdict on the version that is newest now, no review of an older version credits a newer one, and no review of one commit credits another commit saved under the same name, such as a colliding tag from another clone. `record.write_decision` writes a `review` only for a version this project saved whose tag names that commit. The decision digest an approval binds covers it, as it covers `findings`. It is optional, so a decision of 0.4.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds it. Migration note: none for an upgrade; a verdict written before this version has no `review`, so it credits no version: write it again with `review` once the reviewer has reviewed the newest version.
         """,
     },
     #{
@@ -94,11 +94,16 @@ model DecisionFile {
   approval?: ProjectDecisionApproval;
 }
 
-/** The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h) */
+/** The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h) */
 model ProjectDecisionReview {
   version: ProjectReviewedVersion;
+  version_commit: ProjectReviewedCommit;
   reviewer: ProjectReviewer;
 }
+
+/** The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits */
+@pattern("^[0-9a-f]{40}$")
+scalar ProjectReviewedCommit extends string;
 
 /** A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters */
 @pattern("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
@@ -233,6 +238,10 @@ union ProjectApprovalChannel {
     date: "2027-01-02",
     affects: #["LMP-0002"],
     findings: #["M0100-01"],
-    review: #{ version: "0.4.0", reviewer: "mechanical" },
+    review: #{
+      version: "0.4.0",
+      version_commit: "2222222222222222222222222222222222222222",
+      reviewer: "mechanical",
+    },
   }
 );

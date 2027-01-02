@@ -7,8 +7,10 @@ bhn-2folh and bhn-fv377).
 
 :class:`Running` keeps each build job this body started, by its job id, with what it builds (:class:`Builds`). A
 call for the same version commit, parts and kernel as one that is still queued or running follows that job
-(``build.coalesced``). Only a start that made a job registers it: a replay of a key names a job already held, or
-one that ended, and its call supersedes nothing.
+(``build.coalesced``). A job registers as the job service launches it (``Running.admitted``), whether the call's
+own start launched it or a later journal access confirmed a start that was undetermined (bead bhn-3qs3w), and the
+next call of either body registers it under ``lock`` (``Running.settle_admitted``). A replay of a key launches
+nothing, so its call supersedes nothing.
 
 A build of the project's newest mainline version supersedes this server's queued or running builds of older mainline
 versions of the same project: once the new job started, each is cancelled through the job service, and the new
@@ -23,13 +25,13 @@ names the new job and version in its payload's ``superseded_by``. Left alone:
 - the builds ``project.open`` starts on its own, whose idempotency key starts with
   :data:`~benchhand_core.tools.ports.OPEN_BUILD_KEY_PREFIX`: they neither supersede nor are superseded, as catch-up
   isn't stage work;
-- a build of a version that was not the project's newest mainline version when it started, such as a hotfix or a
+- a build of a version that was not the project's newest mainline version when it launched, such as a hotfix or a
   pre-release: it neither supersedes nor is superseded later, whatever is saved after it;
 - another server's builds, which this registry never holds: ``jobs.cancel`` would refuse them anyway.
 
 The registry is one per job service (:func:`running_of`), so ``analysis.topopt`` keeps its runs in it too (bead
-bhn-nmsvn): a run registers as a build does, supersedable when its version was the newest mainline one as it
-started. A build of the newest mainline version supersedes this server's running builds and topology runs of older
+bhn-nmsvn): a run registers as a build does, supersedable when its version was the newest mainline one as it was
+launched. A build of the newest mainline version supersedes this server's running builds and topology runs of older
 mainline versions; a topology run of it supersedes only the older topology runs, since a build ``supersede: false``
 kept running stays. A topology run never coalesces, and its note is ``topopt.superseded``. A cancelled run's payload
 names the newer job in ``superseded_by`` (:class:`SupersedableWork`), and it publishes no field."""
@@ -66,6 +68,7 @@ __all__ = [
     "RUN_SUPERSEDED",
     "SUPERSEDED",
     "TOPOPT",
+    "Admitted",
     "Builds",
     "Running",
     "Supersedable",
@@ -136,6 +139,27 @@ class Builds:
 
 
 @dataclass(frozen=True)
+class Admitted:
+    """A job the job service launched, a build or a topology run: its job, the project's folder, its version, its
+    work, whether a newer job may supersede it (its version was the newest mainline one as it was launched, and
+    for a build Open didn't start it), and whether it supersedes older jobs itself (a build with ``supersede:
+    false`` doesn't). ``builds`` is what a build builds, which a call for the same build follows; None for a
+    topology run."""
+
+    job_id: str
+    folder: Path
+    version: str
+    work: Supersedable
+    supersedable: bool
+    builds: Builds | None = None
+    sweeps: bool = True
+
+    @property
+    def kind(self) -> str:
+        return TOPOPT if self.builds is None else BUILD
+
+
+@dataclass(frozen=True)
 class _Entry:
     folder: Path
     builds: Builds | None
@@ -147,7 +171,7 @@ class _Entry:
 
 
 class Running:
-    """The build jobs this server's ``model.build`` started, by job id, while each may still run. ``lock`` is held
+    """The build jobs and topology runs this server started, by job id, while each may still run. ``lock`` is held
     from the lookup to the start and the supersession, so two calls for the same build, such as the agent's and the
     one a ``project.open`` started, start one job. Each lookup drops every job it finds ended, not only the one it
     asks for, so this holds only the builds that may still run and the one just started."""
@@ -155,6 +179,8 @@ class Running:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self._jobs: dict[str, _Entry] = {}
+        self._admitting = threading.Lock()
+        self._admitted: list[Admitted] = []
 
     def running(self, builds: Builds, jobs: JobServicePort) -> JobHandle | None:
         """The handle of a job that builds ``builds`` while it is queued or running, else None."""
@@ -172,28 +198,32 @@ class Running:
             if _status(jobs, job_id) is None:
                 del self._jobs[job_id]
 
-    def started(
-        self, builds: Builds, handle: JobHandle, version: str, work: tuple[Supersedable, bool]
-    ) -> None:
-        """Keep the job of ``handle``, which a start just made, a build of ``version`` by ``work``, that a newer
-        build may supersede when ``work``'s flag says so."""
-        if handle.status in _RUNNING:
-            self._jobs[handle.job_id] = _Entry(builds.folder, builds, BUILD, version, work[0], work[1])
+    def admitted(self, run: Admitted) -> None:
+        """Hold the job ``run`` the job service just launched, from whatever thread launched it, a start a later
+        journal access confirmed included (FR-050). It takes only its own short lock, never ``lock``, which the call
+        whose start launched it may hold while it waits for the launch: ``settle_admitted`` registers it."""
+        with self._admitting:
+            self._admitted.append(run)
 
-    def started_run(
-        self,
-        folder: Path,
-        handle: JobHandle,
-        version: str,
-        work: tuple[Supersedable, bool],
-        jobs: JobServicePort,
-    ) -> None:
-        """Keep the topology run of ``handle``, which a start just made, of ``version`` of the project in
-        ``folder``, that a newer job may supersede when ``work``'s flag says so; drop each job found ended first, as
-        a build's lookup does, so the registry holds only what may still run."""
+    def settle_admitted(self, jobs: JobServicePort) -> list[Finding]:
+        """Register each job launched since the last call, under ``lock``, which the caller holds: one that still
+        runs is kept, supersedable as its launch decided, and one that sweeps then supersedes this server's older
+        jobs of its project that its tool supersedes (``supersede``). Drops each job found ended first, so the
+        registry holds only what may still run. The notes of the jobs superseded."""
+        with self._admitting:
+            runs, self._admitted = self._admitted, []
+        if not runs:
+            return []
         self._prune(jobs)
-        if handle.status in _RUNNING:
-            self._jobs[handle.job_id] = _Entry(folder, None, TOPOPT, version, work[0], work[1])
+        notes: list[Finding] = []
+        for run in runs:
+            if _status(jobs, run.job_id) is None:
+                continue
+            entry = _Entry(run.folder, run.builds, run.kind, run.version, run.work, run.supersedable)
+            self._jobs[run.job_id] = entry
+            if run.supersedable and run.sweeps:
+                notes += self.supersede(run.folder, Superseder(run.job_id, run.version), jobs, run.kind)
+        return notes
 
     def supersede(
         self, folder: Path, by: Superseder, jobs: JobServicePort, tool: str = BUILD

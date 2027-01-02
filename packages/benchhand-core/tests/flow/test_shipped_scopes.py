@@ -8,6 +8,8 @@ spec 002, FR-014 and FR-036): each checks as bool on the real host, and the scop
 
 from __future__ import annotations
 
+import tomllib
+
 import pytest
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
@@ -35,7 +37,12 @@ def _shipped_conditions() -> list[tuple[str, str]]:
 def test_every_shipped_condition_checks_as_bool_against_the_flow_condition_scope() -> None:
     host = CelHost({ScopeSlot.flow_condition: CONDITION_SCOPE})
     conditions = _shipped_conditions()
-    assert len(conditions) == 15
+    written = [
+        f"/transitions/{index}/when/{position}/cel"
+        for index, edge in enumerate(tomllib.loads(shipped_source().decode())["transitions"])
+        for position, _condition in enumerate(edge.get("when", ()))
+    ]
+    assert written and [pointer for pointer, _text in conditions] == written
     for pointer, text in conditions:
         result = host.check(ScopeSlot.flow_condition, text)
         assert (result.issues, result.output_type) == ((), "bool"), pointer

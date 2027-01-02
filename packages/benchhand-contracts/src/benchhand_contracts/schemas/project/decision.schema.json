@@ -119,27 +119,37 @@
       ],
       "review": {
         "version": "0.4.0",
+        "version_commit": "2222222222222222222222222222222222222222",
         "reviewer": "mechanical"
       }
     }
   ],
   "$defs": {
     "ProjectDecisionReview": {
-      "description": "The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)",
+      "description": "The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "version",
+        "version_commit",
         "reviewer"
       ],
       "properties": {
         "version": {
           "$ref": "#/$defs/ProjectReviewedVersion"
         },
+        "version_commit": {
+          "$ref": "#/$defs/ProjectReviewedCommit"
+        },
         "reviewer": {
           "$ref": "#/$defs/ProjectReviewer"
         }
       }
+    },
+    "ProjectReviewedCommit": {
+      "description": "The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
     },
     "ProjectReviewedVersion": {
       "description": "A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters",

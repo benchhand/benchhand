@@ -68,4 +68,4 @@ reason = "new v8 test module: a flow.advance killed between its stage install an
 [[module]]
 path = "packages/benchhand-core/tests/flow/test_review_verdicts.py"
 disposition = "keep"
-reason = "new v8 test module: a reviewer's verdict names the version it reviewed, and after a newer save a verdict on the older version meets no review condition of the critique"
+reason = "new v8 test module: a reviewer's verdict names the version it reviewed and its commit, and a verdict on an older version or another commit under the same name meets no review condition of the critique"

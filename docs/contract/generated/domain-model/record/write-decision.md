@@ -35,7 +35,7 @@ Types of other contracts, drawn as stubs: [`project/decision`](../project/decisi
 | `affects` | `ProjectDecisionAffects[0..100]` | no | What it affects: part numbers, requirement ids, or flow |
 | `findings` | `ProjectFindingId[0..100]` | no | The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them |
 | `dispositions` | `ProjectDisposition[0..100]` | no | The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision |
-| `review` | `ProjectDecisionReview` | no | A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved |
+| `review` | `ProjectDecisionReview` | no | A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved |
 | `slug` | `string` | no | The file name's slug, lowercase letters and digits joined by - |
 
 ### `RecordWriteDecisionPayload`

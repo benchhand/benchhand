@@ -21,7 +21,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.7.0",
       note: """
-        `record/write-decision.schema.json` 0.7.0 adds the optional `review` argument, the table `project/decision` 0.5.0 adds to a decision's front matter (bead `bhn-khv8h`): the critique records a reviewer's verdict with the saved version it reviewed and which review it is, `mechanical` or `manufacturing`. An update that names it replaces the decision's `review`, and an update may name it alone. The flow reads a verdict on an older version than the newest as stale, so only a verdict on the newest version meets the critique's review conditions. Migration note: none; a call that leaves it out writes what it wrote before.
+        `record/write-decision.schema.json` 0.7.0 adds the optional `review` argument, the table `project/decision` 0.5.0 adds to a decision's front matter (bead `bhn-khv8h`): the critique records a reviewer's verdict with the saved version it reviewed, the commit that version's tag names, and which review it is, `mechanical` or `manufacturing`. A `review` whose version this project didn't save, or whose commit isn't the one that version's tag names, is refused with `decision.review_unsaved`, writing nothing. An update that names it replaces the decision's `review`, and an update may name it alone. The flow reads a verdict on an older version than the newest, or on another commit than the newest version's, as stale, so only a verdict on the newest version's commit meets the critique's review conditions. Migration note: none; a call that leaves it out writes what it wrote before.
         """,
     },
     #{
@@ -68,7 +68,7 @@ namespace Records.WriteDecision;
 const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.write_decision",
   title: "Write or update a decision",
-  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings, dispositions or review. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks; review names the version a verdict reviewed and its reviewer, and the flow reads a verdict on an older version as stale. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
+  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings, dispositions or review. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks; review names the version a verdict reviewed, the commit its tag names and its reviewer: a version this project didn't save, or another commit, is decision.review_unsaved, and the flow reads a verdict on an older version or another commit as stale. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -155,7 +155,7 @@ model RecordWriteDecisionArguments {
   @maxItems(100)
   dispositions?: Project.Decision.ProjectDisposition[];
 
-  /** A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved */
+  /** A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved */
   review?: Project.Decision.ProjectDecisionReview;
 
   /** The file name's slug, lowercase letters and digits joined by - */
@@ -240,6 +240,10 @@ model RecordWriteDecisionPayload {
     body: "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
     affects: #["LMP-0002"],
     findings: #["M0100-01"],
-    review: #{ version: "0.4.0", reviewer: "mechanical" },
+    review: #{
+      version: "0.4.0",
+      version_commit: "2222222222222222222222222222222222222222",
+      reviewer: "mechanical",
+    },
   }
 );

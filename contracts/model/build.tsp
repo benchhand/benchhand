@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.8.0",
+      note: """
+        `model/build.schema.json` 0.8.0 says what the default `supersede` already stops (bead `bhn-nmsvn`): a build of the newest mainline version cancels this server's queued or running builds and topology runs (`analysis.topopt`) of older mainline versions, each named by an info finding, `build.superseded` for a build and `topopt.superseded` for a topology run, and `supersede: false` keeps both running. The descriptor's `description` and `supersede`'s say so; no shape changes. Migration note: a caller that starts a topology run of an older version and then builds a newer one passes `supersede: false` to keep the run.
+        """,
+    },
+    #{
       version: "0.7.0",
       note: """
         `model/build.schema.json` moves from 0.6.0 to 0.7.0 (owner, 2027-01-02: iterate inside any stage; bead `bhn-fv377`). `BuildInput` gains the optional `supersede`, true when absent: a build of the project's newest mainline version cancels each queued or running build this server started of an older mainline version of the same project, and the pending answer carries the info finding `build.superseded` for each, which says whether this cancel stopped it, another cancel came first, or it was past its commit point. A build `project.open` started on its own (its idempotency key starts with `open-attach:`) neither supersedes nor is superseded, and neither is a build started of a version that was not the newest mainline one then, such as a hotfix, whatever is saved after it. `supersede: false` keeps older builds running, for a comparison. `BuildPayload` gains the optional `superseded_by`, a `BuildSupersededBy` that names the job and version of the build that cancelled this one: only a build whose cancel by that build was the one accepted carries it, and a cancelled build is never credited. Migration note: a consumer that reads `BuildPayload` may ignore `superseded_by`; a caller that wants an older build to run on passes `supersede: false`.
@@ -71,7 +77,7 @@ namespace Models.Build;
 const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
   name: "model.build",
   title: "Build the record",
-  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown. A call for a version, parts and kernel that a build of this server already runs, one project.open started included, starts nothing: it answers that job's handle with the info finding build.coalesced. The payload's stages say where the build's time went, and jobs.status reports the stage running as its progress. A build of the newest version cancels this server's running builds of older versions, each named by an info finding build.superseded, and a cancelled one's payload names it in superseded_by; supersede: false keeps them running.",
+  description: "Builds a saved version of the open project, such as 0.1.0, in a job: it resolves the version to its commit once, materialises that commit's source, [build.inputs] included, into a job directory, .benchhand/tmp/job-<ulid>/, and builds each made part from its model.py in its kernel provider, CadQuery or build123d, from the saved bytes, never the working tree. The job directory holds each part's STEP, GLB and build record, receipt.json, the version commit, the staged inputs' sha256, the expected set and each output with its sha256, and checks.json, one result per expected check: a check this build didn't run reads unknown, never pass, and an output it didn't make, such as the report or the viewer, is output.missing. Runs at any stage: building is never checked against `flow.stage`. The call returns the job's handle: jobs.status follows it, and jobs.result gives its payload. A build of every part is then attached: a whole one becomes refs/benchhand/<project-id>/builds/<version-commit>, and one with a part that didn't build or a planned output missing is recorded under build-failed/<version-commit>/<ulid>, so a retry can attach; the payload's attach says which. A version this project hasn't saved is build.version_unknown. A call for a version, parts and kernel that a build of this server already runs, one project.open started included, starts nothing: it answers that job's handle with the info finding build.coalesced. The payload's stages say where the build's time went, and jobs.status reports the stage running as its progress. A build of the newest version cancels this server's running builds and analysis.topopt runs of older versions, each named by an info finding, build.superseded or topopt.superseded, and a cancelled one's payload names it in superseded_by; supersede: false keeps them running.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync-or-job",
@@ -90,7 +96,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("${ID_PREFIX}model/build.schema.json")
-@extension("x-version", "0.7.0")
+@extension("x-version", "0.8.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
@@ -113,7 +119,7 @@ model BuildInput {
   /** true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false */
   fresh?: boolean;
 
-  /** Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison */
+  /** Whether a build of the newest mainline version cancels this server's queued or running builds and topology runs (analysis.topopt) of older mainline versions of the project; absent is true. false keeps them running, for a comparison */
   supersede?: boolean;
 }
 

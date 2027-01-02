@@ -20,6 +20,7 @@ CODES: Mapping[str, str] = {
     "decision.numbers_exhausted": "decisions/ holds DR-999, so no number is left for a new decision",
     "decision.outcome_unknown": "a kill hid whether a decision write was installed, so a retry of its op_id is refused rather than run again",
     "decision.reference": "a decision reference names no decision, itself, or a value that isn't a decision id",
+    "decision.review_unsaved": "a reviewer's verdict names a version this project saved no mainline tag of, or a version_commit other than the commit that version's tag names, so nothing was written",
     "decision.stale": "an approval names a digest that isn't the decision's content as it reads now",
     "decision.unread": "an approval over MCP names a digest that no record.read reply delivered to this session with the decision's whole text, so the decision wasn't read through it",
 }

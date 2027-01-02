@@ -197,6 +197,7 @@ Example:
         "status": "proposed",
         "review": {
           "version": "0.4.0",
+          "version_commit": "2222222222222222222222222222222222222222",
           "reviewer": "mechanical"
         }
       },
@@ -205,6 +206,7 @@ Example:
         "status": "proposed",
         "review": {
           "version": "0.3.0",
+          "version_commit": "1111111111111111111111111111111111111111",
           "reviewer": "manufacturing"
         }
       }
@@ -212,6 +214,7 @@ Example:
   },
   "version": {
     "name": "0.4.0",
+    "commit": "2222222222222222222222222222222222222222",
     "save_checks": []
   },
   "rules": {
@@ -1411,6 +1414,7 @@ Example:
         "status": "proposed",
         "review": {
           "version": "0.4.0",
+          "version_commit": "2222222222222222222222222222222222222222",
           "reviewer": "mechanical"
         }
       },
@@ -1419,6 +1423,7 @@ Example:
         "status": "proposed",
         "review": {
           "version": "0.3.0",
+          "version_commit": "1111111111111111111111111111111111111111",
           "reviewer": "manufacturing"
         }
       }
@@ -1426,6 +1431,7 @@ Example:
   },
   "version": {
     "name": "0.4.0",
+    "commit": "2222222222222222222222222222222222222222",
     "save_checks": []
   },
   "rules": {
@@ -1472,6 +1478,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `name` | string | yes | The version's name, such as v1.2.0 |
+| `commit` | [`ProjectReviewedCommit`](../project/decision.md#projectreviewedcommit) | no | The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit |
 | `save_checks` | array of [`FlowCheckResult`](#flowcheckresult) | yes | The results of the save's checks, one for each (check, subject) pair the save expected |
 
 No other properties are allowed.
@@ -1563,7 +1570,7 @@ Type: object
 |---|---|---|---|
 | `id` | [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | yes |  |
 | `status` | [`ProjectDecisionStatus`](../project/decision.md#projectdecisionstatus) | yes |  |
-| `review` | [`ProjectDecisionReview`](../project/decision.md#projectdecisionreview) | no | The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale |
+| `review` | [`ProjectDecisionReview`](../project/decision.md#projectdecisionreview) | no | The version a reviewer's verdict reviewed, the commit its tag named, and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name, or whose commit isn't version.commit, is stale |
 
 No other properties are allowed.
 

@@ -22,11 +22,12 @@ Relationships in diagram 1:
 
 ### `ProjectDecisionReview`
 
-The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `ProjectReviewedVersion` | yes |  |
+| `version_commit` | `ProjectReviewedCommit` | yes |  |
 | `reviewer` | `ProjectReviewer = mechanical\|manufacturing` | yes |  |
 
 ### `decision`

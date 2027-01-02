@@ -7,5 +7,6 @@ package benchhand.contracts.project.decision;
 // project/decision.schema.json#/$defs/ProjectDecisionReview
 message ProjectDecisionReview {
   string version = 1;
-  string reviewer = 2;
+  string version_commit = 2;
+  string reviewer = 3;
 }

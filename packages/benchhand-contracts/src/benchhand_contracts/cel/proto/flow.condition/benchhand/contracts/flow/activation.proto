@@ -64,5 +64,6 @@ message FlowStageFacts {
 // flow/activation.schema.json#/$defs/FlowVersionFacts
 message FlowVersionFacts {
   string name = 1;
-  repeated .benchhand.contracts.flow.activation.FlowCheckResult save_checks = 2;
+  optional string commit = 2;
+  repeated .benchhand.contracts.flow.activation.FlowCheckResult save_checks = 3;
 }
