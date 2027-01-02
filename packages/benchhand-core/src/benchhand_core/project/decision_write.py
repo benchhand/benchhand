@@ -189,12 +189,15 @@ class NewDecision:
     findings: Sequence[str] = ()
     dispositions: Sequence[Mapping[str, str]] = ()
     """Each disposition's table as the front matter holds it: ``finding``, ``disposition`` and maybe ``decision``."""
+    review: Mapping[str, str] | None = None
+    """A verdict's ``version`` and ``reviewer``, the table the front matter holds (bead bhn-khv8h)."""
 
 
 @dataclass(frozen=True)
 class DecisionChange:
     """An update of ``decision_id`` from the bytes whose sha256 is ``sha256``; a field left None stays, and an
-    empty ``supersedes``, ``affects``, ``findings`` or ``dispositions`` removes the list."""
+    empty ``supersedes``, ``affects``, ``findings`` or ``dispositions`` removes the list; a ``review`` replaces the
+    decision's."""
 
     op_id: str
     decision_id: str
@@ -205,6 +208,7 @@ class DecisionChange:
     affects: Sequence[str] | None = None
     findings: Sequence[str] | None = None
     dispositions: Sequence[Mapping[str, str]] | None = None
+    review: Mapping[str, str] | None = None
     slug: str | None = None
 
 
@@ -422,6 +426,8 @@ def _create(call: DecisionSite, new: NewDecision) -> Written:
     path = decision_file(identifier, slug)
     document: dict[str, Any] = {"id": identifier, "title": new.title, "status": PROPOSED}
     document |= {"date": new.today.isoformat()} | _lists(new)
+    if new.review is not None:
+        document["review"] = dict(new.review)
     data = render(document, new.body)
     if (large := bounded(path, data)) is not None:
         return Written(None, (large,))
@@ -500,6 +506,8 @@ def updated_document(current: Current, change: DecisionChange) -> dict[str, Any]
             document.pop(key, None)
             if value:
                 document[key] = list(value)
+    if change.review is not None:
+        document["review"] = dict(change.review)
     return document
 
 

@@ -238,7 +238,19 @@
     },
     {
       "from": "critique",
-      "to": "reconcile"
+      "to": "reconcile",
+      "when": [
+        {
+          "cel": "decisions.items.exists(d, d.status != \"rejected\" && has(d.review) && d.review.reviewer == \"mechanical\" && d.review.version == version.name && has(version.commit) && d.review.version_commit == version.commit)",
+          "message": "no mechanical review verdict names the newest version and its commit; a verdict on another is stale",
+          "next": "record.write_decision"
+        },
+        {
+          "cel": "decisions.items.exists(d, d.status != \"rejected\" && has(d.review) && d.review.reviewer == \"manufacturing\" && d.review.version == version.name && has(version.commit) && d.review.version_commit == version.commit)",
+          "message": "no manufacturing review verdict names the newest version and its commit; a verdict on another is stale",
+          "next": "record.write_decision"
+        }
+      ]
     },
     {
       "from": "reconcile",

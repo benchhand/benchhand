@@ -8,6 +8,7 @@ order and one transition per edge of flow.yaml:261-288, loaded by the real loade
 from __future__ import annotations
 
 import shutil
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -84,22 +85,24 @@ def test_every_shipped_stage_has_a_title_a_lead_guide_and_the_outputs_v8_names(s
     }
 
 
-def test_the_shipped_conditions_are_the_ones_v8s_facts_can_read(shipped: LoadedFlow) -> None:
-    by_edge: dict[tuple[str, str], int] = {}
-    for edge in shipped.flow.transitions or ():
-        if edge.when:
-            by_edge[(edge.from_, edge.to)] = len(edge.when)
-    assert by_edge == {
-        ("specify", "concept"): 2,
-        ("layout", "parts"): 2,
-        ("parts", "detail"): 2,
-        ("detail", "bom"): 2,
-        ("analysis", "critique"): 4,
-        ("design_freeze", "release"): 1,
-    }
-    for edge in shipped.flow.transitions or ():
-        for condition in edge.when or ():
-            assert condition.message and condition.next
+def test_each_shipped_condition_is_the_one_flow_toml_writes_with_its_message_and_next_action(
+    shipped: LoadedFlow,
+) -> None:
+    """Enumerated from flow.toml itself, so a condition added or removed there is read, never a pinned count:
+    each loads with its text, its message and its next action, and each has both. What each one decides is its
+    own behavioural test (the critique's review conditions: ``test_review_verdicts``)."""
+    written = [
+        (edge["from"], edge["to"], each["cel"], each["message"], each["next"])
+        for edge in tomllib.loads(shipped_source().decode())["transitions"]
+        for each in edge.get("when", ())
+    ]
+    loaded = [
+        (edge.from_, edge.to, condition.cel, condition.message, condition.next)
+        for edge in shipped.flow.transitions or ()
+        for condition in edge.when or ()
+    ]
+    assert written and loaded == written
+    assert all(message and next_action for *_edge, message, next_action in loaded)
 
 
 def test_a_flow_without_stages_takes_exactly_the_shipped_stages_and_transitions() -> None:

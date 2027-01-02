@@ -42,7 +42,18 @@ In diagram 1.
 | `kernel` | `KernelName = cadquery\|build123d` | no | The kernel every part's model.py must declare; absent takes each part's own (FR-008) |
 | `idempotency_key` | `IdempotencyKey` | no | The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064) |
 | `fresh` | `boolean` | no | true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false |
-| `supersede` | `boolean` | no | Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison |
+| `supersede` | `boolean` | no | Whether a build of the newest mainline version cancels this server's queued or running builds and topology runs (analysis.topopt) of older mainline versions of the project; absent is true. false keeps them running, for a comparison |
+
+### `BuildSupersededBy`
+
+In diagram 2.
+
+The build that superseded a cancelled one: its job and the newer version it builds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `job_id` | `JobId` | yes |  |
+| `version` | `ManifestSemver` | yes |  |
 
 ### `BuildPayload`
 
@@ -112,17 +123,6 @@ One timed stage of a build: its name, what it ran on, when it started after the 
 | `seconds` | `number` | yes | How long the stage took, in seconds |
 | `source` | `const reused` | no | reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it |
 | `reused_from` | `CheckResultReusedFrom` | no | The version, commit and job that ran a reused row's output; it and source come together |
-
-### `BuildSupersededBy`
-
-In diagram 2.
-
-The build that superseded a cancelled one: its job and the newer version it builds
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `job_id` | `JobId` | yes |  |
-| `version` | `ManifestSemver` | yes |  |
 
 ## Enums
 

@@ -2,6 +2,12 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## Review verdicts name their version, and a newer version stops topology runs (0.3.0)
+
+A reviewer's verdict may hold `review`, the saved version it reviewed, the `version_commit` that version's tag names, and `mechanical` or `manufacturing` (`project/decision` 0.5.0, through `record.write_decision`'s `review`, which refuses a version this project didn't save or another commit with `decision.review_unsaved`; `GET /api/decisions` shows it, `serve/decisions` 0.3.0). The critique's move to reconcile now warns until a verdict of each reviewer names the newest version and its commit, so a verdict written before the upgrade, which has no `review`, meets neither condition: write it again with `review` once the reviewer has reviewed the newest version. An earlier build refuses a decision that holds `review`, as its contract is closed.
+
+A `model.build` or `analysis.topopt` of the newest mainline version now cancels this server's running topology runs of older versions, as a build already cancelled older builds. `model.build`'s default `supersede` says so (`model/build` 0.9.0); pass `supersede: false` to keep an older run. A build or run whose start was undetermined and that a later journal access launched is now superseded like any other. A cancelled run publishes no field, and its payload names the newer job in `superseded_by` (`analysis/topopt` 0.2.0), so a reader of a topology payload checks for `superseded_by` before it reads `field`.
+
 ## Versions keep docs/, and a release checks review findings (0.3.0)
 
 A save now captures `docs/**`, so the first save after the upgrade of a project that holds a `docs/` folder adds it as a change of plain files. A release then ships those files in its zip, as it ships every source file: keep one out with a `[source] no_redistribute` glob, such as `no_redistribute = ["docs/private/**"]`. A restore of a version saved before the upgrade keeps the `docs/` files in the folder, since that version never held them; `remove_newly_managed` removes them when the user asks. A save also names, in `save.documents_left_out`, each file that looks like a document and that no capture glob takes. Move it under `docs/`, or add a `[source] extra` glob for it.

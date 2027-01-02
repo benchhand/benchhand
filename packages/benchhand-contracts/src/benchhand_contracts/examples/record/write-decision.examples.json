@@ -39,6 +39,22 @@
           "affects": [
             "LMP-0001"
           ]
+        },
+        {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X2",
+          "title": "Mechanical review of 0.4.0",
+          "body": "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+          "affects": [
+            "LMP-0002"
+          ],
+          "findings": [
+            "M0100-01"
+          ],
+          "review": {
+            "version": "0.4.0",
+            "version_commit": "2222222222222222222222222222222222222222",
+            "reviewer": "mechanical"
+          }
         }
       ],
       "invalid": [
@@ -238,6 +254,69 @@
             "affects": [
               "LMP-0001"
             ]
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "remove-property",
+          "pointer": "/title",
+          "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X2",
+            "body": "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+            "affects": [
+              "LMP-0002"
+            ],
+            "findings": [
+              "M0100-01"
+            ],
+            "review": {
+              "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
+              "reviewer": "mechanical"
+            }
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X2",
+            "title": "Mechanical review of 0.4.0",
+            "body": "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+            "affects": [
+              "LMP-0002"
+            ],
+            "findings": [
+              "M0100-01"
+            ],
+            "review": {
+              "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
+              "reviewer": "mechanical"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "wrong-type",
+          "pointer": "/op_id",
+          "instance": {
+            "op_id": 12345,
+            "title": "Mechanical review of 0.4.0",
+            "body": "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+            "affects": [
+              "LMP-0002"
+            ],
+            "findings": [
+              "M0100-01"
+            ],
+            "review": {
+              "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
+              "reviewer": "mechanical"
+            }
           }
         }
       ]

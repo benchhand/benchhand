@@ -36,6 +36,7 @@ direction: right
     label: "FlowVersionFacts  «type»"
     shape: sql_table
     "name": "string" { constraint: "req" }
+    "commit": "ProjectReviewedCommit"
     "save_checks": "FlowCheckResult[]" { constraint: "req" }
   }
   "flow_activation__FlowCheckResult": {
@@ -79,6 +80,7 @@ direction: right
     shape: sql_table
     "id": "ProjectDecisionId" { constraint: "req" }
     "status": "ProjectDecisionStatus = proposed|accepted|rejected" { constraint: "req" }
+    "review": "ProjectDecisionReview"
   }
   "flow_activation__FlowRuleOutputs": {
     class: owned
@@ -86,6 +88,11 @@ direction: right
     shape: sql_table
     "outputs": "string by key" { constraint: "req" }
   }
+}
+"stub__project_decision__ProjectDecisionReview": {
+  class: stub
+  label: "ProjectDecisionReview\n(project/decision)"
+  link: "../../project/decision/decision.svg"
 }
 
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."stage" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowStageFacts": "stage [1]" { class: composition }
@@ -96,6 +103,7 @@ direction: right
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."build" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowBuildFacts": "build [0..1]" { class: composition }
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRequirementResults"."items" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRequirementResult": "items [0..*]" { class: composition }
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."requirements" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRequirementResults": "requirements [1]" { class: composition }
+"aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisionResult"."review" -> "stub__project_decision__ProjectDecisionReview": "review [0..1]" { class: association }
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisions"."items" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisionResult": "items [0..*]" { class: composition }
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."decisions" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowDecisions": "decisions [1]" { class: composition }
 "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowConditionActivation"."rules" -> "aggregate__flow_activation__FlowConditionActivation"."flow_activation__FlowRuleOutputs": "rules [1]" { class: composition }
