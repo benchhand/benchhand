@@ -12,6 +12,7 @@
 
 import "@typespec/json-schema";
 import "./job.tsp";
+import "../common/finding.tsp";
 import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;
@@ -21,6 +22,18 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.5.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.4.0 to 0.5.0 (owner's walkthrough: a failed build's failure was known at +508 s and reported at +1,445 s, because its findings appeared only in its final result; bead `bhn-8uino`). The payload of `jobs.status` is the new `JobStatusPayload`: the job's handle, every field of `JobHandle` as before, and the optional `provisional`, a `JobSoFar`. A build this server runs sets it while the job is queued or running: the findings each top-level stage found, each with its stage, as that stage ended, at most 50, with `left_out` counting the rest, the stages ended and the stages still to run, and `fails`, true once the build recorded a condition that fails it (a part that didn't build, a stage that stopped or an attach that refused); an error finding alone says only that errors were found so far. The findings are bounded before they are sent (at most 8,000 bytes, each message and action cut to 300 characters), and the payload's progress is the one the build reported with them. Nothing credits them and the job's final result is unchanged: it is the only outcome. Once the job ends the payload carries no `provisional`. The job's progress message and its log say the same as each stage ends. The change is additive, so the minor version goes up. Migration note: none. A consumer pinned to 0.2.2's closed `JobHandle` refuses a status payload that carries `provisional`.
+        """,
+    },
+    #{
+      version: "0.4.0",
+      note: """
+        `jobs/tools.schema.json` moves from 0.3.0 to 0.4.0 (owner's timing report, 2027-01-02; bead `bhn-b6npy`). `JobResult`, the payload of `jobs.result`, gains `timing`, a `JobTiming`: the seconds between the job's recorded lifecycle times, whole seconds as the journal writes them: creation to start (`created_to_started_s`) and start to the reap that finished it (`started_to_finished_s`), each absent when its times read backwards; the seconds its timed stages span (`stages_s`), the build's top-level stages as each ran in total, in the order a build runs them (`top_level`, each a `StageTotal`), its slowest stages of any level (`slowest`, at most 5, each a `TimedStage` as the payload's `stages` lists it) and `cache_reused`, which names what the build's cache supplied instead of doing it and which no build fills yet, so it is absent. A job whose kept result lists no stages has the lifecycle fields and empty lists; a stage row that fails `TimedStage`'s schema is left out. A build leaves out a stage that had nothing to do. No input changes, and `timing` is a new field of an output that a client reads by name. Migration note: none.
+        """,
+    },
     #{
       version: "0.3.0",
       note: """
@@ -118,7 +131,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("${ID_PREFIX}jobs/tools.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;
@@ -136,9 +149,9 @@ model JobStartInput {
   idempotency_key?: Jobs.Job.IdempotencyKey;
 }
 
-/** The arguments of jobs.status, whose payload is the job's handle */
+/** The arguments of jobs.status, whose payload is JobStatusPayload: the job's handle and, while a build runs, the findings of its ended stages, provisional */
 @extension("x-tool", jobsStatusTool)
-@extension("x-tool-payload", Jobs.Job.JobHandle)
+@extension("x-tool-payload", JobStatusPayload)
 model JobStatusInput {
   ...JobIdInput;
 
@@ -170,6 +183,47 @@ model JobResult {
   result: Record<unknown>;
 }
 
+/** The payload of jobs.status: every field of the job's handle and, while a build that this server runs is queued or running, provisional: what its ended stages found so far. A job that ended, or that another server runs, carries none */
+model JobStatusPayload {
+  ...Jobs.Job.JobHandle;
+  provisional?: JobSoFar;
+}
+
+/** A stage of a job, such as a build's parts or checks */
+@pattern("^[a-z][a-z0-9_]{0,31}$")
+@maxLength(32)
+scalar JobStageName extends string;
+
+/** What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them */
+model JobSoFar {
+  /** The stages that ended, in the order they ended */
+  @maxItems(32)
+  stages_done: JobStageName[];
+
+  /** The stages still to run, in the order they run */
+  @maxItems(32)
+  stages_left: JobStageName[];
+
+  /** Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one */
+  fails: boolean;
+
+  /** The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters */
+  @maxItems(50)
+  findings: JobStageFinding[];
+
+  /** How many more findings the stages found than findings holds */
+  @minValue(0)
+  left_out: integer;
+}
+
+/** One finding of a build stage, provisional */
+model JobStageFinding {
+  /** The stage that found it */
+  stage: JobStageName;
+
+  finding: Common.Finding.Finding;
+}
+
 // The two JobStartInput examples below are schema-only. A `jobs.start` of either, with its flag on, answers `error` with
 // `jobs.unknown_kind`, because the 0.3.0 server registers no kind (tests/test_contract_examples_tools.py runs it).
 @@example(JobIdInput, #{ job_id: "job-01" });
@@ -183,5 +237,58 @@ model JobResult {
 );
 @@example(JobStartInput, #{ kind: "collision/sweep", arguments: #{} });
 @@example(JobStatusInput, #{ job_id: "job-01" });
+
+// A real jobs.status reply of a lamp build whose LMP-0001 model raises, captured while the build was held in its
+// assemble stage (packages/benchhand/tests/api/test_server_build.py); the project folder is /var/tmp/lamp, and two
+// info findings of the parts stage are left out here.
+@@example(
+  JobStatusPayload,
+  #{
+    jobId: "01MBAFKJJC31W6675DEJ4CRG7Q",
+    kind: "model/build",
+    idempotencyKey: null,
+    inputsDigest: "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+    status: "running",
+    progress: #{
+      fraction: 0.3,
+      message: "assemble running; so far 1 error, 1 warning (provisional): the build will fail, still to run: checks, fea, export, drawings, finish, attach",
+    },
+    resultPath: null,
+    logPath: "/var/tmp/lamp/.benchhand/logs/jobs/01MBAFKJJC31W6675DEJ4CRG7Q.log",
+    exitCode: null,
+    error: null,
+    createdAt: "2027-01-02T05:57:49Z",
+    startedAt: "2027-01-02T05:57:49Z",
+    finishedAt: null,
+    provisional: #{
+      stages_done: #["parts", "process", "plates"],
+      stages_left: #["checks", "fea", "export", "drawings", "finish", "attach"],
+      fails: true,
+      findings: #[
+        #{
+          stage: "parts",
+          finding: #{
+            code: "fcstd.freecad_missing",
+            severity: "warning",
+            path: "freecad",
+            message: "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: a test machine without FreeCAD",
+            subject: "project",
+          },
+        },
+        #{
+          stage: "parts",
+          finding: #{
+            code: "kernel.model_failed",
+            severity: "error",
+            path: "kernel",
+            message: "LMP-0001: LMP-0001's model raised",
+            subject: "LMP-0001",
+          },
+        }
+      ],
+      left_out: 0,
+    },
+  }
+);
 @@example(JobResultInput, #{ job_id: "job-01" });
 @@example(JobCancelInput, #{ job_id: "job-01" });
