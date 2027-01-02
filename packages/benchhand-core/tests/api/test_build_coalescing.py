@@ -20,7 +20,7 @@ import pytest
 from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_core.jobs.errors import UnknownJob
 from benchhand_core.kernel import build_job
-from benchhand_core.tools import model_build
+from benchhand_core.tools import build_running
 
 from api.test_build_tools import MADE, WAIT_SECONDS, Server, lamp, locked, server
 
@@ -151,23 +151,24 @@ class _Journal:
 
 
 def _handle(job_id: str, status: str) -> Any:
-    """A stand-in for a job handle: its job id and status, all ``_Running`` reads of one."""
+    """A stand-in for a job handle: its job id and status, all ``Running`` reads of one."""
     return SimpleNamespace(job_id=job_id, status=JobStatus(status))
 
 
 def test_a_lookup_drops_every_ended_build_not_only_the_one_it_asks_for(tmp_path: Path) -> None:
     """PR #1805 review r1 (P2): a lookup of one build drops the entry of another build whose job ended, so the map
     holds only builds that may still run (at ed83b73ee an ended build stayed until a call for it came again)."""
-    running = model_build._Running()
-    ended = model_build._Builds(tmp_path, "a" * 40, None, None)
-    live = model_build._Builds(tmp_path, "b" * 40, None, None)
-    running.started(ended, _handle("job-ended", "running"))
-    running.started(live, _handle("job-live", "running"))
+    running = build_running.Running()
+    ended = build_running.Builds(tmp_path, "a" * 40, None, None)
+    live = build_running.Builds(tmp_path, "b" * 40, None, None)
+    work = (SimpleNamespace(supersede=lambda _job, _version: None), False)
+    running.started(ended, _handle("job-ended", "running"), "0.1.0", work)  # type: ignore[arg-type]
+    running.started(live, _handle("job-live", "running"), "0.1.0", work)  # type: ignore[arg-type]
     journal = _Journal(
         {"job-ended": _handle("job-ended", "succeeded"), "job-live": _handle("job-live", "running")}
     )
 
-    found = running.running(model_build._Builds(tmp_path, "c" * 40, None, None), journal)  # type: ignore[arg-type]
+    found = running.running(build_running.Builds(tmp_path, "c" * 40, None, None), journal)  # type: ignore[arg-type]
 
     assert (found, running.running(live, journal)) == (None, journal.handles["job-live"])  # type: ignore[arg-type]
     assert running.running(ended, _Journal({"job-ended": _handle("job-ended", "running")})) is None  # type: ignore[arg-type]

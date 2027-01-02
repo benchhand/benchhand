@@ -14,7 +14,7 @@ The lead does this stage itself and dispatches the rework units. A rework unit i
 
 1. Read the findings of both reviewers with `record.read`. Group them by the part, the interface or the case they concern, and by the stage the fix belongs to.
 2. Decide what each finding needs. A finding that names a defect gets a fix. A finding that names an unknown gets the missing evidence, or, at the release, the user's waiver with a reason. Never treat a finding as closed because the work moved on.
-3. List what each change affects: the parts, the dependents, the cases and the checks that are now stale. Unaffected parts keep their evidence. Recheck from the earliest stage that a change affects.
+3. List what each change affects: the parts, the dependents, the cases and the checks that are now stale. Unaffected parts keep their evidence. Recheck from the earliest stage that a change affects. To iterate, stay in this stage: edit, save a new version and build it. That build supersedes the older version's running build, and the stage's conditions read the new version. When the user wants a running build stopped now, call `jobs.cancel` with its `job_id` before you edit. Call `flow.loop_back` only when an earlier stage's work changes.
 4. Dispatch a rework unit for each affected part or case, with a self-contained brief that names the finding, the part numbers and the absolute paths of the inputs. A returned delivery is an unverified proposal: the unit built nothing, and a build of the version its brief named doesn't hold its edits. Apply the proposals you accept to the shared record yourself, and record why you declined a proposal. A fix is accepted only on the build of the version you save from it (step 5).
 5. Save a fixed version with `version.save`, which runs its save checks, and build that version with `model.build`, which runs its build checks, the finite-element cases among them. Check that the build's `version` is the one `version.save` returned, and read `attach.outcome` in its `jobs.result`: only `attached` means this build is now the version's build, and `kept` means this attempt and its checks are discarded. Read the checks of the version's build with `release.prepare`, as its note says. While a finding has no disposition the user accepted, `release.prepare` still returns the view, with the warning `release.findings_open` that names each such finding: it shows what `release.approve` will refuse, and its checks are the evidence you need here. A fix in an earlier stage reopens that stage and every stage built on it: rebuild them on the fixed version before you go on.
 6. Record a disposition for each finding as a decision with `record.write_decision`. Its body names the finding, the reviewer and the part, the status and the reason, `affects` names the parts and requirements, and `dispositions` holds each finding's id with its `disposition`. A disposition is one of these:
@@ -40,6 +40,7 @@ Report the findings by disposition, the changes you made with the version that h
 - `record.edit`
 - `version.save`
 - `model.build`
+- `jobs.cancel`
 - `jobs.status`
 - `jobs.result`
 - `release.prepare`

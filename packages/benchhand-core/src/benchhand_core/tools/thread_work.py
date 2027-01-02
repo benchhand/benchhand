@@ -144,6 +144,13 @@ class ThreadWork:
             self._settled = True
             return True
 
+    @property
+    def cancel_accepted(self) -> bool:
+        """Whether the service accepted a cancel before the work settled: ``cancel`` alone is also set by a
+        ``terminate`` of work past its commit point."""
+        with self._gate:
+            return self._accepted
+
     def accept_cancel(self) -> bool:
         """Accept a cancel unless the work settled or ended (``JobWork.accept_cancel``); an accepted one sets
         ``cancel``."""

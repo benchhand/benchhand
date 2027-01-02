@@ -11,6 +11,7 @@ export type ServeEvent =
   | BuildFinishedEvent
   | BuildAttachedEvent
   | BuildFailedEvent
+  | BuildCancelledEvent
   | ReleaseComposedEvent
   | FlowStageChangedEvent
   | ResyncEvent
@@ -95,6 +96,17 @@ export interface BuildFailedEvent {
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason: string;
+}
+/**
+ * A build's job was cancelled, by jobs.cancel or a build of a newer version that superseded it; it never counts as the version's build
+ */
+export interface BuildCancelledEvent {
+  type: "build.cancelled";
+  job: string;
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
 }
 /**
  * A release of a version was composed: its release tag exists

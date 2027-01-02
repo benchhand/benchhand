@@ -22,7 +22,7 @@ The lead orchestrates, and only the lead builds versions. One `cad-part-designer
 8. Start the light review on the same version. Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel. The version counts as checked only after both reviews have returned. Keep each verdict and its findings as the reviewer reported them. Do not edit or merge them.
 9. While the reviews run, prepare the summary for the user: the renders, the check results with their reasons, the review verdicts, the decisions, the open findings and a short summary.
 
-A change to a part, a material or an interface makes the earlier checks stale. Save and build a new version, so its checks run again, from the earliest stage that the change affects.
+A change to a part, a material or an interface makes the earlier checks stale. Save and build a new version, so its checks run again, from the earliest stage that the change affects. To iterate, stay in this stage: the new version's build supersedes the older one's.
 
 The light review checks the rules that a check can miss at this stage: every torque path and every axial retainer, the anchorage of covers and mounts, and each made part's walls against its process minimum. It is not the final critique.
 

@@ -88,6 +88,10 @@ Use it to follow a job that a tool started, with the job id of its handle, until
 
 Use it to read the rest of a result that a tool returned in part, with the handle that result gave. It only reads.
 
+## jobs.cancel
+
+Use it to stop a job the user no longer wants, such as a running build: pass the `job_id`. A cancelled build never counts as the version's build. A `model.build` of a newer version cancels an older version's running build by itself; pass `supersede: false` to keep the older one running for a comparison.
+
 ## jobs.result
 
 Use it to read the kept result of a job that has ended, with the job id of its handle. A job that is still queued or running, or was interrupted, has no result yet, and the call refuses it. A build that gives no result produced none. It only reads.

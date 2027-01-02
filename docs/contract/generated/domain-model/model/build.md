@@ -24,6 +24,7 @@ Relationships in diagram 2:
 | BuildPayload | composition via `parts` | BuildPartRow | 1..5000 |
 | BuildPayload | composition via `attach` | BuildAttach | 0..1 |
 | BuildPayload | composition via `stages` | BuildStage | 0..10000 |
+| BuildPayload | composition via `superseded_by` | BuildSupersededBy | 0..1 |
 
 ## Types
 
@@ -37,6 +38,7 @@ In diagram 1.
 | `parts` | `pn[1..5000]` | no | The parts to build, at least one and at most 5,000, each once; absent builds every part of the record |
 | `kernel` | `KernelName = cadquery\|build123d` | no | The kernel every part's model.py must declare; absent takes each part's own (FR-008) |
 | `idempotency_key` | `IdempotencyKey` | no | The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064) |
+| `supersede` | `boolean` | no | Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison |
 
 ### `BuildPayload`
 
@@ -53,6 +55,7 @@ The result of a build, the parent job's finalised payload, whether the call wait
 | `assembly` | `BuildAssemblyState = built\|reused\|not_run` | yes | The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it |
 | `attach` | `BuildAttach` | no | Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped |
 | `stages` | `BuildStage[0..10000]` | no | Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line |
+| `superseded_by` | `BuildSupersededBy` | no | The build of a newer version that cancelled this one (bead bhn-fv377); present only on a build whose cancel was accepted |
 
 ### `BuildPartRow`
 
@@ -103,6 +106,17 @@ One timed stage of a build: its name, what it ran on, when it started after the 
 | `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep |
 | `offset_s` | `number` | yes | Seconds from the build's start to the stage's |
 | `seconds` | `number` | yes | How long the stage took, in seconds |
+
+### `BuildSupersededBy`
+
+In diagram 2.
+
+The build that superseded a cancelled one: its job and the newer version it builds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `job_id` | `JobId` | yes |  |
+| `version` | `ManifestSemver` | yes |  |
 
 ## Enums
 

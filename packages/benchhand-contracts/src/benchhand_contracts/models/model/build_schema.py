@@ -99,6 +99,31 @@ class BuildInput(ContractModel):
     """
     The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
     """
+    supersede: bool | None = None
+    """
+    Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison
+    """
+
+
+class BuildSupersededBy(ContractModel):
+    """
+    The build that superseded a cancelled one: its job and the newer version it builds
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    """
 
 
 class BuildStage(ContractModel):
@@ -231,4 +256,8 @@ class BuildPayload(ContractModel):
     stages: Annotated[list[BuildStage] | None, Field(max_length=10000)] = None
     """
     Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line
+    """
+    superseded_by: BuildSupersededBy | None = None
+    """
+    The build of a newer version that cancelled this one (bead bhn-fv377); present only on a build whose cancel was accepted
     """

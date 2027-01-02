@@ -27,6 +27,8 @@ an older attempt never stands in:
 - a newest attempt another host ran, as a synced project or a changed host name shows one, which ``jobs.result``
   can't check either (spec 004 FR-016);
 - a kept result that is gone, can't be read or names another commit, and evidence that doesn't hold;
+- a newest attempt that built some parts of the version, not all: its kept result has no ``attach``, which only a
+  build of every part has, so one part's checks never pass a condition over the whole version (bead bhn-fv377);
 - a committed row that is no longer the one selected once its evidence held, as another service's start of the
   version admitted meanwhile leaves."""
 
@@ -65,6 +67,7 @@ _NOT_SUCCEEDED = "its newest model.build {job_id} is {status}"
 _UNKEPT = "its newest model.build {job_id} has no kept result to read ({why})"
 _ELSEWHERE_HOST = "its newest model.build {job_id} ran on another host, so it can't be checked from here"
 _OTHER_COMMIT = "its newest model.build {job_id} built another commit"
+_SOME_PARTS = "its newest model.build {job_id} built some of its parts, not the whole version"
 _RESELECTED = "its model.build {job_id} is no longer its newest, as read once its evidence held"
 _CHECK_FIELDS = ("check", "subject", "status", "reason", "message")
 
@@ -109,6 +112,8 @@ def _newest(service: JobService, folder: Path, version: str, commit: str) -> lis
     payload = kept.get("payload")
     if not isinstance(payload, Mapping) or payload.get("version_commit") != commit:
         return _OTHER_COMMIT.format(job_id=newest.job_id)
+    if not isinstance(payload.get("attach"), Mapping):  # only a build of every part is attached (model.build)
+        return _SOME_PARTS.format(job_id=newest.job_id)
     found = credited_checks(folder, newest.job_id, kept)
     if isinstance(found, Finding):
         return found.message

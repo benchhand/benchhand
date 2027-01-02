@@ -5,7 +5,7 @@
   "description": "Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches",
   "x-route": "GET /api/events (text/event-stream)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "oneOf": [
     {
       "$ref": "#/$defs/VersionSavedEvent"
@@ -24,6 +24,9 @@
     },
     {
       "$ref": "#/$defs/BuildFailedEvent"
+    },
+    {
+      "$ref": "#/$defs/BuildCancelledEvent"
     },
     {
       "$ref": "#/$defs/ReleaseComposedEvent"
@@ -64,6 +67,11 @@
       "type": "build.attached",
       "version": "0.2.0",
       "build_commit": "5555555555555555555555555555555555555555"
+    },
+    {
+      "type": "build.cancelled",
+      "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+      "version": "0.9.0"
     },
     {
       "type": "build.failed",
@@ -220,6 +228,27 @@
         },
         "reason": {
           "$ref": "../common/finding.schema.json#/$defs/FindingCode"
+        }
+      }
+    },
+    "BuildCancelledEvent": {
+      "description": "A build's job was cancelled, by jobs.cancel or a build of a newer version that superseded it; it never counts as the version's build",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "job",
+        "version"
+      ],
+      "properties": {
+        "type": {
+          "const": "build.cancelled"
+        },
+        "job": {
+          "$ref": "../jobs/job.schema.json#/$defs/JobId"
+        },
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
         }
       }
     },

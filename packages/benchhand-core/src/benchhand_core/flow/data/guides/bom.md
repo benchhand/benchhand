@@ -19,7 +19,7 @@ The lead does this stage itself. Nobody writes a bill of materials: it is derive
 5. Save the version with `version.save` and build it with `model.build`, then read `attach.outcome` in its `jobs.result`: only `attached` means this build is now the version's build, and `kept` means the version had a whole build already, so this attempt and its checks are discarded. Read the checks of the version's build with `release.prepare`, and open `report/bom.csv` of the build for the rendered rows. Fix every mismatch they name, and save again.
 6. Call `flow.advance` to move to the analysis, with `to` set to `analysis`.
 
-A change to a part, a quantity or a source makes the rows that depend on it stale. Save and build a new version, so the rows are derived again.
+A change to a part, a quantity or a source makes the rows that depend on it stale. Save and build a new version, so the rows are derived again. To iterate, stay in this stage: edit, save a new version and build it. That build supersedes the older version's running build, and the stage's conditions read the new version. When the user wants a running build stopped now, call `jobs.cancel` with its `job_id` before you edit. Call `flow.loop_back` only when an earlier stage's work changes.
 
 Cite the evidence of the check, never a summary: a clerk's summary is no substitute for the check result.
 
@@ -36,6 +36,7 @@ Report the rows that stay open with the reason, the result of each check you rea
 - `record.edit`
 - `version.save`
 - `model.build`
+- `jobs.cancel`
 - `jobs.status`
 - `jobs.result`
 - `release.prepare`

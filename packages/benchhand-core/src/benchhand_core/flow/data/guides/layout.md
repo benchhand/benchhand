@@ -20,7 +20,7 @@ The lead does this stage itself, as one unit, and asks no analyst or designer fo
 6. Once you have read the save, call `flow.guide` to see what each condition of the move out of this stage says, and tell the user what is still missing. The conditions only warn, and nothing is approved.
 7. Build the same version with `model.build`. Follow its job with `jobs.status` until it ends, then read `attach.outcome` in its `jobs.result`: only `attached` means this build is now the version's build, `kept` means the version had a whole build already and this attempt is discarded with its checks, and `failed` means this attempt attached nothing. Read the checks of the version's build with `release.prepare`. While the build runs, prepare the summary for the user: the layout with its interfaces and joints, the check results with their reasons, the open findings and the assumptions.
 
-A change to the layout makes the earlier checks stale. Save and build a new version, so its checks run again.
+A change to the layout makes the earlier checks stale. Save and build a new version, so its checks run again. To iterate, stay in this stage: edit, save a new version and build it. That build supersedes the older version's running build, and the stage's conditions read the new version. When the user wants a running build stopped now, call `jobs.cancel` with its `job_id` before you edit. Call `flow.loop_back` only when an earlier stage's work changes.
 
 ```toml https://benchhand.dev/contracts/project/assembly.schema.json
 ```
@@ -39,6 +39,7 @@ Report the version, the interfaces and the joints with their limits, the assumpt
 - `record.edit`
 - `version.save`
 - `model.build`
+- `jobs.cancel`
 - `jobs.status`
 - `jobs.result`
 - `release.prepare`

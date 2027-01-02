@@ -164,6 +164,7 @@ describe("eventBody", () => {
       { type: "build.finished", job: "j", version: "0.7.0" },
       { type: "build.attached", version: "0.7.0", build_commit: "b".repeat(40) },
       { type: "build.failed", job: "j", version: "0.7.0", reason: "build.stopped" },
+      { type: "build.cancelled", job: "j", version: "0.7.0" },
       { type: "release.composed", version: "0.7.0", tag: "release/v0.7.0" },
       { type: "flow.stage_changed", from: null, to: "develop" },
       { type: "resync" },

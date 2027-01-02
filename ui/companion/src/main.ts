@@ -115,6 +115,12 @@ async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
       showBuilding();
       announce(l.failed(e.version, e.reason));
       break;
+    case "build.cancelled":
+      // A cancelled job, stopped by jobs.cancel or superseded by a newer version's build, is over: it never attaches.
+      building.delete(e.job);
+      showBuilding();
+      announce(l.cancelled(e.version));
+      break;
     case "build.attached":
       await attached(rec, e.version);
       break;

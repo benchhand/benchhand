@@ -22,6 +22,7 @@ const TYPES: readonly ServeEvent["type"][] = [
   "build.finished",
   "build.attached",
   "build.failed",
+  "build.cancelled",
   "release.composed",
   "flow.stage_changed",
   "resync",
