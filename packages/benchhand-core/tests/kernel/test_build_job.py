@@ -58,7 +58,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifact
 from benchhand_core.record.finding import error
 from benchhand_core.report import ReportRefusedError
 from benchhand_core.viewer import render_viewer, scene_joints, scene_marks
-from project.save_support import World, saved, world
+from project.save_support import World, saved, saving_failed_checks, world
 from viewer.glb_support import TAMPERED, scene_glb
 
 CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
@@ -1225,7 +1225,8 @@ def test_an_assembly_that_places_no_part_fails_the_build_with_a_named_finding(tm
     (project.folder / "assembly.toml").write_text(
         '[subassembly.base_sub]\ntitle = "a unit with no part yet"\n'
     )
-    version = saved(project.save("the lamp, its assembly empty")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("the lamp, its assembly empty")).version
     kernel = FakeKernel()
 
     done = _built(project, version, kernel)
@@ -1530,7 +1531,8 @@ def test_a_version_with_no_assembly_builds_with_its_documents_skipped_for_that_r
     still gets its receipt."""
     project = world(tmp_path, lamp=True)
     (project.folder / "assembly.toml").unlink()
-    version = saved(project.save("the lamp, no assembly yet")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("the lamp, no assembly yet")).version
 
     done = _built(project, version)
 
@@ -1552,7 +1554,8 @@ def test_an_assembly_that_places_a_part_the_record_has_no_file_of_fails_the_buil
     project = world(tmp_path, lamp=True)
     assembly = project.folder / "assembly.toml"
     assembly.write_text(assembly.read_text() + '\n[occurrence.ghost]\npn = "LMP-0099"\n')
-    version = saved(project.save("the lamp, a part the record lacks")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("the lamp, a part the record lacks")).version
     kernel = FakeKernel()
 
     done = _built(project, version, kernel)
@@ -1618,7 +1621,8 @@ def test_a_part_folder_renamed_away_after_staging_stops_the_build_before_any_par
     for the other parts with LMP-0004 and its checks dropped."""
     project = world(tmp_path, lamp=True)
     (project.folder / "assembly.toml").unlink()
-    version = saved(project.save("the lamp, no assembly yet")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("the lamp, no assembly yet")).version
     _after_open_job(
         monkeypatch,
         lambda folder: os.rename(folder / "source/parts/LMP-0004", folder / "source/LMP-0004-moved"),

@@ -525,6 +525,10 @@ def test_a_manifest_edited_between_the_stages_of_a_part_only_build_refuses_the_l
     part.write_text(
         part.read_text().replace('model = "model.py"', 'model = "model.py"\nkernel = "build123d"', 1)
     )
+    model = project.folder / "parts/LMP-0003/model.py"
+    model.write_text(
+        model.read_text().replace("import cadquery as cq", "import build123d as cq")
+    )  # a model of its kernel (bead bhn-l7ke0)
     version = saved(project.save("the lamp on two kernels")).version
     locks = _entry_locks(tmp_path / "wheels")
     builder = EnvironmentBuilder(uv, tmp_path / "cache")

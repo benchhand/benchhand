@@ -9,8 +9,8 @@ and the suggestion it gives. The capture adds a made clip, LMP-0011, that no int
 lib file, a kit line and a decision, so each row has a subject of its own. A parameter of a part an interface names
 gives ``semver.interface_part_touched``. Equal source and snapshots give ``save.no_change``, and a snapshot-only
 difference a patch with ``machine.changed``. An override below ``previous`` is ``save.version_order``. The
-capability row reads a build receipt, which nothing attaches before M4.3, so each suggestion carries a
-``semver.capability_not_assessed`` note in its place.
+capability row reads a build receipt, which the suggester doesn't read, so it applies no capability row, and says
+nothing of it on every save (bead bhn-cx23l).
 
 A regroup is judged by what it moves, without matching one side's instances to the other's: a ``parent`` change is
 a patch when every occurrence's world poses and roles and every interface end's poses stay as they were, a minor
@@ -1009,12 +1009,11 @@ def test_a_previous_version_past_the_bound_is_refused_not_raised() -> None:
     assert (result.code, len(result.message) < 200) == ("save.previous_damaged", True)
 
 
-def test_a_suggestion_notes_that_no_build_capability_was_assessed() -> None:
+def test_a_suggestion_carries_no_note_that_asks_for_nothing() -> None:
+    """Bead bhn-cx23l: every save carried ``semver.capability_not_assessed``, which no action clears."""
     suggestion = _suggest(replace("parts/LMP-0011/part.toml", "width = 6.0", "width = 6.5"))
 
-    assert [(note.code, note.severity.value, note.subject) for note in suggestion.notes] == [
-        ("semver.capability_not_assessed", "info", "1.2.3")
-    ]
+    assert suggestion.notes == ()
 
 
 # Review round 2: when the suggester can't tell, it asks, and never suggests the smaller bump.

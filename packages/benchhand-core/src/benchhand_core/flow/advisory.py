@@ -92,6 +92,7 @@ __all__ = [
     "Condition",
     "FlowFacts",
     "conditions",
+    "current_stage",
     "read_facts",
     "stage_ids",
     "transition_to",
@@ -212,6 +213,16 @@ def _cel() -> HostFlowCel:
 def stage_ids(flow: FlowFile) -> list[str]:
     """The flow's stage ids, in flow order."""
     return [stage.id for stage in flow.stages or ()]
+
+
+def current_stage(folder: Path, stage: str | None) -> str | None:
+    """The stage of the project in ``folder`` whose ``[flow] stage`` is ``stage``: that one, or when it holds none
+    the first stage of its flow; None when neither is there, as for a flow.toml that doesn't load."""
+    if stage is not None:
+        return stage
+    loaded = _flow(folder)
+    stages = stage_ids(loaded.flow) if isinstance(loaded, LoadedFlow) else []
+    return stages[0] if stages else None
 
 
 def transition_to(flow: FlowFile, source: str, to: str) -> int | None:

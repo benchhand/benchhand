@@ -775,7 +775,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "clear"): RECOVERED,
     ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
     ("prime",): JsonResult("ok", (), ("overview", "stage", "topics")),
-    ("versions",): JsonResult("ok", (), ("previous", "versions")),
+    ("versions",): JsonResult("ok", (), ("previous", "total", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),
     ("machine", "show"): JsonResult("refused", ("machine.missing",), ()),

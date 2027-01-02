@@ -11,9 +11,12 @@ Each body is the MCP surface of a core, and adds no rule of its own:
   library of the run's environment and home. A version saved, or found again by its ``op_id``, is ``ok`` with the
   save's findings and ``published: true``; a refusal, and a save whose version exists and whose settlement waits for
   the next open or mutator, is an error with the core's findings, as the core gave them, and the core's
-  ``published``: false when no tag was made, true when it was.
+  ``published``: false when no tag was made, true when it was. A save whose own save check failed is refused with
+  ``save.checks_failed``, each error finding of the failed checks and a ``version.save`` next action, and makes no
+  tag (bead bhn-v9chz).
 - ``version.list`` lists the project's saved versions (:func:`~benchhand_core.project.versions.saved_versions`),
-  each with the facts of its manifest, in semver order, and the mainline version the next save follows. A tag that
+  each with the facts of its manifest kept small, in semver order, in pages
+  (:mod:`~benchhand_core.tools.version_list_page`), and the mainline version the next save follows. A tag that
   names the project and isn't a version a save of it wrote is left out, with ``version.tag_damaged``. Past
   :data:`LISTED_CAP` versions the newest are listed, with ``version.list_capped``.
 - ``version.diff`` gives :func:`~benchhand_core.project.version_diff.diff_versions`. A side named ``@working`` is
@@ -38,7 +41,7 @@ from typing import Any
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.store.manifest_schema import ManifestAuthor
 from benchhand_contracts.models.version.diff_schema import VersionDiffInput
 from benchhand_contracts.models.version.list_schema import VersionListInput
@@ -46,14 +49,16 @@ from benchhand_contracts.models.version.restore_schema import VersionRestoreInpu
 from benchhand_contracts.models.version.save_schema import VersionSaveInput
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.flow.advisory import current_stage
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.machines.library import Library, read_library
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.project.named_save import Saved, SaveRequest, save_version
+from benchhand_core.project.named_save import CHECKS_FAILED, Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, handle_site, inspect_project, recheck_site
 from benchhand_core.project.plan import ABORT, interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
+from benchhand_core.project.stage_record import edited_stage
 from benchhand_core.project.version_diff import (
     WORKING,
     VersionsDiff,
@@ -68,6 +73,7 @@ from benchhand_core.project.versions import (
 )
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
+from benchhand_core.tools.version_list_page import list_page
 
 __all__ = [
     "version_diff_body",
@@ -82,13 +88,26 @@ ABORTED = "restore.aborted"
 RECORD_INVALID = "write.record_invalid"
 _NO_PROJECT = "the call names no project, so it has no versions to read or write"
 _PROJECT = "."
+_SAVE_AGAIN = EnvelopeNextAction(
+    tool="version.save",
+    reason="the save checks failed, so no version was made: fix what the error findings name, then save again",
+    needs_user=False,
+)
 
 type Directory = Callable[[], Path | None]
 """Where the machine library is, asked once per call."""
 
 
-def _error(findings: Sequence[Finding], payload: dict[str, Any] | None = None) -> Envelope:
-    return build(ResultParts(status=EnvelopeStatus.error, payload=payload, findings=list(findings)))
+def _error(
+    findings: Sequence[Finding],
+    payload: dict[str, Any] | None = None,
+    next_actions: Sequence[EnvelopeNextAction] = (),
+) -> Envelope:
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.error, payload=payload, findings=list(findings), next_actions=next_actions
+        )
+    )
 
 
 def _ok(payload: dict[str, Any], findings: Sequence[Finding] = ()) -> Envelope:
@@ -145,8 +164,11 @@ def version_save_body(directory: Directory) -> ToolBody:
         except StorageBusyError as busy:
             return _error([busy.finding()])
         if isinstance(result, Saved):
-            return _ok(_save_payload(result), result.findings)
-        return _error([result.finding, *result.findings], {"published": result.published})
+            stage = current_stage(opened.folder, opened.stage)
+            edited = None if stage is None else edited_stage(opened.folder, stage)
+            return _ok(_save_payload(result), [*result.findings, *([] if edited is None else [edited])])
+        actions = [_SAVE_AGAIN] if result.finding.code == CHECKS_FAILED else []
+        return _error([result.finding, *result.findings], {"published": result.published}, actions)
 
     return body
 
@@ -189,8 +211,7 @@ def version_list_body() -> ToolBody:
         site = _site(call)
         if not isinstance(site, PlanSite):
             return site
-        listed = list_versions(site.store.repo, site.project_id, site.project_path)
-        return _ok({"versions": listed.versions, "previous": listed.previous}, listed.findings)
+        return list_page(call, call.input, list_versions(site.store.repo, site.project_id, site.project_path))
 
     return body
 

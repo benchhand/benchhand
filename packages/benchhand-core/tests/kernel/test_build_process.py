@@ -488,6 +488,10 @@ def test_a_print_readback_the_kernel_found_wrong_or_couldn_t_read_is_never_a_pas
     assert roles & listed == roles - withheld
     codes = [each.code for each in done.findings if each.subject == "LMP-0004"]
     assert codes == (["kernel.export_mesh_failed"] if withheld else [])
+    unread = [each for each in done.findings if each.code == "build.readback_unavailable"]  # bead bhn-pc07o
+    assert [("LMP-0004" in each.message) for each in unread] == (
+        [True] if found[1] == "readback.oracle_missing" else []
+    )
 
 
 def test_each_print_file_is_the_kernel_s_export_in_the_part_s_orientation_and_the_receipt_lists_it(

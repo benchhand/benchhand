@@ -139,7 +139,9 @@ def test_the_part_designer_is_served_a_part_that_saves_with_no_error(server: Ser
     assert set(fences) >= {"toml", "python"}
     part = server.folder / "parts" / "LMP-0099"
     part.mkdir()
-    (part / "part.toml").write_text(fences["toml"], encoding="utf-8")
+    # The example's model imports the default kernel and the guide tells the designer to name the kernel a part
+    # builds on; the lamp builds on another, so the part names the default as its own `kernel`.
+    (part / "part.toml").write_text(f'kernel = "{DEFAULT_KERNEL.value}"\n{fences["toml"]}', encoding="utf-8")
     (part / "model.py").write_text(fences["python"], encoding="utf-8")
     answer = server.call("version.save", {"op_id": new_ulid(), "message": "the guide's example part"})
     assert answer["status"] == "ok", answer

@@ -10,6 +10,7 @@ import "./build-failed.tsp";
 import "./checks.tsp";
 import "./entities.tsp";
 import "./features.tsp";
+import "./flow-stage.tsp";
 import "./gc.tsp";
 import "./intent.tsp";
 import "./job-owner.tsp";

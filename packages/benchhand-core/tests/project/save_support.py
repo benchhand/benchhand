@@ -13,11 +13,14 @@ import signal
 import stat
 import subprocess
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
 
 import pygit2
+from benchhand_core.project import named_save
 from benchhand_core.project.named_save import Saved, SaveRequest, SaveStopped, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
@@ -49,6 +52,15 @@ BRACKET = {
     "parts/P-0001/model.py": "# the bracket's model\n",
 }
 """A one-part project, small enough that a save writes few objects."""
+
+
+@contextmanager
+def saving_failed_checks() -> Iterator[None]:
+    """Saves as benchhand made them before bead bhn-v9chz: a failed save check is recorded in the version, which is
+    made. A project keeps the versions an older benchhand saved so, and every reader of a version must still take
+    them."""
+    with mock.patch.object(named_save, "_checks_failed", return_value=None):
+        yield
 
 
 @dataclass(frozen=True)

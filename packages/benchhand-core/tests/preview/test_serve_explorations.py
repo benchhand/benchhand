@@ -28,7 +28,7 @@ from benchhand_contracts import violations
 from benchhand_core.preview import api_explorations
 from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from benchhand_core.project.decisions import decision_digest
-from project.save_support import World, saved, world
+from project.save_support import World, saved, saving_failed_checks, world
 from project.test_explorations import (
     DECISION,
     DECISION_BODY,
@@ -106,6 +106,13 @@ class Lamp:
         return document
 
 
+def _save(project: World, message: str, version: str) -> str:
+    """The version ``project`` saved, as an older benchhand saved it: the first round merges a concept into one of the
+    second round, which a save before that round holds fails ``references`` over."""
+    with saving_failed_checks():
+        return saved(project.save(message, version=version)).version
+
+
 @pytest.fixture(scope="module")
 def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
     project = world(tmp_path_factory.mktemp("explorations"), lamp=True)
@@ -116,14 +123,14 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
         (DECISION, UNAPPROVED),
     ):
         _write(project.folder, relative, data)
-    assert saved(project.save("the first round", version="0.1.0")).version == "0.1.0"
+    assert _save(project, "the first round", "0.1.0") == "0.1.0"
     _write(project.folder, DECISION, _decision_text())
     _write(project.folder, ROUND_2, ROUND_2_TEXT)
-    assert saved(project.save("the approved round", version="0.2.0")).version == "0.2.0"
+    assert _save(project, "the approved round", "0.2.0") == "0.2.0"
     decision = project.folder / DECISION
     decision.write_text(decision.read_text() + "A hand edit after the approval.\n")
     _write(project.folder, COPIED, COPIED_TEXT)
-    assert saved(project.save("a hand edit", version="0.3.0")).version == "0.3.0"
+    assert _save(project, "a hand edit", "0.3.0") == "0.3.0"
     _write(project.folder, DECISION, REJECTED)
     (project.folder / LINKED).symlink_to("shaft-root.png")
     _write(
@@ -131,10 +138,10 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Lamp]:
         ROUND_1,
         ROUND_1_TEXT.replace('id = "collar"\n', 'id = "collar"\nsketch = "sketches/collar.png"\n'),
     )
-    assert saved(project.save("the rejection", version="0.4.0")).version == "0.4.0"
+    assert _save(project, "the rejection", "0.4.0") == "0.4.0"
     _write(project.folder, MOVED, MOVED_TEXT)
     _write(project.folder, ROUND_2, ROUND_2_TEXT.replace('decision = "DR-001"', 'decision = "DR-003"'))
-    assert saved(project.save("a decision under another's name", version="0.5.0")).version == "0.5.0"
+    assert _save(project, "a decision under another's name", "0.5.0") == "0.5.0"
     host = start(project.folder)
     assert isinstance(host, PreviewHost), host
     thread = threading.Thread(target=host.serve, daemon=True)
@@ -335,11 +342,11 @@ def renamed(tmp_path: Any) -> Iterator[Lamp]:
     project = world(tmp_path, lamp=True)
     for relative, data in ((EXPLORATION, EXPLORATION_TEXT), (ROUND_1, ROUND_1_TEXT), (SKETCH, PNG)):
         _write(project.folder, relative, data)
-    assert saved(project.save("the first round", version="0.1.0")).version == "0.1.0"
+    assert _save(project, "the first round", "0.1.0") == "0.1.0"
     shutil.move(project.folder / FOLDER, project.folder / "explorations" / "EX-001-mount-anchor")
-    assert saved(project.save("the slug renamed", version="0.2.0")).version == "0.2.0"
+    assert _save(project, "the slug renamed", "0.2.0") == "0.2.0"
     _write(project.folder, ROUND_2.replace(FOLDER, "explorations/EX-001-mount-anchor"), ROUND_2_TEXT)
-    assert saved(project.save("a second round", version="0.3.0")).version == "0.3.0"
+    assert _save(project, "a second round", "0.3.0") == "0.3.0"
     host = start(project.folder)
     assert isinstance(host, PreviewHost), host
     thread = threading.Thread(target=host.serve, daemon=True)
@@ -370,7 +377,7 @@ def test_a_round_written_after_the_save_shows_only_once_a_new_version_holds_it(t
     project = world(tmp_path, lamp=True)
     for relative, data in ((EXPLORATION, EXPLORATION_TEXT), (ROUND_1, ROUND_1_TEXT), (SKETCH, PNG)):
         _write(project.folder, relative, data)
-    assert saved(project.save("the first round", version="0.1.0")).version == "0.1.0"
+    assert _save(project, "the first round", "0.1.0") == "0.1.0"
     host = start(project.folder)
     assert isinstance(host, PreviewHost), host
     thread = threading.Thread(target=host.serve, daemon=True)
@@ -381,7 +388,7 @@ def test_a_round_written_after_the_save_shows_only_once_a_new_version_holds_it(t
         unsaved = served.ok("/api/explorations", "explorations")
         assert (unsaved["version"], [each["rounds"] for each in unsaved["explorations"]]) == ("0.1.0", [1])
 
-        assert saved(project.save("the second round", version="0.2.0")).version == "0.2.0"
+        assert _save(project, "the second round", "0.2.0") == "0.2.0"
         newest = served.ok("/api/explorations", "explorations")
         before = served.ok("/api/explorations?version=0.1.0", "explorations")
         assert (newest["version"], [each["rounds"] for each in newest["explorations"]]) == ("0.2.0", [2])

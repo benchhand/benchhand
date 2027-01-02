@@ -911,7 +911,11 @@ def check_m2(run: M2Run, project: Path) -> None:
     for step, envelope in run.replies.items():
         if step.startswith("machine.new.guided."):
             assert (envelope["status"], envelope["payload"]["written"]) == ("refused", False), envelope
-            assert set(run.codes(step)) == {"machine.field_missing"}
+            errors = {each["code"] for each in envelope["findings"] if each["severity"] == "error"}
+            assert errors == {"machine.field_missing"}, envelope["findings"]
+            warned = {each["code"] for each in envelope["findings"] if each["severity"] == "warning"}
+            # a recommended field left out only warns
+            assert warned <= {"machine.field_unset"}, envelope["findings"]
         elif step.startswith("machine.new."):
             assert run.payload(step)["written"] is True
     assert run.payload("machine.edit")["changed"] == [MACHINE_FIELD]

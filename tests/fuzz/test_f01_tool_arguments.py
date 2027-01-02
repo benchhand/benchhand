@@ -468,7 +468,7 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     # The session's machine library is an empty folder of its own: it gives machine.new a place and holds no h2d.
     "machine.edit": ("error", ["machine.not_found"]),
     "machine.list": ("ok", ["machine.not_found"]),
-    "machine.new": ("ok", []),
+    "machine.new": ("ok", ["machine.field_unset", "machine.field_unset"]),
     "machine.show": ("refused", ["machine.not_found"]),
     # The first example's version isn't saved in the copy: model.build starts the job that fails it, and each kernel
     # tool refuses the version, model.section on the evidence its job would hold (build.evidence_missing).

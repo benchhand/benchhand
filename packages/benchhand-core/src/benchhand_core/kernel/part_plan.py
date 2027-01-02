@@ -71,6 +71,8 @@ from benchhand_core.config import in_force
 from benchhand_core.kernel.limits import ENTRIES
 from benchhand_core.kernel.source_budget import SourceBudget, SourceSizes, frame_refusal
 from benchhand_core.project.load import Loaded, load_part, part_file
+from benchhand_core.project.model_kernel import DEFAULT_KERNEL as DEFAULT_KERNEL_NAME
+from benchhand_core.project.model_kernel import model_kernel_mismatch
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.project.write_limits import MOST_PER_FILE, request_overruns
 from benchhand_core.record.finding import error
@@ -89,7 +91,7 @@ __all__ = [
     "part_stages",
 ]
 
-DEFAULT_KERNEL = KernelName.build123d
+DEFAULT_KERNEL = KernelName(DEFAULT_KERNEL_NAME)
 FONT_PARAMETER = "font_path"
 """The model parameter of the pinned font (``benchhand_kernel.fonts.FONT_PARAM``)."""
 KERNEL_UNKNOWN = "build.kernel_unknown"
@@ -300,7 +302,12 @@ def _ask(
     kernel = _kernel(pn, part.kernel or default)
     bound = _bound(pn, part, inputs)
     listed = sources.of(pn)
-    problems = [each for each in (kernel, model, *bound.values(), listed) if isinstance(each, Finding)]
+    mismatch = _mismatch(
+        pn, part, model, kernel, named=part.kernel is not None or default != DEFAULT_KERNEL.value
+    )
+    problems = [
+        each for each in (kernel, model, mismatch, *bound.values(), listed) if isinstance(each, Finding)
+    ]
     if (
         problems
         or isinstance(listed, Finding)
@@ -331,6 +338,16 @@ def _ask(
     if too_large is not None:
         return [error(SOURCES_TOO_LARGE, part_file(pn), too_large, subject=pn)]
     return _Asked(kernel, request, refs.get(FONT_PARAMETER))
+
+
+def _mismatch(
+    pn: str, part: PartFile, model: Path | Finding, kernel: KernelName | Finding, *, named: bool
+) -> Finding | None:
+    """``part.kernel_mismatch`` for a model whose imports name another kernel than the part builds on, so no request
+    of it reaches a kernel provider (bead bhn-l7ke0); a STEP import has no imports to judge."""
+    if part.model is None or not isinstance(model, Path) or not isinstance(kernel, KernelName):
+        return None
+    return model_kernel_mismatch(pn, model, kernel.value, named=named)
 
 
 def _record_features(part: PartFile) -> dict[str, Any]:

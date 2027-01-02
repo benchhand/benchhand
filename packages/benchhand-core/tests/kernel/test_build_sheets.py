@@ -53,7 +53,7 @@ from benchhand_core.record.finding import error
 from benchhand_core.release.verify import Verified, verify_version
 from benchhand_core.release.view import Prepared, prepare
 from pdf_support import page_texts
-from project.save_support import World, saved, world
+from project.save_support import World, saved, saving_failed_checks, world
 from repo_support import CHECKOUT
 
 from kernel.test_build_imported import STEP as IMPORTED_STEP
@@ -1062,7 +1062,8 @@ def test_a_clearance_only_fit_no_note_can_state_plans_no_sheet_and_names_the_fit
     size, so no note can state it: BRK-0001 plans no sheet, and its ``drawing.sheet`` is ``drawing.unsupported``
     naming IF-001 and the hole."""
     project = _edited(tmp_path, [("interfaces.toml", _UNNOTED[case])])
-    outcome = saved(project.save("IF-001 can't be noted"))
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        outcome = saved(project.save("IF-001 can't be noted"))
 
     done, kernel = _build(project, outcome.version)
 
@@ -1082,7 +1083,8 @@ def test_a_clearance_only_fit_whose_mate_occurrence_places_no_part_of_the_versio
     no assembly, so the sheet is what holds it back: no note names that part as the mate (PR #1627 review r1, P0 4).
     BRK-0001 plans no sheet, and its ``drawing.sheet`` is ``drawing.unsupported`` naming IF-001."""
     project = _edited(tmp_path, [("assembly.toml", ('pn = "BRK-0003"', 'pn = "BRK-0099"'))])
-    outcome = saved(project.save("the pin places no part"))
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        outcome = saved(project.save("the pin places no part"))
 
     done, kernel = _build(project, outcome.version, parts=["BRK-0001"])
 
@@ -1140,7 +1142,8 @@ def test_an_invalid_pinned_interfaces_file_is_not_taken_as_no_interfaces(
         assert "at = [60, 0, 0]" in placed.read_text()
         placed.write_text(placed.read_text().replace("at = [60, 0, 0]", "at = true"))
         invalid.add("assembly.toml")
-    outcome = saved(project.save("an interface breaks its contract"))
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        outcome = saved(project.save("an interface breaks its contract"))
 
     done, kernel = _build(project, outcome.version)
 
@@ -1183,7 +1186,8 @@ def test_an_invalid_pinned_interfaces_file_holds_back_a_sheet_of_unsized_feature
     broken = '\n[IF-002]\nkind = "contact"\na = { occ = "bracket", feature = "base_bottom_face" }\n'
     broken += 'b = { occ = "pin", feature = "shank" }\nclearance_mm = true\n'
     interfaces.write_text(interfaces.read_text() + broken)
-    outcome = saved(project.save("an interface breaks its contract"))
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        outcome = saved(project.save("an interface breaks its contract"))
 
     done, kernel = _build(project, outcome.version)
 
@@ -1201,7 +1205,8 @@ def test_a_fit_whose_occurrence_an_invalid_assembly_leaves_unresolved_still_hold
     project = _project(tmp_path, FIT)
     placed = project.folder / "assembly.toml"
     placed.write_text(placed.read_text().replace("at = [60, 0, 0]", "at = true"))
-    outcome = saved(project.save("the assembly breaks its contract"))
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        outcome = saved(project.save("the assembly breaks its contract"))
 
     done, kernel = _build(project, outcome.version)
 
@@ -1815,7 +1820,8 @@ def test_a_version_whose_title_no_title_cell_holds_plans_no_sheet_of_the_part_an
     project = _project(tmp_path)
     part = project.folder / "parts" / "BRK-0001" / "part.toml"
     part.write_text(part.read_text().replace('title = "L-bracket 2 mm"', f'title = "{"t" * length}"'))
-    version, _ = _version(project)
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version, _ = _version(project)
 
     done, kernel = _build(project, version)
 
@@ -1861,7 +1867,8 @@ def test_a_version_holding_a_value_past_the_wire_or_the_font_plans_no_sheet_of_t
     for old, new in edits:
         assert old in part.read_text()
         part.write_text(part.read_text().replace(old, new))
-    version, _ = _version(project)
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version, _ = _version(project)
 
     done, kernel = _build(project, version)
 
@@ -1896,7 +1903,8 @@ def test_a_clearance_note_counts_toward_the_sheet_s_100_notes(tmp_path: Path, co
     part = project.folder / "parts" / "BRK-0001" / "part.toml"
     notes = " ".join(f'{{ kind = "general", text = "note {index}" }},' for index in range(count))
     part.write_text(part.read_text().replace(_NOTE, notes))
-    version, _ = _version(project)
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version, _ = _version(project)
 
     done, kernel = _build(project, version)
 

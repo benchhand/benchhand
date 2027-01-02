@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.save.input.schema.json",
-  "x-version": "0.3.0",
+  "x-version": "0.3.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/version/save.schema.json",
-    "version": "0.3.0"
+    "version": "0.3.1"
   },
   "title": "benchhand version.save arguments, provisional",
   "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",

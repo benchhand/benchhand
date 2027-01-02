@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The save checks over a loaded project (design-v8.7 §2, Checks per milestone). Running them writes nothing: a save
-records their results (M2.8), and a failed one blocks release, not the save."""
+records their results (M2.8), and a failed one refuses the save, which keeps a draft (bead bhn-v9chz)."""
 
 from __future__ import annotations
 

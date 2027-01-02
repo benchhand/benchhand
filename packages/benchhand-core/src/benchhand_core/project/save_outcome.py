@@ -35,7 +35,7 @@ from benchhand_contracts.models.store.pending_save_schema import (
     SkipReason,
 )
 
-from benchhand_core.record.finding import warning
+from benchhand_core.record.finding import info, warning
 
 __all__ = [
     "BRANCH_SKIPPED",
@@ -155,6 +155,10 @@ def outcome_findings(
         return [warning(LOCK_LOST, PROJECT, message, subject=reason.value)]
     if reason == SkipReason.filtered_path:
         return [warning(FILTERED_PATH, PROJECT, message, subject=reason.value)]
+    if (
+        reason == SkipReason.tag_only
+    ):  # the configuration asked for it, so it needs no action (bead bhn-cx23l)
+        return [info(BRANCH_SKIPPED, PROJECT, message, subject=reason.value)]
     return [warning(BRANCH_SKIPPED, PROJECT, message, subject=reason.value)]
 
 

@@ -21,6 +21,11 @@ past its cap (``record.too_large``), before anything is written.
   ``<W>/head`` moved from D to T. ``--resume`` and ``--abort`` finish a killed one. A retry of its ``op_id``
   returns the stored reply, the decision and the stage included, before anything else is read.
 
+Each move records the stage it begins to set in ``.benchhand/flow-stage.json`` before it writes ``benchhand.toml``,
+and the stage it set once it wrote it (:mod:`~benchhand_core.project.stage_record`), so a stage edited by hand later
+is told from it and from a move a crash stopped (bead bhn-b6st8). A refused move puts the record back, and a replay
+of a finished loop back, which wrote nothing, records nothing (PR #1810 review r1).
+
 A move that wrote ``benchhand.toml`` tells ``written`` the folder and the write while it still holds the store lock,
 as ``project.open`` tells its own, so a server's provider host that read the file takes the moves' bytes in the
 order they were written and its providers' calls in the same session aren't refused as changed settings (bead
@@ -83,6 +88,7 @@ from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.restore import process_umask
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.slots import PathOutsideError, observe_below, path_outside
+from benchhand_core.project.stage_record import record_stage
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError
 
@@ -141,7 +147,7 @@ def _settled(call: DecisionSite, run: Callable[[], Moved], written: SettingsWrit
             settled = settle_pending(call.site)
             if isinstance(settled, Finding):
                 return _refused(settled)
-            moved = run()
+            moved = _recorded(call, run())
             if moved.written is not None and written is not None:
                 written(call.opened.folder, moved.written)
     except StorageBusyError as busy:
@@ -152,6 +158,32 @@ def _settled(call: DecisionSite, run: Callable[[], Moved], written: SettingsWrit
         return _refused(error(SYNC_FAILED, CONFIG_FILE, _UNSYNCED, subject=failed.ref))
     pending = (*recovered, *settled)
     return replace(moved, findings=(*pending, *moved.findings)) if pending else moved
+
+
+def _recorded(call: DecisionSite, moved: Moved) -> Moved:
+    """``moved``, with the stage it set recorded as the last move's, under the store lock still held, so a later
+    edit of ``[flow] stage`` by hand is told from it (bead bhn-b6st8). Only a move that wrote ``benchhand.toml`` in
+    this call records: a refusal, an abort and a replay of a stored reply set no stage now, and a replay's stage may
+    be one a later move has left."""
+    stage = None if moved.payload is None else moved.payload.get("stage")
+    if moved.written is None or not isinstance(stage, str):
+        return moved
+    return _noted(moved, record_stage(call.folder, stage))
+
+
+def _noted(moved: Moved, unrecorded: Finding | None) -> Moved:
+    return moved if unrecorded is None else replace(moved, findings=(*moved.findings, unrecorded))
+
+
+def _begun(call: DecisionSite, current: str, to: str) -> Finding | None:
+    """Record that a move from ``current`` to ``to`` begins, before it writes ``benchhand.toml``, so a crash between
+    the write and the record of its end leaves ``to`` a move's stage, not an edit by hand."""
+    return record_stage(call.folder, current, moving_to=to)
+
+
+def _undone(call: DecisionSite, current: str, moved: Moved) -> Moved:
+    """``moved``, a move that set no stage, with the record put back to ``current``, the stage it left alone."""
+    return _noted(moved, record_stage(call.folder, current))
 
 
 @dataclass(frozen=True)
@@ -237,18 +269,18 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
     write = OnePathWrite(
         CONFIG_FILE, sha256_of(settings.data), goal, op_id=op_id, limit=TOML_CAP_BYTES, existing=True
     )
+    begun = _begun(call, facts.stage, to)
     result = write_one_path(call.folder, write)
     if not result.written:
-        return _refused(*(result.findings or (conflict(CONFIG_FILE, ()),)))
+        return _undone(call, facts.stage, _refused(*(result.findings or (conflict(CONFIG_FILE, ()),))))
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
     payload = {
         "from": facts.stage,
         "stage": to,
         "conditions": [each.model().model_dump(mode="json", exclude_none=True) for each in evaluated],
     }
-    return Moved(
-        payload, (*unmet, *result.findings), SettingsWrite(sha256_of(settings.data), sha256_of(goal))
-    )
+    findings = (*unmet, *result.findings, *([] if begun is None else [begun]))
+    return Moved(payload, findings, SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
 
 
 # --- flow.loop_back ---------------------------------------------------------------------------------------------
@@ -393,9 +425,10 @@ def _planned(call: DecisionSite, move: LoopBack, settings: _Settings, current: s
         written=[t, *trees, *blobs],
         recheck=lambda: _changed(call, decision, settings),
     )
-    moved = _answer(begin_held(call.site, plan))
+    begun = _begun(call, current, move.stage)
+    moved = _noted(_answer(begin_held(call.site, plan)), begun)
     if moved.payload is None or moved.payload["direction"] != "resume":
-        return moved
+        return _undone(call, current, moved)
     return replace(moved, written=SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
 
 
