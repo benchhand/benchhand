@@ -6,7 +6,8 @@
 returns whole and the server's ``initialize`` instructions give in brief.
 
 The map is ``guides/map.md`` with its made parts filled in. ``{{stages}}`` becomes the shipped flow's stages in
-order, each with the stages ``flow.advance`` may move to from it. The tool families list keeps one line for each
+order, each with the stages ``flow.advance`` may move to from it, and ``{{topics}}`` the topics
+(:mod:`~benchhand_core.guide.topics`). The tool families list keeps one line for each
 family of the tools an agent may call on a v8 project (:func:`~benchhand_core.middleware.registry.v8_tool_names`),
 with that family's tools added to it: a family the guide has no line for still gets one, and a line for a family
 the registry doesn't hold is dropped, so the map never names a tool that isn't there. The rest is filled as every
@@ -22,6 +23,7 @@ from collections.abc import Mapping, Sequence
 
 from benchhand_core.guide.fragments import FragmentInvalid, GuideReader
 from benchhand_core.guide.generated import fill
+from benchhand_core.guide.topics import CROSS_TOPICS, topic_list
 from benchhand_core.middleware.registry import v8_tool_names
 
 __all__ = ["MAP", "brief", "overview"]
@@ -34,7 +36,8 @@ _FLOW_UNREADABLE = "The shipped flow could not be read ({errno})."
 _FLOW_INVALID = "The shipped flow holds no stages and transitions the map can list."
 _BRIEF = (
     "Stages, in order: {stages}. Tool families: {families}. Call `flow.guide` with `overview` for the map: what each "
-    "family is for, where the examples are, how to show the user a version in the viewer, and how to read a reply that came back in part."
+    "family is for, where the examples are, how to show the user a version in the viewer, how to read a reply that "
+    "came back in part, the checks that measure a requirement, and the topics to read before a task."
 )
 
 
@@ -90,12 +93,22 @@ def _family_lines(text: str, families: Mapping[str, Sequence[str]]) -> str:
     return text[:start] + "\n".join(lines) + text[end:]
 
 
+def _topic_lines(reader: GuideReader) -> str:
+    """One line for the stage topics together, then one for each cross-cutting topic with when to read it."""
+    stages = [each.topic for each in topic_list(reader) if each.stage]
+    lines = [f"- {', '.join(f'`{each}`' for each in stages)}: each stage's guide."]
+    lines.extend(f"- `{each.topic}`: {each.before}." for each in CROSS_TOPICS)
+    return "\n".join(lines)
+
+
 def overview(reader: GuideReader) -> str:
     """The agent map's Markdown."""
     stages, moves = _flow(reader)
     text = _REUSE_HEADER.sub("", reader.fragment(MAP), count=1)
     text = text.replace("{{stages}}", _stage_lines(stages, moves))
-    return fill(reader, _family_lines(text, _families()))
+    # The topic lines take the form of a family line, so they go in once the family lines are made.
+    text = _family_lines(text, _families()).replace("{{topics}}", _topic_lines(reader))
+    return fill(reader, text)
 
 
 def brief(reader: GuideReader) -> str:

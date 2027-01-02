@@ -26,7 +26,9 @@ Relationships in diagram 2:
 | GuidePayload | inheritance (the source is the parent) | GuideProjectPayload | — |
 | GuideNoProjectPayload | composition via `tools` | GuideTool | 0..* |
 | GuidePayload | inheritance (the source is the parent) | GuideNoProjectPayload | — |
+| GuideOverviewPayload | composition via `topics` | GuideTopicEntry | 1..* |
 | GuidePayload | inheritance (the source is the parent) | GuideOverviewPayload | — |
+| GuidePayload | inheritance (the source is the parent) | GuideTopicPayload | — |
 
 Types of other contracts, drawn as stubs: [`flow/gate-state`](gate-state.md).
 
@@ -42,7 +44,8 @@ In diagram 1.
 | `unit` | `string` | no | One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role |
 | `stage` | `stage` | no | A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions |
 | `compact` | `const true` | no | Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact. With no project open and no stage, the steps and tools come back whole: compact changes nothing there |
-| `overview` | `const true` | no | Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores |
+| `overview` | `const true` | no | Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, where the examples are, and the topics. It wins over every other argument, which it ignores |
+| `topic` | `string` | no | A topic to read before one kind of task: a stage's id, whose topic is its lead guide, or a cross-cutting topic such as requirements, parts, drawings, fits, fea, motion, plates, companion or paging. The overview lists every topic. It wins over every argument but overview, which it ignores. The service refuses a name that is no topic |
 
 ### `GuideCondition`
 
@@ -75,7 +78,7 @@ A tool of the guide, with its note
 
 In diagram 2.
 
-The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
+The payload of flow.guide: the agent map for overview, else a topic's text for topic, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
 
 No fields of its own.
 
@@ -126,3 +129,28 @@ The agent map a request with overview gets: one short index of the flow and the 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `overview` | `string` | yes | The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read |
+| `stage` | `stage` | no | The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open |
+| `flow_stage` | `FlowName` | no | For a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guide stands in. Absent otherwise |
+| `topics` | `GuideTopicEntry[1..*]` | yes | Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics |
+
+### `GuideTopicEntry`
+
+In diagram 2.
+
+One topic as the overview lists it. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `topic` | `string` | yes | The topic's name, which flow.guide takes as topic |
+| `summary` | `string` | yes | When to read it: the stage's goal, or the task it comes before |
+
+### `GuideTopicPayload`
+
+In diagram 2.
+
+The text of one topic, which a request with topic gets (bead bhn-ve3j8): guide fragments with their made parts filled in from the contracts and the check table, so it can't go stale. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `topic` | `string` | yes | The topic asked for |
+| `text` | `string` | yes | The topic's Markdown |

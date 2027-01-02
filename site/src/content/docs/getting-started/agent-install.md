@@ -59,7 +59,7 @@ You are installing benchhand {{version}}, an MCP server that guides an AI coding
 
 5. Run `benchhand doctor`. Tell me what it reports. The check named for your host must pass. Fix what it says is fixable with a benchhand command, and ASK me before you do anything else about a failed check.
 
-6. ASK me to restart or reload the host so that it starts the benchhand server (Pi: `/reload`; Claude Code and Claude Desktop: restart). Then wait. If you already have the benchhand tools `project.open` and `flow.guide` in this session, skip this step.
+6. ASK me to restart or reload the host so that it starts the benchhand server (Pi: `/reload`; Claude Code and Claude Desktop: restart). Then wait. If you already have the benchhand tools `project.open` and `flow.guide` in this session, skip this step. If the host can't start it, run `benchhand prime` in the project's folder: it prints the agent map and the stage's guide that `flow.guide` serves.
 
 7. ASK me for the project folder, as an absolute path. A new empty folder is fine. Call the `project.open` tool with `folder` set to it. Some hosts prefix tool names; use the one for benchhand. If it says the folder holds no project, ASK me whether to create one, then call it again with `init` set to true. If it asks me to adopt a Git repository, ASK me.
 

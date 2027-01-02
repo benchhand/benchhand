@@ -38,6 +38,8 @@ from benchhand_contracts.models.model.build_schema import BuildPayload
 from benchhand_contracts.models.project.decision_schema import DecisionFile
 from benchhand_core.checks.expected import DEFERRED, names
 from benchhand_core.codes import CODES
+from benchhand_core.process.fdm.readback import PRINT_READBACK
+from benchhand_core.project.checks.requirements import MEASURES
 from pydantic import BaseModel
 from test_server_build import (
     Served,
@@ -69,7 +71,7 @@ FILE_SUFFIXES = (".toml", ".py", ".md", ".json", ".csv", ".pdf", ".yaml", ".txt"
 FIELD_OWNERS: Mapping[str, type[BaseModel]] = {"attach": BuildPayload, "approval": DecisionFile}
 """The payload field a guide may name by its dotted path, by its first segment: `attach.outcome` of a build's
 payload, and `approval.status` and `approval.decision_sha256` of a decision."""
-CHECK_IDS = frozenset(each.check for each in DEFERRED)
+CHECK_IDS = frozenset(each.check for each in DEFERRED) | frozenset(MEASURES) | {PRINT_READBACK}
 
 LOAD_CASE = '\n[[load_case]]\nid = "head"\nfixed = ["mount_slots"]\nforces = [{{ feature = "seat", n = [0.0, 0.0, {n}] }}]\n'
 PROPOSAL = "\n# A unit's proposal: a wall it thickened, not yet in any saved version.\n"
@@ -157,6 +159,28 @@ def test_every_name_a_served_guide_uses_in_its_steps_or_notes_is_a_listed_tool_a
             problems[f"{stage}/{role}"] = bad
     assert problems == {}
     assert len(served) == sum(len(roles) for roles in STAGES.values())
+
+
+def test_every_name_a_served_topic_uses_is_a_listed_tool_a_code_a_check_or_a_field(
+    guides: tuple[set[str], dict[tuple[str, str], Any]], tmp_path: Path
+) -> None:
+    """bhn-ve3j8: a topic, as each stage's guide, names only what the server lists or the core
+    defines, so a topic can't point the agent at a tool or a code that was renamed or removed."""
+    listed, _ = guides
+    work = tmp_path / "work"
+    work.mkdir()
+    client = Client(build_edge(None, host(work, tmp_path), server=True))
+    try:
+        overview = _ok(client.call("flow.guide", {"overview": True}))
+        # The map's tool family lines list every v8 tool, a flag's too, which the server may not list: only its
+        # topics are judged here, and the map by test_walkthrough_guides.
+        texts = {}
+        for entry in overview["topics"]:
+            texts[entry["topic"]] = str(_ok(client.call("flow.guide", {"topic": entry["topic"]}))["text"])
+    finally:
+        client.end_input()
+    problems = {topic: bad for topic, text in texts.items() if (bad := unknown_references(text, listed))}
+    assert problems == {}
 
 
 def test_tools_md_holds_a_note_only_for_a_tool_the_server_lists(

@@ -168,6 +168,10 @@ SWEEP = [
     (["gc"], [], REFUSED, "error project.not_found"),
     (["gc"], ["--no-such-option"], USAGE, "No such option"),
     (["gc"], ["a"], USAGE, "unexpected extra argument"),
+    (["prime"], ["paging"], OK, "# Paging"),
+    (["prime"], ["no-such-topic"], REFUSED, "error guide.topic_unknown"),
+    (["prime"], ["fits", "--list"], USAGE, "not both"),
+    (["prime"], ["--no-such-option"], USAGE, "No such option"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
     # Claude Code with no option registers the working directory, which its benchhand.toml marks.

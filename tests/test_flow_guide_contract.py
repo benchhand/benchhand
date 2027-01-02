@@ -141,6 +141,7 @@ def test_the_guide_payload_refers_to_gate_state_and_the_flow_guide_fragment() ->
         "#/$defs/GuideProjectPayload",
         "#/$defs/GuideNoProjectPayload",
         "#/$defs/GuideOverviewPayload",
+        "#/$defs/GuideTopicPayload",
     ]
     assert urljoin(GUIDE_ID, project["open_gates"]["items"]["$ref"]) == GATE_STATE_ID
     assert urljoin(GUIDE_ID, project["fragment"]["$ref"]) == FLOW_GUIDE_FRAGMENT_ID

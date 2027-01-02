@@ -14,6 +14,7 @@ from benchhand.cli.gc import gc
 from benchhand.cli.init import init
 from benchhand.cli.install import install
 from benchhand.cli.mcp import mcp
+from benchhand.cli.prime import prime
 from benchhand.cli.recovered import recovered
 from benchhand.cli.replay import replay
 from benchhand.cli.rules import rules
@@ -45,6 +46,8 @@ CORE_COMMANDS = frozenset(
         "debug",
         "config",
         "version",
+        # bead bhn-ve3j8: the agent map and a topic, as flow.guide gives them, for a host that reads no MCP instructions
+        "prime",
         # design-v8.7 §5: the cleanup of the files write plans moved aside
         "recovered",
         # design-v8.7 §5: the finish of an interrupted write plan, by --resume or --abort
@@ -91,3 +94,4 @@ app.command("mcp")(mcp)
 app.command("serve")(serve)
 app.command("install")(install)
 app.command("replay")(replay)
+app.command("prime")(prime)

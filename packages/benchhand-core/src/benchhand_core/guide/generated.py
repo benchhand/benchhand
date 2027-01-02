@@ -15,6 +15,8 @@ is rendered:
   SPDX comment block, which is the package's and not the user's.
 - ``{{default_kernel}}`` is the kernel a part builds on when neither its ``part.toml`` nor ``[build] kernel``
   names one, and ``{{kernels}}`` the kernels a part may name, from the kernel contract.
+- ``{{checks}}`` is the list of the checks that measure a quantity, each with that quantity and the subject it takes,
+  from the table the save's requirement rules judge ``verified_by`` by (bead bhn-mkq8o).
 
 A fence of another form is left as written. An ``$id`` no contract has, an example number past the contract's last,
 a language that can't hold the example, or an example file that can't be read raises ``FragmentInvalid``."""
@@ -63,6 +65,13 @@ def _default_kernel() -> str:
     return DEFAULT_KERNEL.value
 
 
+def _checks() -> str:
+    # The save's requirement rules own the table; read here so the guide never holds a second copy of it.
+    from benchhand_core.project.checks.requirements import measured_lines  # noqa: PLC0415 - heavy, like the kernel
+
+    return measured_lines()
+
+
 def _contract_example(language: str, schema_id: str, index: int) -> str:
     writer = _WRITERS.get(language)
     if writer is None:
@@ -88,5 +97,7 @@ def _block(reader: GuideReader, match: re.Match[str]) -> str:
 def fill(reader: GuideReader, text: str) -> str:
     """``text`` with each made part filled in, as the module says."""
     text = text.replace("{{default_kernel}}", f"`{_default_kernel()}`")
+    if "{{checks}}" in text:
+        text = text.replace("{{checks}}", _checks())
     text = text.replace("{{kernels}}", " and ".join(f"`{each.value}`" for each in KernelName))
     return _EMPTY_FENCE.sub(lambda match: _block(reader, match), text)

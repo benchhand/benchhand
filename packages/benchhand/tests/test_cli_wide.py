@@ -283,6 +283,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
     # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
     ("gc",): (Row(tool="gc.collect", audit="project"),),
+    # bhn-ve3j8: `prime` reads the map, then the topic of the stage the world's project is at: two flow.guide calls.
+    ("prime",): (Row(tool="flow.guide", calls=2, audit="project"),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
     # but the project's audit entry.
     ("versions",): (Row(tool="version.list", audit="project"),),
@@ -772,6 +774,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
     ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
+    ("prime",): JsonResult("ok", (), ("overview", "stage", "topics")),
     ("versions",): JsonResult("ok", (), ("previous", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),

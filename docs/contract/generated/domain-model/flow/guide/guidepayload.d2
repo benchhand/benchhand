@@ -63,6 +63,23 @@ direction: right
     label: "GuideOverviewPayload  «type»"
     shape: sql_table
     "overview": "string" { constraint: "req" }
+    "stage": "stage"
+    "flow_stage": "FlowName"
+    "topics": "GuideTopicEntry[1..*]" { constraint: "req" }
+  }
+  "flow_guide__GuideTopicEntry": {
+    class: owned
+    label: "GuideTopicEntry  «type»"
+    shape: sql_table
+    "topic": "string" { constraint: "req" }
+    "summary": "string" { constraint: "req" }
+  }
+  "flow_guide__GuideTopicPayload": {
+    class: owned
+    label: "GuideTopicPayload  «type»"
+    shape: sql_table
+    "topic": "string" { constraint: "req" }
+    "text": "string" { constraint: "req" }
   }
 }
 "stub__flow_gate_state": {
@@ -74,7 +91,9 @@ direction: right
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideOverviewPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideTopicPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."open_gates" -> "stub__flow_gate_state": "open_gates [0..*]" { class: association }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."conditions" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideCondition": "conditions [0..*]" { class: composition }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideOverviewPayload"."topics" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTopicEntry": "topics [1..*]" { class: composition }

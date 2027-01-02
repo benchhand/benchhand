@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/flow.guide.input.schema.json",
-  "x-version": "0.7.0",
+  "x-version": "0.8.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/flow/guide.schema.json",
-    "version": "0.7.0"
+    "version": "0.8.0"
   },
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
@@ -31,8 +31,15 @@
       "const": true
     },
     "overview": {
-      "description": "Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores",
+      "description": "Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, where the examples are, and the topics. It wins over every other argument, which it ignores",
       "const": true
+    },
+    "topic": {
+      "description": "A topic to read before one kind of task: a stage's id, whose topic is its lead guide, or a cross-cutting topic such as requirements, parts, drawings, fits, fea, motion, plates, companion or paging. The overview lists every topic. It wins over every argument but overview, which it ignores. The service refuses a name that is no topic",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$"
     }
   },
   "examples": [
@@ -49,6 +56,9 @@
     },
     {
       "overview": true
+    },
+    {
+      "topic": "requirements"
     }
   ],
   "$defs": {
