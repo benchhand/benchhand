@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A built copy of the page and a small stand-in for `benchhand serve`: what the browser tests open. The build goes to a
-// scratch directory the caller removes with `site.close()`. The stand-in answers `/api/...` from fixtures/api/ (the
+// scratch directory, made once per test process and removed when it exits; a copy of the packaged bundle is the
+// site's own, removed by `site.close()`. The stand-in answers `/api/...` from fixtures/api/ (the
 // bodies of contracts/serve/, each checked against its schema by the Python suite), `/api/model/<V>` with the
 // fixture's GLB, `/api/files/<V>/<path>` with text, `/api/events` with a stream the test drives, and everything else
 // from the build. It is a test double: the real host's routes are tested in packages/benchhand-core.
 
 import { execFile } from "node:child_process";
+import { rmSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -116,12 +118,27 @@ async function answerOf(project: Project, route: string, query: URLSearchParams)
 /** The committed bundle `benchhand serve` ships, which `task companion-check` holds equal to a fresh build. */
 const PACKAGED = path.join(root, "../../packages/benchhand-core/src/benchhand_core/companion");
 
-/** Serve the page, with the stand-in's routes, on a free port of the loopback interface: a fresh build of the source,
- * or, with `packaged`, a copy of the committed bundle that the server ships. */
+/** The fresh build every site of this test process serves, made once (bhn-zg2l9): the bundle is never written to, and
+ * each site keeps its own answers, overrides and streams. It is removed when the process exits. */
+let build: Promise<string> | null = null;
+function sharedBuild(): Promise<string> {
+  build ??= (async () => {
+    const dir = await scratchDir();
+    process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+    await buildInto(dir);
+    return dir;
+  })().catch((err: unknown) => {
+    build = null;
+    throw err;
+  });
+  return build;
+}
+
+/** Serve the page, with the stand-in's routes, on a free port of the loopback interface: the process's one fresh
+ * build of the source, or, with `packaged`, a copy of the committed bundle that the server ships. */
 export async function startSite(project: Project = "latch", packaged = false): Promise<Site> {
-  const dir = await scratchDir();
+  const dir = packaged ? await scratchDir() : await sharedBuild();
   if (packaged) await cp(PACKAGED, dir, { recursive: true });
-  else await buildInto(dir);
   const requests: string[] = [];
   const overrides = new Map<string, Answer>();
   const clients = new Set<ServerResponse>();
@@ -198,7 +215,7 @@ export async function startSite(project: Project = "latch", packaged = false): P
       for (const c of clients) c.end();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      await rm(dir, { recursive: true, force: true });
+      if (packaged) await rm(dir, { recursive: true, force: true });
     },
   };
 }
