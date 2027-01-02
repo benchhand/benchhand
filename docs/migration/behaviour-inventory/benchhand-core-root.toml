@@ -89,6 +89,16 @@ disposition = "keep"
 reason = "M3.7, INV-11: SQLite's write lock alone serialises the journal, and the project lock covers stale job-directory removal, with Open step 4"
 
 [[module]]
+path = "packages/benchhand-core/tests/test_job_lookup.py"
+disposition = "keep"
+reason = "bhn-b6npy: the read-only journal lookup of benchhand jobs timing, new in this rewrite; the prototype had none"
+
+[[module]]
+path = "packages/benchhand-core/tests/test_job_timing.py"
+disposition = "keep"
+reason = "bhn-b6npy: the timing report of a finished job, new in this rewrite; the prototype had none"
+
+[[module]]
 path = "packages/benchhand-core/tests/test_job_staging.py"
 disposition = "keep"
 reason = "M3.7 ported it: the start's owner-based reclaim of tmp/job-<ulid>/ (§9), under the injected project lock"

@@ -459,6 +459,24 @@ cli:
       server instructions (bead bhn-ve3j8). With no topic, the agent map and the
       guide of the stage the project is at; with a topic, that topic; with
       --list, the topics.
+  - name: jobs timing
+    capability: job-service
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/jobs.py#jobs_timing
+    phase: 5
+    mcp:
+      - jobs.result
+    access: read
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/jobs.py#jobs_timing
+    note: Prints the timing section of jobs.result for a finished job (bead
+      bhn-b6npy), read from the project's journal without a job service, so a
+      job that an earlier benchhand mcp ran reads back too and nothing is
+      pruned. Its recorded lifecycle times, each top-level stage a build ran
+      and its slowest stages; --json prints the job's handle and its timing.
   - name: doctor --warm
     descriptor: env.warm
     capability: env-doctor

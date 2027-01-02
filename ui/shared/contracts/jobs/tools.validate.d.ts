@@ -9,3 +9,7 @@ export declare const validateJobStatusInput: ValidateFunction;
 export declare const validateJobResultInput: ValidateFunction;
 export declare const validateJobCancelInput: ValidateFunction;
 export declare const validateJobResult: ValidateFunction;
+export declare const validateJobTiming: ValidateFunction;
+export declare const validateStageTotal: ValidateFunction;
+export declare const validateTimedStage: ValidateFunction;
+export declare const validateCacheReuse: ValidateFunction;
