@@ -73,9 +73,14 @@ pytestmark = [
     # pytest-timeout's 120 s default would end a journey's first case; this bound holds in every run,
     # `task test-wheel`'s too, long enough for the lamp's builds.
     pytest.mark.timeout(JOURNEY_TIMEOUT_S),
-    pytest.mark.xdist_group("journey"),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
+
+JOURNEY_GROUPS = {
+    name: pytest.mark.xdist_group(f"journey-{name}") for name in ("bracket", "lamp", "full", "mixed")
+}
+"""One `--dist loadgroup` group per journey module fixture: its cases share one worker, so the journey runs once, and
+the four journeys run on separate workers rather than one after another on a single worker."""
 
 FIXTURES = ROOT / "tests" / "fixtures"
 SHEET_BRACKET = FIXTURES / "sheet-bracket"
@@ -389,6 +394,7 @@ def bracket(bracket_run: FreeCadRun) -> Journey:
     return bracket_run.journey
 
 
+@JOURNEY_GROUPS["bracket"]
 def test_the_agent_starts_from_an_empty_folder_and_a_brief_and_its_own_editor_writes_the_new_files(
     bracket: Journey,
 ) -> None:
@@ -428,6 +434,7 @@ def test_the_agent_starts_from_an_empty_folder_and_a_brief_and_its_own_editor_wr
     assert bracket.replies["guide"]["status"] == "ok"
 
 
+@JOURNEY_GROUPS["bracket"]
 def test_the_installed_candidate_builds_the_bracket_with_its_cut_files(bracket: Journey) -> None:
     """The build runs on the installed kernel and sheet-flatmat: BRK-0001 built, its DXF and bend table outputs."""
     kept = bracket.payload("result")["result"]
@@ -435,6 +442,7 @@ def test_the_installed_candidate_builds_the_bracket_with_its_cut_files(bracket: 
     assert {row["pn"]: row["state"] for row in kept["payload"]["parts"]} == {"BRK-0001": "built"}
 
 
+@JOURNEY_GROUPS["bracket"]
 def test_the_release_is_prepared_approved_and_composed_with_a_waiver_of_each_waivable_pair(
     bracket_run: FreeCadRun,
 ) -> None:
@@ -455,6 +463,7 @@ def test_the_release_is_prepared_approved_and_composed_with_a_waiver_of_each_wai
     assert sorted(bracket.recipient["waivers"]) == pairs
 
 
+@JOURNEY_GROUPS["bracket"]
 def test_version_verify_and_the_owner_s_benchhand_verify_pass_every_check_of_the_release(
     bracket: Journey,
 ) -> None:
@@ -469,6 +478,7 @@ def test_version_verify_and_the_owner_s_benchhand_verify_pass_every_check_of_the
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
 
 
+@JOURNEY_GROUPS["bracket"]
 def test_the_recipient_opens_the_bracket_s_zip_with_no_benchhand(bracket: Journey) -> None:
     """§10's recipient test: the zip holds exactly its manifest's entries, ``manifest.json`` and ``okh.toml``, each
     with its sha256 and size; every link is local and present; the report opens as a PDF with text on every page that
@@ -483,6 +493,7 @@ def test_the_recipient_opens_the_bracket_s_zip_with_no_benchhand(bracket: Journe
     assert found["approved_by"] == OWNER
 
 
+@JOURNEY_GROUPS["bracket"]
 def test_a_backup_by_the_rule_restored_into_a_clean_folder_keeps_the_recovered_edit_and_passes_benchhand_verify(
     bracket: Journey,
 ) -> None:
@@ -508,6 +519,7 @@ def lamp(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> Jour
     return run_journey(candidate, tmp_path_factory.mktemp("lamp"), LAMP_FDM, LAMP_FDM_BRIEF)
 
 
+@JOURNEY_GROUPS["lamp"]
 def test_the_lamp_fdm_release_ships_the_print_plates_its_build_laid_out(lamp: Journey) -> None:
     """M6.6a (bhn-bn3w.9.18), from the installed candidate: the release of lamp-fdm is prepared and composed with the
     two plate files, ``print/plates/h2d-1.3mf`` and ``.step``, among its manifest's entries and the zip's files,
@@ -523,6 +535,7 @@ def test_the_lamp_fdm_release_ships_the_print_plates_its_build_laid_out(lamp: Jo
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
 
 
+@JOURNEY_GROUPS["lamp"]
 def test_the_lamp_fdm_release_holds_an_okh_toml_that_says_it_is_partial_and_what_it_lacks(
     lamp: Journey,
 ) -> None:
@@ -619,6 +632,7 @@ def _assert_print_readback(lamp: Journey) -> None:
     assert waived == {("LMP-0004", "unknown", ("readback.not_compared",))}, waived
 
 
+@JOURNEY_GROUPS["full"]
 def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it(
     full: FullLamp,
 ) -> None:
@@ -657,6 +671,7 @@ def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
 
 
+@JOURNEY_GROUPS["full"]
 def test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made(full: FullLamp) -> None:
     """[K-7] With a FreeCAD on the host, ``cad.document`` passes unwaived and the zip holds
     ``cad/lamp-fdm-full.FCStd``, a zip archive as every FCStd is, with the manifest's sha256 and size. Without one
@@ -714,6 +729,7 @@ def _large_files(restored_folder: Path) -> dict[str, int]:
     }
 
 
+@JOURNEY_GROUPS["full"]
 def test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify(
     full: FullLamp,
 ) -> None:
@@ -735,6 +751,7 @@ def test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_fi
     assert envelope["payload"]["zip"]["present"] is True
 
 
+@JOURNEY_GROUPS["full"]
 def test_a_backup_that_left_out_the_large_files_of_the_lamp_fails_the_installed_benchhand_verify(
     candidate: Candidate, full: FullLamp, tmp_path: Path
 ) -> None:
@@ -772,6 +789,7 @@ def mixed(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> Fre
     return FreeCadRun(run_journey(candidate, scratch, LAMP_MIXED, MIXED_BRIEF, Host(env)), freecadcmd)
 
 
+@JOURNEY_GROUPS["mixed"]
 def test_the_mixed_lamp_release_checks_each_part_by_the_rules_and_the_machine_of_its_own_process(
     mixed: FreeCadRun,
 ) -> None:
@@ -803,6 +821,7 @@ def bend_ks(table: Path) -> list[float]:
     return [bend["kFactor"] for bend in json.loads(table.read_bytes())["bends"]]
 
 
+@JOURNEY_GROUPS["mixed"]
 def test_the_mixed_lamp_release_holds_the_printed_parts_sheets_and_the_sheet_parts_cut_files_and_bend_tables(
     mixed: FreeCadRun,
 ) -> None:
