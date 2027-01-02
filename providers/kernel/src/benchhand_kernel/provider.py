@@ -57,7 +57,7 @@ from benchhand_provider import (
     contract,
 )
 
-from . import __version__
+from . import __version__, sweep
 from .assemble import serve_assemble
 from .build import serve_parts
 from .diff import serve_diff
@@ -76,6 +76,9 @@ engagement tolerance, and no deeper than it within it (schema 2.26.0), so a host
 REACH_INSERTION = "reach-insertion"
 """The feature this provider lists: its ``tool_reach`` reads a reach's ``unit_travels`` (schema 2.36.0), so a host
 sends it a part's own insertion path (bead bhn-i1lhf)."""
+SWEEP_REUSE = sweep.REUSE
+"""The feature this provider lists where it can sweep: its ``joint_sweep`` honours ``sweep`` and gives each side's
+``moving``, ``engaged`` and ``envelope`` (schema 2.38.0), so a host may reuse a side (bead bhn-0oqbd)."""
 OPTIONAL_FEATURES: tuple[str, ...] = (
     "progress",
     "artifacts",
@@ -87,11 +90,12 @@ OPTIONAL_FEATURES: tuple[str, ...] = (
     REACH_INSERTION,
     FIT_DIAMETER,
     MULTI_SHEET,
+    *((SWEEP_REUSE,) if sweep.AVAILABLE else ()),
 )
 """The features this provider lists, all optional. ``fit-diameter``: its sheet adds the diameter of a fitted feature
 no size dimension gives, followed by its fit (schema 2.30.0), only when the host offers it. ``multi-sheet``: its sheet
 honours a view's ``sheet`` and ``multi_sheet = true`` and replies with every sheet (schema 2.37.0), only when the host
-offers it."""
+offers it. ``sweep-reuse``: only an environment with python-fcl and pin, which sweeps at all, lists it."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 PROBE = "probe"
 """The name of the ``cli`` entry both manifests declare."""
@@ -230,7 +234,9 @@ def make_provider(kernel: KernelIdentity) -> Provider:
     ``step-import``: it builds a part whose ``modelFormat`` is ``step`` from its STEP file (schema 2.24.0), so a host
     sends it a part imported as STEP (bead bhn-jathi), and ``reach-engagement``: its ``tool_reach`` has schema
     2.26.0's meaning, so a host sends it a tool reach (bead bhn-bn3w.9.21), and ``reach-insertion``: it reads a reach's
-    ``unit_travels`` (schema 2.36.0), so a host sends it a part's own insertion path (bead bhn-i1lhf)."""
+    ``unit_travels`` (schema 2.36.0), so a host sends it a part's own insertion path (bead bhn-i1lhf), and, where it can
+    sweep, ``sweep-reuse``: its ``joint_sweep`` honours ``sweep`` and gives each side's ``moving``, ``engaged`` and
+    ``envelope`` (schema 2.38.0)."""
     provider = Provider(
         provider_name(kernel),
         __version__,

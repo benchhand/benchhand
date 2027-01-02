@@ -22,6 +22,7 @@ import tomllib
 from typing import Any
 
 import pytest
+from provider_driver import FEATURES
 from repo_support import CHECKOUT
 from test_inspect import IDENTITY, World, box
 
@@ -32,6 +33,12 @@ pytestmark = pytest.mark.skipif(
 
 FIXTURES = CHECKOUT / "tests" / "fixtures"
 FLOOR = 1 / 64
+REUSE = (*FEATURES, "sweep-reuse")
+"""What a host that reuses sweep sides offers: ``joint_sweep`` then gives each side's ``moving``, ``engaged`` and
+``envelope``."""
+RECORD_PAD_MM = 0.1
+"""The pad the host's lookup adds to ``CUT_INSET_MM`` in the margin it grows a side's envelope by before it reads a
+static occurrence's placed record box against it (result cache design §5.6)."""
 FIT = {
     "id": "IF-001",
     "kind": "fit",
@@ -65,9 +72,12 @@ def _fixture_request(world: World, fixture: str) -> dict[str, Any]:
     return sweep_input(joints, built.instances, interfaces, geometry)
 
 
-def _sweep(world: World, request: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """The subjects of a sweep by ``joint/side``, or by ``joint`` for a fixed joint, from the provider."""
-    values = world.values(request)
+def _sweep(
+    world: World, request: dict[str, Any], features: tuple[str, ...] = REUSE
+) -> dict[str, dict[str, Any]]:
+    """The subjects of a sweep by ``joint/side``, or by ``joint`` for a fixed joint, from a provider the host offered
+    ``features``."""
+    values = world.values(request, features)
     return {
         f"{each['joint']}/{each['side']}" if "side" in each else each["joint"]: each
         for each in values["subjects"]
@@ -725,3 +735,341 @@ def test_an_interface_that_names_an_occurrence_the_request_lacks_is_refused(make
 
     assert output["invalid"]["code"] == "kernel.query_invalid"
     assert "ghost" in output["invalid"]["message"]
+
+
+def _chain_scene(world: World) -> dict[str, Any]:
+    """A chain: an ``arm`` on ``j-arm`` about the X axis through the origin, a ``tip`` on ``j-tip`` below it about the
+    X axis through (0, 50, 0), a ``cap`` fixed to the tip, a ``post`` the tip meets past about 40 deg, and a ``far``
+    block no side comes near. The base is a speck out of the way."""
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-1, 1, -1), (2, 48, 2)),
+        "TST-0003": box((-1, 51, -1), (2, 20, 2)),
+        "TST-0004": box((-1, 72, -1), (2, 3, 2)),
+        "TST-0005": box((-1, 60, 8), (2, 2, 2)),
+        "TST-0006": box((-100, -100, -100), (5, 5, 5)),
+    }
+    revolute = {"type": "revolute", "axis": [1, 0, 0], "nominal": 0}
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
+        "occurrences": [
+            {"occurrence": name, "pn": pn, "placement": IDENTITY}
+            for name, pn in zip(("base", "arm", "tip", "cap", "post", "far"), parts, strict=True)
+        ],
+        "joints": [
+            {
+                "joint": "j-arm",
+                **revolute,
+                "parent": "base",
+                "child": "arm",
+                "origin": [0, 0, 0],
+                "range": [-5, 5],
+            },
+            {
+                "joint": "j-tip",
+                **revolute,
+                "parent": "arm",
+                "child": "tip",
+                "origin": [0, 50, 0],
+                "range": [-30, 60],
+            },
+            {
+                "joint": "j-cap",
+                "type": "fixed",
+                "parent": "tip",
+                "child": "cap",
+                "axis": [1, 0, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": [0, 0],
+            },
+        ],
+    }
+
+
+@pytest.fixture(scope="module")
+def chain(make_world: Any) -> dict[str, Any]:
+    """The chain's request, its world and the subjects of a sweep of every joint."""
+    world = make_world()
+    request = _chain_scene(world)
+    return {"world": world, "request": request, "full": _sweep(world, request)}
+
+
+@pytest.mark.parametrize("subset", [["j-tip"], ["j-cap", "j-arm"]], ids=["below", "above-and-fixed"])
+def test_a_sweep_of_a_joint_subset_gives_the_subjects_of_the_full_sweep_for_those_joints(
+    chain: dict[str, Any], subset: list[str]
+) -> None:
+    """The kernel still poses the scene from the whole joint table: each subject of the subset is the one a sweep of
+    every joint gives, moving, engaged and envelope included, in the joint table's order, and no other joint's. In
+    the full sweep the tip collides with the post and every other side passes, so the subsets hold both outcomes."""
+    world, request, full = chain["world"], chain["request"], chain["full"]
+
+    found = world.values({**request, "sweep": subset}, REUSE)["subjects"]
+
+    assert {name: each["status"] for name, each in full.items()} == {
+        "j-arm/low": "pass",
+        "j-arm/high": "pass",
+        "j-tip/low": "pass",
+        "j-tip/high": "fail",
+        "j-cap": "not_applicable",
+    }
+    assert (full["j-tip/high"]["collision"]["a"], full["j-tip/high"]["collision"]["b"]) == ("tip", "post")
+    expected = [each for name, each in full.items() if name.split("/")[0] in subset]
+    assert found == expected
+
+
+def test_a_sweep_naming_a_joint_the_table_doesn_t_hold_is_refused_as_a_malformed_query(
+    chain: dict[str, Any],
+) -> None:
+    output = (
+        chain["world"].inspect({**chain["request"], "sweep": ["j-arm", "j-none"]}, REUSE).result["output"]
+    )
+
+    assert output["invalid"] == {
+        "code": "kernel.query_invalid",
+        "message": "the sweep names the joint j-none, which the joints don't hold",
+    }
+
+
+def test_each_side_names_what_moved_and_the_static_occurrences_it_engaged(chain: dict[str, Any]) -> None:
+    """A side moves the occurrences that ride on its joint or below it, in the request's order. The post the tip
+    meets is engaged; the far block, which only ever clears by a box gap, never is, nor is anything that moves."""
+    full = chain["full"]
+
+    assert {name: each.get("moving") for name, each in full.items()} == {
+        "j-arm/low": ["arm", "tip", "cap"],
+        "j-arm/high": ["arm", "tip", "cap"],
+        "j-tip/low": ["tip", "cap"],
+        "j-tip/high": ["tip", "cap"],
+        "j-cap": None,
+    }
+    assert "post" in full["j-tip/high"]["engaged"]
+    for name, each in full.items():
+        if name != "j-cap":
+            assert not {"far", *each["moving"]} & set(each["engaged"]), name
+
+
+def test_a_host_that_doesn_t_offer_sweep_reuse_gets_the_same_results_without_what_reuse_reads(
+    chain: dict[str, Any],
+) -> None:
+    world, request, full = chain["world"], chain["request"], chain["full"]
+
+    plain = _sweep(world, request, FEATURES)
+
+    reuse = {"moving", "engaged", "envelope"}
+    assert plain == {name: {k: v for k, v in each.items() if k not in reuse} for name, each in full.items()}
+
+
+def test_a_reply_gives_what_reuse_reads_for_the_sides_the_whole_reply_s_budget_holds_and_keeps_every_result(
+    chain: dict[str, Any],
+) -> None:
+    """The message limit holds the results and the reuse fields of the first sides only: the later sides' results
+    are whole, and only their ``moving``, ``engaged`` and ``envelope`` are left out."""
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import inspection, sweep
+    from benchhand_provider import framing
+
+    world, request, full = chain["world"], chain["request"], chain["full"]
+    parsed = KernelJointSweepInput.model_validate(request)
+    shape = inspection.Parts(parsed.geometry, world.work).shape
+    bare = sweep.joint_sweep(parsed, shape)
+    whole = sweep.joint_sweep(parsed, shape, reuse_budget=1 << 30)
+    budget = len(framing.dumps(whole)) - 1
+
+    found = sweep.joint_sweep(parsed, shape, reuse_budget=budget)
+
+    assert whole["subjects"] == list(full.values())
+    assert len(framing.dumps(found)) <= budget
+    kept = ["envelope" in each for each in found["subjects"] if "side" in each]
+    assert kept[0] and not kept[-1] and kept == sorted(kept, reverse=True), kept
+    reuse = {"moving", "engaged", "envelope"}
+    for got, was, plain in zip(found["subjects"], whole["subjects"], bare["subjects"], strict=True):
+        assert got in (was, plain), got["joint"]
+        assert {k: v for k, v in got.items() if k not in reuse} == plain
+
+
+def _inside(box_: tuple[Any, Any], envelope: list[dict[str, list[float]]]) -> bool:
+    low, high = box_
+    return any(
+        all(each["min"][k] <= low[k] and high[k] <= each["max"][k] for k in range(3)) for each in envelope
+    )
+
+
+def _meets(box_: tuple[Any, Any], envelope: list[dict[str, list[float]]], margin: float = 0.0) -> bool:
+    low, high = box_
+    return any(
+        all(low[k] <= each["max"][k] + margin and each["min"][k] - margin <= high[k] for k in range(3))
+        for each in envelope
+    )
+
+
+def _assert_every_pose_inside(world: World, request: dict[str, Any], subjects: dict[str, Any]) -> None:
+    """Every pose of each side on the grid of 1/64 of a step, which holds every sample the kernel takes, up to its
+    last sample: the kinematic model poses the moving occurrences as the kernel does, and each one's OCCT box there
+    lies inside one of the side's at most 64 envelope boxes."""
+    from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import inspection, measure
+    from benchhand_kernel.kinematics import Kinematics
+
+    parts = inspection.Parts(KernelJointSweepInput.model_validate(request).geometry, world.work)
+    pn = {each["occurrence"]: each["pn"] for each in request["occurrences"]}
+    table = {
+        each["joint"]: ProjectJoint.model_validate({key: each[key] for key in each if key != "joint"})
+        for each in request["joints"]
+    }
+    model = Kinematics(
+        table, {each["occurrence"]: tuple(each["placement"]) for each in request["occurrences"]}
+    )
+    for name, subject in subjects.items():
+        if "side" not in subject:
+            continue
+        envelope = subject["envelope"]
+        assert 1 <= len(envelope) <= 64, name
+        last = subject["collision"]["pose"] if subject["status"] == "fail" else subject["measured"]
+        sign = -1 if subject["side"] == "low" else 1
+        for step in range(round(last * 64) + 1):
+            placed = model.placements({subject["joint"]: sign * step * FLOOR})
+            for path in subject["moving"]:
+                found = measure.box(measure.placed(parts.shape(pn[path]), placed[path]))
+                corners = (found.CornerMin().Coord(), found.CornerMax().Coord())
+                assert _inside(corners, envelope), (name, path, step * FLOOR)
+
+
+def test_every_box_a_moving_occurrence_takes_at_a_pose_of_a_side_lies_inside_its_envelope(
+    chain: dict[str, Any],
+) -> None:
+    """Each side's envelope holds every pose of its moving occurrences. The far block's box meets none of them."""
+    from benchhand_kernel import measure
+
+    world, request, full = chain["world"], chain["request"], chain["full"]
+    [far] = [each for each in request["occurrences"] if each["occurrence"] == "far"]
+    shape = measure.box(measure.placed(_part_shape(world, request, far["pn"]), far["placement"]))
+    far_box = (shape.CornerMin().Coord(), shape.CornerMax().Coord())
+
+    _assert_every_pose_inside(world, request, full)
+
+    for name, subject in full.items():
+        if "side" in subject:
+            assert not _meets(far_box, subject["envelope"]), name
+
+
+def _part_shape(world: World, request: dict[str, Any], pn: str) -> Any:
+    """The shape of ``pn`` as the kernel reads it from the request's geometry."""
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import inspection
+
+    return inspection.Parts(KernelJointSweepInput.model_validate(request).geometry, world.work).shape(pn)
+
+
+def test_a_side_of_more_first_steps_than_64_joins_consecutive_ones_into_at_most_64_envelope_boxes(
+    make_world: Any,
+) -> None:
+    """The fork's arm turns 100 deg each way, certified one sample a degree: 100 first-step intervals a side, more
+    than 64 envelope boxes hold one each, so consecutive ones share a box, and the boxes still hold every pose."""
+    world = make_world()
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-1, -2, -1), (2, 102, 2)),
+        "TST-0003": box((1.2, -3, -3), (1, 6, 6)),
+    }
+    across = IDENTITY.copy()
+    across[3] = -3.4
+    plates = [
+        {"occurrence": "plate-1", "pn": "TST-0003", "placement": IDENTITY},
+        {"occurrence": "plate-2", "pn": "TST-0003", "placement": across},
+    ]
+    request = _arm_scene(world, parts, plates, [-100, 100])
+
+    subjects = _sweep(world, request)
+
+    for name in ("j-001/low", "j-001/high"):
+        side = subjects[name]
+        assert (side["status"], side["samples"]) == ("pass", 101), name
+        assert len(side["envelope"]) <= 64, name
+    _assert_every_pose_inside(world, request, subjects)
+
+
+def _roof_shelf() -> Any:
+    """A shelf 20 by 10 mm whose roof is an unmeshed Bezier surface with Z control values 0, 20 and 0 across X, so
+    it peaks at 10 mm over a base at -5 mm, while OCCT's plain box of it reaches the control pole at 20 mm."""
+    from build123d import Bezier, Face, Polyline, Shell, Solid, Vector, Wire
+
+    roof = Face.make_bezier_surface(
+        [[Vector(x, y, z) for y in (0, 10)] for x, z in ((0, 0), (10, 20), (20, 0))]
+    )
+
+    def side(y: float) -> Any:
+        curve = Bezier((0, y, 0), (10, y, 20), (20, y, 0))
+        return Face(Wire([curve, *Polyline((20, y, 0), (20, y, -5), (0, y, -5), (0, y, 0)).edges()]))
+
+    def flat(*corners: tuple[float, float, float]) -> Any:
+        return Face(Wire(Polyline(*corners, corners[0]).edges()))
+
+    walls = [
+        flat((0, 0, -5), (20, 0, -5), (20, 10, -5), (0, 10, -5)),
+        flat((0, 0, 0), (0, 0, -5), (0, 10, -5), (0, 10, 0)),
+        flat((20, 0, 0), (20, 0, -5), (20, 10, -5), (20, 10, 0)),
+    ]
+    return Solid(Shell([roof, side(0), side(10), *walls])).wrapped
+
+
+def _slider_scene(world: World, shelf: tuple[str, Any]) -> dict[str, Any]:
+    """A slider 2 mm thick at Z 14 to 16 mm that slides 60 mm along X over ``shelf``, ``(pn, shape)``, placed at
+    the origin, on a prismatic joint with a far fixed ``base`` as its parent."""
+    pn, shape = shelf
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-30, 0, 14), (5, 10, 2)),
+        pn: shape,
+    }
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(each, solid) for each, solid in parts.items()],
+        "occurrences": [
+            {"occurrence": "base", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "slider", "pn": "TST-0002", "placement": IDENTITY},
+            {"occurrence": "shelf", "pn": pn, "placement": IDENTITY},
+        ],
+        "joints": [
+            {
+                "joint": "j-001",
+                "type": "prismatic",
+                "parent": "base",
+                "child": "slider",
+                "axis": [1, 0, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": [-5, 60],
+            }
+        ],
+    }
+
+
+def test_a_static_part_the_lookup_reads_as_clear_of_a_side_s_envelope_by_its_record_box_can_t_change_the_side(
+    make_world: Any,
+) -> None:
+    """Review of #1899: a pass is primed with a flat block under the slider's path, then only the block is replaced
+    by the Bezier-roofed shelf. The host's lookup reads the shelf by its record box, ``bounds_mm`` placed and grown
+    by the lookup's margin, which stays below the old sides' envelopes, so it would reuse each side: the fresh sweep
+    gives the very sides the block gave and engages nothing. OCCT's plain box of the shelf reaches the slider, so a
+    sweep that read static boxes by it would engage the shelf and differ."""
+    from benchhand_kernel import measure, sweep
+
+    world = make_world()
+    primed = _sweep(world, _slider_scene(world, ("TST-0003", box((0, 0, -5), (20, 10, 5)))))
+    request = _slider_scene(world, ("TST-0004", _roof_shelf()))
+
+    fresh = _sweep(world, request)
+
+    shelf = _part_shape(world, request, "TST-0004")
+    loose = measure.box(shelf)
+    assert loose.CornerMax().Z() > 16 > 14 > measure.bounds_of(shelf)[1][2]
+    record = measure.bounds_of(shelf)
+    margin = sweep.CUT_INSET_MM + RECORD_PAD_MM
+    for name in ("j-001/low", "j-001/high"):
+        assert primed[name]["status"] == "pass", name
+        assert not _meets(record, primed[name]["envelope"], margin), name
+        assert fresh[name] == primed[name], name
+        assert fresh[name]["engaged"] == [], name
