@@ -1,0 +1,61 @@
+{
+  "current": "develop",
+  "stages": [
+    {
+      "id": "concept",
+      "title": "Concept",
+      "phase": "design",
+      "guides": {
+        "lead": "guides/concept.md"
+      },
+      "outputs": []
+    },
+    {
+      "id": "develop",
+      "title": "Develop and verify",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/develop.md"
+      },
+      "outputs": [
+        "parts/*/part.toml"
+      ]
+    },
+    {
+      "id": "release",
+      "title": "Release",
+      "phase": "issue",
+      "guides": {
+        "lead": "guides/release.md"
+      },
+      "outputs": []
+    }
+  ],
+  "transitions": [
+    {
+      "from": "concept",
+      "to": "develop"
+    },
+    {
+      "from": "develop",
+      "to": "release",
+      "when": [
+        {
+          "cel": "build.checks.all(c, c.status == 'pass')",
+          "message": "A check of the latest build does not pass",
+          "next": "Fix the failing checks and build again"
+        }
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "to": "release",
+      "pointer": "/transitions/1/when/0",
+      "cel": "build.checks.all(c, c.status == 'pass')",
+      "message": "A check of the latest build does not pass",
+      "next": "Fix the failing checks and build again",
+      "result": "fail"
+    }
+  ]
+}

@@ -6,7 +6,7 @@
 // contracts' own), at the desktop width the page is designed at, with no console error, no request to any host but
 // 127.0.0.1 and a model on screen.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { type Site, startSite } from "./site";
 
 let site: Site;

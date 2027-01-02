@@ -7,7 +7,7 @@
 // rebuild under the same label reaches the timeline, the Checks tally, the lists and the model together. On the latch,
 // whose 0.6.0 has one of every status but a failure.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let site: Site;

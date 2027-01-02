@@ -6,7 +6,7 @@
 // the rest of the record stays on screen. The owner's walkthrough blanked the whole page with "The record didn't load:
 // /conditions/0/reason must be string", because serve sent `reason: null` for a condition with no reason.
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 // One build for the file; each test's overrides are dropped after it, so none leaks into the next.

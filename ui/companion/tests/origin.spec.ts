@@ -5,7 +5,7 @@
 // The page reads its record from its own origin and from nowhere else: a route that answers with a redirect to another
 // site is refused and the other site is never asked, whether it is a record body, a model or a file.
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 import { type Site, startSite, startWitness, type Witness } from "./site";
 
 let site: Site;

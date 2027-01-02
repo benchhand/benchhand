@@ -8,7 +8,7 @@
 // said as such. The fixtures' GLBs have the kernel's shape: metres, an occurrence node per part with its role, and
 // each part's faces and edge lines.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let latch: Site;
@@ -33,12 +33,21 @@ async function checksWith(version: string, extra: { subject: string; status: str
   return { body: JSON.stringify(body) };
 }
 
-/** Open `query` on `site` and wait for every pane's model. */
+/** Open `query` on `site` and wait for every pane's model to load and be painted: the state the viewer sets once it
+ * has, under the test's own timeout. The first draw compiles the detailed render's shaders on software GL, which can
+ * take seconds, so no wait of its own bounds it. */
 async function open(page: Page, site: Site, query: string, panes = 1): Promise<void> {
   await page.goto(`${site.url}?${query}`);
-  await expect(page.locator("#views")).not.toHaveAttribute("aria-busy", "true");
-  await expect(page.locator("#views canvas")).toHaveCount(panes);
-  await expect.poll(() => painted(page)).toMatchObject({ count: expect.any(Number) });
+  await page.waitForFunction((n) => {
+    const canvases = [...document.querySelectorAll<HTMLCanvasElement>("#views canvas")];
+    const busy = document.querySelector("#views")?.getAttribute("aria-busy") === "true";
+    return !busy && canvases.length === n && canvases.every((c) => c.dataset.paint !== undefined);
+  }, panes);
+}
+
+/** Wait until the model's pixels show, for the tests that pick by them: the first frame is drawn after the paint. */
+async function drawnOnScreen(page: Page): Promise<void> {
+  await expect.poll(() => painted(page), { timeout: 0 }).toMatchObject({ count: expect.any(Number) });
 }
 
 interface Painted {
@@ -82,13 +91,21 @@ function painted(page: Page, keep: "any" | "select" | "seen" = "any"): Promise<P
     if (!n) return null;
     const [cx, cy] = [sx / n, sy / n];
     let on: [number, number, number] = [cx, cy, Number.POSITIVE_INFINITY];
+    let near: [number, number, number] = [cx, cy, Number.POSITIVE_INFINITY];
+    // Best a pixel with drawn pixels all round it: the detailed render's outline lies just outside a part's surface,
+    // where a click picks nothing. A part too small for that takes its nearest drawn pixel.
+    const R = 6;
+    const drawn = (x: number, y: number) => (data[(y * width + x) * 4 + 3] ?? 0) >= least;
+    const inside = (x: number, y: number) => drawn(x - R, y) && drawn(x + R, y) && drawn(x, y - R) && drawn(x, y + R);
     for (let y = 0; y < height; y += 2) {
       for (let x = 0; x < width; x += 2) {
-        if ((data[(y * width + x) * 4 + 3] ?? 0) < least) continue;
+        if (!drawn(x, y)) continue;
         const d = (x - cx) ** 2 + (y - cy) ** 2;
-        if (d < on[2]) on = [x, y, d];
+        if (d < near[2]) near = [x, y, d];
+        if (d < on[2] && inside(x, y)) on = [x, y, d];
       }
     }
+    if (on[2] === Number.POSITIVE_INFINITY) on = near;
     const r = canvas.getBoundingClientRect();
     return {
       count: n,
@@ -111,6 +128,7 @@ async function selected(page: Page): Promise<string[]> {
 }
 
 const paintOf = (page: Page, pane = 0) => page.locator("#views canvas").nth(pane).getAttribute("data-paint");
+const selectOf = (page: Page, pane = 0) => page.locator("#views canvas").nth(pane).getAttribute("data-select");
 const legendKinds = (page: Page) =>
   page
     .locator("#legend .swatch")
@@ -121,6 +139,7 @@ test("a right-drag pans the model and opens no menu, a left-drag turns it, the w
 }) => {
   // bhn-id487.
   await open(page, lamp, "version=0.2.0&compare=none");
+  await drawnOnScreen(page);
   await page.evaluate(() => {
     const w = window as unknown as { menus: boolean[] };
     w.menus = [];
@@ -194,6 +213,7 @@ for (const { name, query, panes } of LABEL_MODES) {
   }) => {
     // bhn-nl41r, bhn-hrfod.
     await open(page, lamp, query, panes);
+    await drawnOnScreen(page);
     const label = page.locator('#callouts .callout[data-pn="LMP-0004"]').first();
     await expect(label).toBeVisible();
     await page.mouse.wheel(0, 600); // move away, so the frame has something to do
@@ -213,8 +233,11 @@ for (const { name, query, panes } of LABEL_MODES) {
         );
       })
       .toBe(true);
-    // Clicking the label again never steps to another part: the selection stays.
+    // Clicking the label again never steps to another part: the selection stays. The foldout closes first: side by
+    // side it opens below the first pane's version tag, over the labels there.
+    await page.locator("#parts-fold-toggle").click();
     await label.locator(".callout-pn").click();
+    await page.locator("#parts-fold-toggle").click();
     expect(await selected(page)).toEqual(["LMP-0004"]);
   });
 }
@@ -270,14 +293,15 @@ test("comparing the newest version with the first shows every part, each in its 
     });
   });
   expect(mismatched).toEqual([]);
-  // The legend follows the paint on screen: with both changed parts selected nothing is drawn as changed, and the
-  // legend names the selection and not Changed.
+  // The selection is a cue of its own: with both changed parts selected, each still shows its change, and the legend
+  // names both the selection and Changed.
   await page.locator("#parts-fold-toggle").click();
   await page.locator('[data-key="fold-pick:DLT-0002"]').click();
   await page.locator('[data-key="fold-pick:DLT-0003"]').click({ modifiers: ["Shift"] });
-  await expect.poll(() => paintOf(page)).toContain("DLT-0002:selected DLT-0003:selected");
+  await expect.poll(() => selectOf(page)).toBe("DLT-0002 DLT-0003");
+  expect(await paintOf(page)).toContain("DLT-0002:changed DLT-0003:changed");
   expect(await legendKinds(page)).toContain("select");
-  expect(await legendKinds(page)).not.toContain("changed");
+  expect(await legendKinds(page)).toContain("changed");
   await page.locator('[data-key="fold:clear"]').click();
   await page.locator("#parts-fold-toggle").click();
   // An unchanged part is drawn: with every other part hidden, DLT-0001 alone still paints pixels.
@@ -365,6 +389,7 @@ test("in overlay a removed part stands where it was, and a click on it picks it"
   // Review of PR #1814: 0.6.0 removes DLT-0101, placed at (-34, 8, 20) mm; DLT-0001 sits at the origin. The removed
   // part is in no list of 0.6.0's parts, so Hide all leaves it alone, drawn see-through.
   await open(page, latch, "version=0.6.0&compare=0.2.0&mode=overlay");
+  await drawnOnScreen(page);
   await page.locator("#parts-fold-toggle").click();
   await page.locator('[data-key="fold:hide-all"]').click();
   await settle(page);
@@ -378,7 +403,7 @@ test("in overlay a removed part stands where it was, and a click on it picks it"
   await page.locator('[data-key="fold-vis:DLT-0001"]').click();
   await page.keyboard.press("Escape");
   await page.mouse.click(removed.on.x, removed.on.y);
-  await expect.poll(() => paintOf(page)).toContain("DLT-0101:selected");
+  await expect.poll(() => selectOf(page)).toContain("DLT-0101");
 });
 
 test("on a short pane no label sits under the clip where the keyboard could reach it", async ({ page }) => {
@@ -386,17 +411,18 @@ test("on a short pane no label sits under the clip where the keyboard could reac
   await page.setViewportSize({ width: 1440, height: 420 });
   await open(page, latch, "version=0.6.0&compare=none");
   await expect(page.locator("#callouts .callout").first()).toBeVisible();
-  await page.waitForTimeout(600); // the labels ease into place
-  const hidden = await page.evaluate(() => {
-    const pane = document.querySelector("#views .view")?.getBoundingClientRect();
-    if (!pane) return ["no pane"];
-    return [...document.querySelectorAll<HTMLElement>("#callouts button")].flatMap((b) => {
-      if (b.closest("[inert]") || getComputedStyle(b).visibility === "hidden") return [];
-      const r = b.getBoundingClientRect();
-      return r.bottom > pane.bottom + 1 ? [b.closest<HTMLElement>(".callout")?.dataset.pn ?? "?"] : [];
+  // The labels ease into place: once they have, none under the clip is a tab stop.
+  const reachable = () =>
+    page.evaluate(() => {
+      const pane = document.querySelector("#views .view")?.getBoundingClientRect();
+      if (!pane) return ["no pane"];
+      return [...document.querySelectorAll<HTMLElement>("#callouts button")].flatMap((b) => {
+        if (b.closest("[inert]") || getComputedStyle(b).visibility === "hidden") return [];
+        const r = b.getBoundingClientRect();
+        return r.bottom > pane.bottom + 1 ? [b.closest<HTMLElement>(".callout")?.dataset.pn ?? "?"] : [];
+      });
     });
-  });
-  expect(hidden).toEqual([]);
+  await expect.poll(reachable).toEqual([]);
   expect(await page.locator("#callouts .callout:not([inert])").count()).toBeGreaterThan(0);
 });
 

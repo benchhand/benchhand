@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0",
+  "pn": "KNB-0001",
+  "part": {
+    "title": "Knob",
+    "supply": "make",
+    "material": "petg",
+    "process": "fdm",
+    "parameters": {
+      "fillet_mm": 4
+    }
+  },
+  "entities": []
+}

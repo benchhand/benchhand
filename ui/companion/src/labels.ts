@@ -17,13 +17,18 @@
 
 import * as THREE from "three";
 import { copy } from "./copy";
-import { h } from "./dom";
-import { type Change, type PartChange, parameterLabel, valueText } from "./record";
+import { h, status } from "./dom";
+import { type Change, type PartChange, parameterLabel, type ResultMark, valueText } from "./record";
+import { STATUS_KIND } from "./status";
 
 /** A label's kind: the compare's change of its part, or `same` for a part labelled without a compare. */
 export type LabelKind = Change | "same";
-/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title. */
-export type LabelPart = PartChange | { pn: string; change: "same"; title: string; note?: string };
+/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title.
+ * `results` holds the result its label names in each pane beside its part number: on the Checks tab its check mark,
+ * and on every other tab a failure. */
+export type LabelPart = (PartChange | { pn: string; change: "same"; title: string; note?: string }) & {
+  results?: readonly (ResultMark | undefined)[];
+};
 /** What a click on a label asks for: select the part, adding it with `add`, and frame it. */
 export type OnPick = (pn: string, add: boolean) => void;
 import { isHidden, isSelected, state } from "./state";
@@ -54,6 +59,8 @@ interface Anchor {
 interface Entry {
   pn: string;
   change: LabelKind;
+  /** The part's check mark in this pane, named in the label's head, so the result never rests on colour alone. */
+  result?: ResultMark | undefined;
   lines: Line[];
   /** What the label's button names beside the part number: its title and note, for a label that shows neither. */
   about: string[];
@@ -179,10 +186,14 @@ function entryEl(base: Built, paneIndex: number, onPick: OnPick): Entry {
     base.pn,
   );
   // The whole box picks, its part number being the button that holds focus and names what a click does.
+  const result = base.result ? status(STATUS_KIND[base.result]) : null;
   const el = h(
-    `div.callout.change-${base.change}`,
-    { dataset: { pn: base.pn }, onClick: (ev) => onPick(base.pn, adds(ev)) },
-    h("div.callout-head", {}, pick, more),
+    `div.callout.change-${base.change}${base.result ? `.result-${base.result}` : ""}`,
+    {
+      dataset: { pn: base.pn, ...(base.result ? { result: base.result } : {}) },
+      onClick: (ev) => onPick(base.pn, adds(ev)),
+    },
+    h("div.callout-head", {}, pick, result, more),
     h("ul.callout-list", {}, items),
   );
   const e: Entry = { ...base, el, items, more, key, level: -1, w: 0, h: 0, want: 0, rigid: { x: 0, y: 0 } };
@@ -248,12 +259,17 @@ export function setLabels(views: View[], parts: LabelPart[], side: boolean, onPi
       if (!side && p.change === "removed" && state.mode !== "overlay") continue;
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
+      const result = p.results?.[i];
       const e = entryEl(
         {
           pn: p.pn,
           change: p.change,
+          result,
           lines: linesFor(p, i, side),
-          about: p.change === "same" && p.title ? [p.title] : [],
+          about: [
+            ...(p.change === "same" && p.title ? [p.title] : []),
+            ...(result ? [copy.status[STATUS_KIND[result]]] : []),
+          ],
           centre: box.getCenter(new THREE.Vector3()),
           meshes,
         },
@@ -470,13 +486,16 @@ function order(column: Entry[], prev: string[]): string[] {
 
 /**
  * The place each label in a column wants inside [top, bottom], with the most lines that fit: by its anchor height,
- * never onto the one above it. When even the folded column is taller than the pane, it runs past the bottom.
+ * never onto the one above it. When even the folded column is taller than the pane, it runs past the bottom, the
+ * labels that name a failure first at its top, so a failure stays named in the pane and in its keyboard order.
  */
 function targets(column: Entry[], top: number, bottom: number): void {
   for (const e of column) if (e.level < 0) applyLevel(e, LEVELS[0] ?? 3);
   const room = bottom - top;
-  const level = LEVELS.find((n) => column.reduce((s, e) => s + heightAt(e, n) + GAP, -GAP) <= room) ?? 0;
+  const fits = (n: number) => column.reduce((s, e) => s + heightAt(e, n) + GAP, -GAP) <= room;
+  const level = LEVELS.find(fits) ?? 0;
   for (const e of column) applyLevel(e, level);
+  if (!fits(0)) column.splice(0, column.length, ...failuresFirst(column));
   const open = column.filter((e) => e.open);
   const closed = column.filter((e) => !e.open).reduce((s, e) => s + e.h + GAP, 0);
   const fitKey = `${Math.round(room)}|${Math.round(closed)}`;
@@ -502,6 +521,12 @@ function targets(column: Entry[], top: number, bottom: number): void {
     y = e.want + e.h + GAP;
   }
 }
+
+/** The column with the labels that name a failure first, each group in its own order. */
+const failuresFirst = (column: Entry[]): Entry[] => [
+  ...column.filter((e) => e.result === "fail"),
+  ...column.filter((e) => e.result !== "fail"),
+];
 
 /** Ease each label toward its place, then push down any that would overlap the one above: no overlap wins. */
 function settleColumn(column: Entry[], top: number, dt: number, hold: boolean): void {
@@ -618,6 +643,43 @@ function marksFor(e: Entry, ox: number, oy: number, x: number, a: Anchor): SVGEl
   return marks;
 }
 
+/** A label's height folded to its part number, and the gap under it. */
+function foldedHeight(e: Entry): number {
+  if (e.level < 0) applyLevel(e, LEVELS[0] ?? 3);
+  return heightAt(e, 0) + GAP;
+}
+/** Move each failing label the `right` column (or the left) can't hold, even folded, to the other column while that
+ * one has room for its own failures and this one: a failure is named in its pane before any other label is. */
+function spillFailures(live: Entry[], right: boolean, room: number, otherRoom: number): void {
+  const here = failuresFirst(live.filter((e) => !!e.right === right));
+  let used = -GAP;
+  let otherUsed = live
+    .filter((e) => !!e.right !== right && e.result === "fail")
+    .reduce((s, e) => s + foldedHeight(e), -GAP);
+  for (const e of here) {
+    used += foldedHeight(e);
+    if (used <= room || e.result !== "fail" || otherUsed + foldedHeight(e) > otherRoom) continue;
+    e.right = !right;
+    used -= foldedHeight(e);
+    otherUsed += foldedHeight(e);
+  }
+}
+
+/** The things over the model that a column of labels keeps clear of. */
+const OVER_MODEL = ["#legend", ".viewer-tools"];
+/** How far down a pane's left or right column of labels reaches: above the legend or the tools where either covers
+ * that half of the pane, else near the pane's own bottom edge. */
+function columnBottom(r: DOMRect, right: boolean): number {
+  const [x0, x1] = right ? [r.left + r.width / 2, r.right] : [r.left, r.left + r.width / 2];
+  let bottom = r.height - EDGE;
+  for (const sel of OVER_MODEL) {
+    const b = document.querySelector(sel)?.getBoundingClientRect();
+    if (!b?.height || b.right <= x0 || b.left >= x1 || b.bottom <= r.top || b.top >= r.bottom) continue;
+    bottom = Math.min(bottom, b.top - r.top - GAP);
+  }
+  return bottom;
+}
+
 /** Lay out one pane: track its entries, stack them in two columns and place their elements. */
 function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SVGElement[] {
   const r = pane.view.container.getBoundingClientRect();
@@ -637,22 +699,26 @@ function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SV
   }
   for (const e of pane.entries) trackEntry(e, pane, r, ox, oy, maxW, ctx);
   const live = pane.entries.filter((e) => e.a);
+  // Keep the legend and the tools clear where they cover a column, and the pane's version tag at its top left.
+  const tag = pane.view.container.querySelector<HTMLElement>(".tag");
+  const below = tag?.offsetHeight ? tag.offsetTop + tag.offsetHeight + GAP : EDGE;
+  const [leftBottom, rightBottom] = [columnBottom(r, false), columnBottom(r, true)];
+  spillFailures(live, false, leftBottom - below, rightBottom - EDGE);
+  spillFailures(live, true, rightBottom - EDGE, leftBottom - below);
   const left = live.filter((e) => !e.right);
   const right = live.filter((e) => e.right);
   pane.order = pane.order ?? { left: [], right: [] };
   pane.order.left = order(left, pane.order.left);
   pane.order.right = order(right, pane.order.right);
-  // Keep the bottom-left legend and bottom-right tools clear.
-  const bottom = r.height - 56;
-  targets(left, EDGE, bottom);
-  targets(right, EDGE, bottom);
+  targets(left, below, leftBottom);
+  targets(right, EDGE, rightBottom);
   for (const e of [...left, ...right]) {
     if (e.right !== e.wasRight) {
       e.top = e.top ?? e.want;
       e.wasRight = e.right;
     }
   }
-  settleColumn(left, EDGE, ctx.dt, ctx.hold);
+  settleColumn(left, below, ctx.dt, ctx.hold);
   settleColumn(right, EDGE, ctx.dt, ctx.hold);
   const marks: SVGElement[] = [];
   for (const e of live) {

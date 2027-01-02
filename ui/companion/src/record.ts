@@ -289,6 +289,8 @@ export interface ResultMarks {
   /** Results, not a pass and not `not_applicable`, whose subject names no part: a joint, a sweep side, a held joint,
    * a reach step, the project, or a pair the model can't place. While any does, no part shows `pass`. */
   unplaced: number;
+  /** The parts whose every check passed but show no `pass`, because a result names no part: not a part with no check. */
+  withheld: Set<string>;
 }
 
 /** The parts a result's subject names: the part itself (`<PN>`), the part of a load case (`<PN>/<case>`), or both parts
@@ -328,6 +330,12 @@ export function resultMarks(
       if (!was || MARK_RANK[r.status] < MARK_RANK[was]) marks.set(pn, r.status);
     }
   }
-  if (unplaced) for (const [pn, mark] of marks) if (mark === "pass") marks.delete(pn);
-  return { marks, unplaced };
+  const withheld = new Set<string>();
+  if (unplaced)
+    for (const [pn, mark] of marks)
+      if (mark === "pass") {
+        marks.delete(pn);
+        withheld.add(pn);
+      }
+  return { marks, unplaced, withheld };
 }

@@ -5,7 +5,7 @@
 // The model view keeps up with the owner: a draw that resumes after a newer one leaves the newer view in place, and a
 // model rebuilt for another version or mode picks parts as the first one did.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { settled } from "./a11y";
 import { fixture, type Site, startSite } from "./site";
 

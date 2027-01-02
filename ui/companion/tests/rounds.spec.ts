@@ -9,7 +9,7 @@
 // test_companion_fixtures.py). The bodies are read through the page's own validators, so a body that breaks its contract
 // is an error here as on the real server.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { axeViolations, lowContrastMarks, settled, sideways, smallTargets, tabWalk } from "./a11y";
 import { fixture, type Site, startSite } from "./site";
 
