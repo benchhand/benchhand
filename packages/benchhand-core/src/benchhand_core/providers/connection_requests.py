@@ -42,6 +42,7 @@ from benchhand_core.providers.diagnostics import (
     DISPLACED_BY,
     INTERNAL_ERROR,
     PROVIDER_EXITED,
+    REQUEST_CANCELLED,
     ProviderFailure,
     host_failure,
     provider_failure,
@@ -118,14 +119,18 @@ def _cutoff_passed(self: Connection, waiter: _Waiter) -> None:
 def _stopped(self: Connection, waiter: _Waiter) -> ProviderFailure | None:
     """How a request that mustn't be sent ends, or None while it may be: it was stopped, or its deadline is
     behind on the clock though its timer's action hasn't run yet, which stops it now, or no more than its reply
-    headroom is left, which leaves no send budget. It is asked only before the first byte. The caller holds the
-    lock."""
+    headroom is left, which leaves no send budget, or its caller's stop flag reads true. It is asked only before the
+    first byte. The caller holds the lock."""
     if waiter.stop is None:
         left = waiter.due - self._deadlines.now()
         if left <= 0:
             waiter.stop = _timeout_of(waiter)
         elif waiter.headroom is not None and left <= waiter.headroom:
             waiter.stop = _headroom_timeout(waiter, left)
+        elif waiter.stopped is not None and waiter.stopped():
+            waiter.stop = provider_failure(
+                REQUEST_CANCELLED, "the caller stopped the request before it was sent"
+            )
     return waiter.stop
 
 

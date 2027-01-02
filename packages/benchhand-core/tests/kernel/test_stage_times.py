@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
+import pytest
 from benchhand_core.jobs.provisional import MAX_FINDINGS, MAX_FINDINGS_BYTES, MAX_TEXT, Provisional
 from benchhand_core.kernel.stage_times import BUILD_STAGES, StageClock
 from benchhand_core.record.finding import error, warning
@@ -190,3 +192,69 @@ def test_findings_that_can_t_be_taken_never_fail_the_stage() -> None:
         pass
 
     assert [each.stage for each in clock.times()] == ["parts"]
+
+
+WAIT_S = 30.0
+"""The longest a thread here waits for another: far past any run, so only a broken clock reaches it."""
+
+
+class _Contended:
+    """A lock that says when a second thread waits for it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.contended = threading.Event()
+
+    def __enter__(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            self.contended.set()
+            self._lock.acquire()
+
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self._lock.release()
+
+
+def _run_stage(clock: StageClock, name: str) -> None:
+    with clock.stage(name):
+        pass
+
+
+def test_stages_that_end_side_by_side_report_their_progress_in_the_order_they_read_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #1922 review r1 (P2): the drawings end on their own thread beside the checks (bead bhn-tpykt). The
+    drawings' report has read its snapshot and is still sending it when the checks run and end on another thread:
+    their reports wait for it, so the older snapshot never goes out after a newer one and the progress never goes
+    back."""
+    found = [error("drawing.sheet_too_small", "draw_sheet", "no sheet size holds it", subject="LMP-0001")]
+    reported: list[tuple[float | None, str | None]] = []
+    sending, go = threading.Event(), threading.Event()
+
+    def keep(provisional: Provisional) -> None:
+        if provisional.message is not None and provisional.message.startswith("drawings done"):
+            sending.set()
+            assert go.wait(WAIT_S), "the test never let the drawings' report go on"
+
+    clock = StageClock(progress=lambda fraction, message: reported.append((fraction, message)), found=keep)
+    clock.watch(lambda: found)
+    publishing = _Contended()
+    monkeypatch.setattr(
+        clock, "_publishing", publishing
+    )  # the one seam that shows a report waiting for another
+    drawings = threading.Thread(target=_run_stage, args=(clock, "drawings"))
+    checks = threading.Thread(target=_run_stage, args=(clock, "checks"))
+    try:
+        drawings.start()
+        assert sending.wait(WAIT_S)
+        checks.start()
+        assert publishing.contended.wait(WAIT_S)  # the checks' report waits for the drawings' to go out
+    finally:
+        go.set()
+        drawings.join(WAIT_S)
+        checks.join(WAIT_S)
+
+    messages = [message or "" for _fraction, message in reported]
+    done = [index for index, message in enumerate(messages) if message.startswith("drawings done")]
+    assert done and all(not each.startswith("checks") for each in messages[: done[0]])
+    fractions = [fraction or 0.0 for fraction, _message in reported]
+    assert fractions == sorted(fractions)  # the progress never goes back

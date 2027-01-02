@@ -123,6 +123,7 @@ class _Waiter:
     headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
     cap: float | None = None  # the most the send budget may be
     watch: SlotWatch | None = None  # told when the request waits for a slot, and when it takes one
+    stopped: Callable[[], bool] | None = None  # the caller's stop flag: once true, nothing is sent
     queued_at: float = 0.0  # when the call was made, on the monotonic clock, for its metrics
     sent_at: float | None = None  # when its first byte went out, on the monotonic clock; None while unsent
 

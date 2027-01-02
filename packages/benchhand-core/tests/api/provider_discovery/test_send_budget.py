@@ -6,18 +6,22 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.kernel.build_stage as build_stage_module
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.residency as residency_module
 import pytest
 from benchhand_core.kernel.build_stage import HostPartsKernel
+from benchhand_core.kernel.overlap import halt_flag, together
 from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.providers import DeadlinePolicy, Deadlines, ProviderFailure, ProviderHost
 from job_support import wait_until
@@ -436,3 +440,138 @@ def test_a_request_that_found_its_slot_free_and_whose_deadline_passes_before_its
     assert failure is not None and failure.code == "infra.provider.timeout", outcome
     assert sent_out_dirs(tmp_path) == ["/project/out/first"]  # the provider never heard of it
     assert stages.times() == ()
+
+
+def test_a_build_s_request_queued_behind_its_own_other_request_times_out_from_its_call_and_is_never_sent(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1922 review r1 (P1): two requests of one build go to a provider of one slot, as the drawings beside the
+    checks send them. The first holds the slot; the second's deadline runs from its call, not from a slot the build
+    frees for it (FR-019). Its deadline passes while the first is still held: it ends ``provider-timeout`` before
+    the first is released, the provider never hears of it, and its build times the wait as ``request_wait`` with no
+    ``request``, as it never ran. The first is then answered."""
+    clock = controlled_clock(monkeypatch)
+    host = seam_host(tmp_path, site, project=FAR)
+    kernel = HostPartsKernel(host, call_report(host), lambda: False)
+    project = tmp_path / "project" / "out"
+    calls = ThreadPoolExecutor(2)
+    try:
+        first = calls.submit(kernel.request, "synth", project / "first", {"hold": "first"})
+        assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
+        # the second request's deadline is 6 s; the first's, taken at its call, stays far off
+        clock.deadlines.policy = dataclasses.replace(clock.deadlines.policy, overrides={"kernel/build": 6})
+        kernel.stages = stages = StageClock(clock=lambda: clock.now)
+        second = calls.submit(kernel.request, "synth", project / "second", {"part": "p2"})
+        assert clock.armed(6.0)  # it waits for the slot, its deadline armed at its call
+        clock.advance(6.0)
+        assert clock.acted(6.0)
+        outcome = second.result(
+            WAIT_SECONDS
+        )  # before the first is released: it waited for nothing the build holds
+        assert not first.done()
+        (tmp_path / "release" / "first").touch()
+        answered = first.result(WAIT_SECONDS)
+    finally:
+        (tmp_path / "release" / "first").touch()
+        calls.shutdown()
+        kernel.release_kept()
+        host.close()
+    failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
+    assert failure is not None and failure.code == "infra.provider.timeout", outcome
+    assert not isinstance(answered, ProviderFailure) and answered.coverage == "pass", answered
+    assert sent_out_dirs(tmp_path) == [str(project / "first")]  # the provider never heard of the second
+    assert [(each.stage, each.detail, each.offset_s, each.seconds) for each in stages.times()] == [
+        ("request_wait", "synth kernel/build", 0.0, 6.0)
+    ]
+
+
+def test_a_build_s_request_queued_behind_its_own_other_request_is_not_sent_once_the_job_is_cancelled(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1922 review r1 (P2): two requests of one build go to a provider of one slot. The job is cancelled while
+    the second waits for the slot, and the first is then answered, so its slot frees before the second's caller
+    polls the cancel: the poll is put out of reach here. The second is not sent as the slot frees: the host reads
+    the build's stop flag before its first byte, and it ends ``request-cancelled``."""
+    clock = controlled_clock(monkeypatch)
+    monkeypatch.setattr(
+        build_stage_module, "_POLL_S", FAR_SECONDS
+    )  # no poll of the cancel: the gate alone acts
+    host = seam_host(tmp_path, site, project=FAR)
+    cancel = threading.Event()
+    kernel = HostPartsKernel(host, call_report(host), cancel.is_set)
+    project = tmp_path / "project" / "out"
+    calls = ThreadPoolExecutor(2)
+    try:
+        first = calls.submit(kernel.request, "synth", project / "first", {"hold": "first"})
+        assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
+        second = calls.submit(kernel.request, "synth", project / "second", {"part": "p2"})
+        # the second's deadline, armed as it waits for the slot
+        assert wait_until(lambda: clock.deadlines.armed_for.count(FAR_SECONDS) == 2, WAIT_SECONDS)
+        cancel.set()
+        (tmp_path / "release" / "first").touch()
+        answered = first.result(WAIT_SECONDS)
+        outcome = second.result(WAIT_SECONDS)
+    finally:
+        (tmp_path / "release" / "first").touch()
+        cancel.set()
+        calls.shutdown()
+        kernel.release_kept()
+        host.close()
+    assert not isinstance(answered, ProviderFailure) and answered.coverage == "pass", answered
+    failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
+    assert failure is not None and failure.code == "provider.request_cancelled", outcome
+    assert sent_out_dirs(tmp_path) == [str(project / "first")]  # the provider never heard of the second
+
+
+def test_a_build_s_request_queued_behind_its_own_other_request_is_not_sent_once_work_beside_it_failed(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1922 review r1 (P2): as the cancel case, with a failure of work beside the two requests instead, as the
+    drawings' beside the checks (``kernel/overlap.py``). The halt it sets lives in the build's context, and the
+    connection's sender hands the freed slot on in a context of its own: the host still reads the halt before the
+    second request's first byte, so it isn't sent and ends ``request-cancelled``."""
+    clock = controlled_clock(monkeypatch)
+    monkeypatch.setattr(
+        build_stage_module, "_POLL_S", FAR_SECONDS
+    )  # no poll of the halt: the gate alone acts
+    host = seam_host(tmp_path, site, project=FAR)
+    kernel = HostPartsKernel(host, call_report(host), lambda: False)
+    project = tmp_path / "project" / "out"
+    outcomes: dict[str, Any] = {}
+    releases: list[threading.Thread] = []
+
+    def send(name: str, stage: dict[str, str], after: int = 0) -> Callable[[], None]:
+        def sent() -> (
+            None
+        ):  # once the provider read ``after`` requests, so the second queues behind the first
+            assert wait_until(lambda: len(received_builds(tmp_path)) == after, WAIT_SECONDS)
+            outcomes[name] = kernel.request("synth", project / name, stage)
+
+        return sent
+
+    def broken() -> None:
+        # once both requests are in: the first on the provider, the second waiting for the slot
+        assert wait_until(lambda: clock.deadlines.armed_for.count(FAR_SECONDS) == 2, WAIT_SECONDS)
+        release = threading.Thread(target=answer_once, args=(halt_flag(),))
+        release.start()
+        releases.append(release)
+        raise RuntimeError("the work beside them broke")
+
+    def answer_once(halts: Callable[[], bool]) -> None:  # the first is answered only once the halt is set
+        assert wait_until(halts, WAIT_SECONDS)
+        (tmp_path / "release" / "first").touch()
+
+    try:
+        with pytest.raises(RuntimeError, match="beside them broke"):
+            together([send("first", {"hold": "first"}), send("second", {"part": "p2"}, after=1), broken], 3)
+    finally:
+        for each in releases:
+            each.join(WAIT_SECONDS)
+        (tmp_path / "release" / "first").touch()
+        kernel.release_kept()
+        host.close()
+    failure = (
+        outcomes["second"] if isinstance(outcomes["second"], ProviderFailure) else outcomes["second"].failure
+    )
+    assert failure is not None and failure.code == "provider.request_cancelled", outcomes["second"]
+    assert sent_out_dirs(tmp_path) == [str(project / "first")]  # the provider never heard of the second
