@@ -14,7 +14,7 @@ requires-python = "==3.12.*"
 dependencies = [
   "benchhand-kernel",
   "build123d==0.14.0",
-  "cadquery-ocp-novtk==8.0.1.1.0",
+  "cadquery-ocp-novtk==8.0.1.2.0",
   "bd_warehouse==0.4.0",
   "bd_materials==0.2.6",
   "python-fcl==0.7.0.11",
@@ -30,7 +30,7 @@ dependencies = [
 
 [dependency-groups]
 # benchhand-core lets a kernel suite drive the real host's handshake and artifact check (bead bhn-l181l).
-test = ["pytest==9.2.0", "pytest-xdist==3.8.0", "benchhand-core"]
+test = ["pytest==9.2.0", "pytest-xdist==3.9.0", "benchhand-core"]
 
 [tool.uv]
 package = false

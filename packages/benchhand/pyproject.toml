@@ -19,7 +19,7 @@ dependencies = [
   # build a part (bhn-ph5oq, F3). Their CAD libraries stay out of this environment, in the providers' own.
   "benchhand-kernel",
   "benchhand-sdk",
-  "mcp==2.3.0",
+  "mcp==2.4.1",
   "openfeature-sdk==0.10.0",
   # The metrics SDK (ADR-0035): `benchhand.metrics` exports the core's metrics to a local file, and to OTLP only when
   # configured. Its API version moves with it.

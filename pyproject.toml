@@ -35,7 +35,7 @@ dev = [
   # hypothesis-jsonschema 0.23.3 needs hypothesis 6.172.0 or later (0.23.2 called conjecture.utils.many, which 6.172.0 removed).
   "hypothesis==6.179.0",
   "hypothesis-jsonschema==0.23.3",
-  "tzdata==2025.2",
+  "tzdata==2025.3",
   "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
   "pytest-randomly==5.1.0",
   "pytest-timeout==2.4.0",
