@@ -9,7 +9,8 @@ A child forks from the test, builds the server's chain, opens a copy of lamp-fdm
 paused at the one-path write's ``installed`` fault point (:mod:`benchhand_core.project.faults`): the new stage is in
 ``benchhand.toml`` and no result is stored yet. The test stops it there with ``SIGKILL``, which runs no cleanup. A
 retry of the same ``op_id`` in a new session, whose open recovers the write, returns the reply the killed move gave,
-never ``flow.no_transition`` for the move it already made."""
+never ``flow.no_transition`` for the move it already made. A move whose plan, reply included, the next open couldn't
+read back is refused before anything is written."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from typing import Any
 
 import pytest
 from benchhand_core.middleware import ServerSession
+from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.onepath import pending_paths
 from benchhand_core.project.open import Opened, open_project
@@ -147,3 +149,23 @@ def test_a_retry_of_an_advance_killed_before_its_result_repeats_the_stage_begun_
     begun = _unrecorded(first)[0]  # the start's; the live call's second one records its end
     assert "the stage ground is set" in begun["message"], begun
     assert _unrecorded(retried) == _unrecorded(again) == [begun]
+
+
+def test_an_advance_whose_plan_is_past_the_read_cap_moves_nothing_and_puts_the_stage_record_back(
+    run: tuple[Inputs, Any], folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan carries the reply, so a reply long enough makes a plan the next open couldn't read back. That move
+    is ``write.plan_too_large`` before anything is written: the stage stays, and the record of the start it had
+    begun is put back to the stage it left. The cap is lowered here; a flow's own reply seldom comes near 64 KiB."""
+    project = _session(run, folder)
+    assert project.call("flow.advance", {"op_id": new_ulid(), "to": TO})["status"] == "ok"
+    record = folder / ".benchhand" / "flow-stage.json"
+    recorded = json.loads(record.read_text())
+    monkeypatch.setattr(onepath, "RECORD_CAP", 256)
+
+    refused = project.call("flow.advance", {"op_id": new_ulid(), "to": "specify"})
+
+    assert [each["code"] for each in refused["findings"]] == ["write.plan_too_large"], refused
+    assert _stage(folder) == TO
+    assert json.loads(record.read_text()) == recorded == {"format": "benchhand.flow-stage/1", "stage": TO}
+    assert pending_paths(folder) == []

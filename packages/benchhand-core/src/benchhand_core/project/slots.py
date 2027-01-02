@@ -79,6 +79,7 @@ __all__ = [
     "OVERSIZE",
     "PATH_OUTSIDE",
     "PROJECT",
+    "RECORD_CAP",
     "RECORD_INVALID",
     "RECOVERED_DIR",
     "SLOT_FORMAT",
@@ -128,7 +129,7 @@ CHECK_SCHEMA = contract_id("store/slot-check.schema.json")
 NO_COMMIT = "none"
 _RECORD_SUFFIX = ".json"
 _CHECK_SUFFIX = ".check.json"
-_RECORD_CAP = 64 * 1024  # bytes of a slot or check record read; one holds a path and a few hashes
+RECORD_CAP = 64 * 1024  # bytes of a slot, check or plan record read; one holds a path and a few hashes
 _CHUNK = 1024 * 1024
 # A FIFO opens at once instead of waiting for a writer, and the fstat of the descriptor refuses it.
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -772,7 +773,7 @@ def read_record[Model: pydantic.BaseModel](
     format_name, schema, model = contract
     shown = path.relative_to(folder).as_posix()
     try:
-        document = json.loads(read_regular(path, _RECORD_CAP))
+        document = json.loads(read_regular(path, RECORD_CAP))
     except FileNotFoundError:
         raise
     except (OSError, ValueError, RecursionError):

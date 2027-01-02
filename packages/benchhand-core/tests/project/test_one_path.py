@@ -26,11 +26,16 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.store.result_schema import AdvanceReply, Kind, ResultRecord
 from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.onepath import OnePathResult, OnePathWrite, conflict, sha256_of, write_one_path
 from benchhand_core.project.open import Opened, Refused, open_project
+from benchhand_core.project.plan_records import result_too_large
+from benchhand_core.project.slots import RECORD_CAP
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import hold_store_lock
 from git_support import snapshot
@@ -1348,4 +1353,54 @@ def test_the_recovery_of_a_bounded_write_reads_a_displaced_file_no_further_than_
     }
     assert os.path.samefile(folder / SPEC, slot)
     assert _codes(opened.findings) == []
+    assert _tmp_writes(folder) == []
+
+
+def _advance_reply(padding: int) -> AdvanceReply:
+    """A ``flow.advance`` reply whose warnings' messages hold ``padding`` characters in all, each at most 2000."""
+    sizes = [2000] * (padding // 2000) + ([padding % 2000] if padding % 2000 else [])
+    warnings = [
+        Finding(code="flow.condition_unmet", severity=Severity.warning, subject="c", message="x" * size)
+        for size in sizes
+    ]
+    return AdvanceReply.model_validate(
+        {"from": "ground", "stage": "intent", "conditions": [], "warnings": warnings}
+    )
+
+
+def _largest_stored(op_id: str) -> AdvanceReply:
+    """The largest padded reply whose stored result benchhand still reads back."""
+    low, high = 0, 2 * RECORD_CAP
+    while low < high:
+        middle = (low + high + 1) // 2
+        record = ResultRecord(
+            format="benchhand.result/1",
+            op_id=op_id,
+            kind=Kind.flow,
+            plan_id=new_ulid(),
+            at="2027-01-02T00:00:00Z",
+            reply=_advance_reply(middle),
+        )
+        low, high = (middle, high) if result_too_large(record) is None else (low, middle - 1)
+    return _advance_reply(low)
+
+
+def test_a_write_whose_plan_the_next_open_couldnt_read_back_is_refused_before_anything_is_written(
+    tmp_path: Path,
+) -> None:
+    """A reply whose result fits its 64 KiB read cap can still make the plan that carries it longer than the cap
+    the next open reads a plan with, and a kill after that write's install would leave a plan nothing recovers.
+    The write is ``write.plan_too_large`` and the path keeps its bytes (bead bhn-sfrdp)."""
+    folder = _project(tmp_path)
+    op_id = new_ulid()
+    reply = _largest_stored(op_id)
+    store = find_store(folder)
+    assert isinstance(store, Store)
+    project_id = tomllib.loads((folder / "benchhand.toml").read_text())["project"]["id"]
+
+    with hold_store_lock(store.common_dir, project_id):
+        result = write_one_path(folder, OnePathWrite(SPEC, sha256_of(START), GOAL, op_id=op_id, reply=reply))
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.plan_too_large", "error")])
+    assert (folder / SPEC).read_bytes() == START
     assert _tmp_writes(folder) == []

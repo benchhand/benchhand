@@ -88,9 +88,11 @@ from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
+from benchhand_core.project.plan_records import PLAN_TOO_LARGE
 from benchhand_core.project.slots import (
     PATH_OUTSIDE,
     PROJECT,
+    RECORD_CAP,
     KeptGoal,
     Layout,
     Observed,
@@ -227,7 +229,9 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
     """Replace ``write.path`` in the project folder ``folder`` with ``write.goal``, from the bytes whose sha256 is
     ``write.start``. The caller holds the project's store lock, or the library lock for the machine library, whose
     ``folder`` and ``layout`` are those of :data:`~benchhand_core.project.slots.LIBRARY`. An error raised partway
-    leaves ``plan.json``, so the next open finishes or rolls back the write."""
+    leaves ``plan.json``, so the next open finishes or rolls back the write. A ``plan.json`` past the cap the next
+    open reads, as a long ``reply`` can make it, is ``write.plan_too_large`` before anything is written, so no write
+    starts that a kill would leave unrecoverable."""
     plan_id = new_ulid()
     plan = OnePathPlan(
         format=PLAN_FORMAT,
@@ -241,9 +245,12 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
         existing=True if write.existing else None,
         reply=write.reply,
     )
+    data = canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True))
+    if len(data) > RECORD_CAP:
+        return OnePathResult(False, (_plan_too_large(len(data)),))
     staged = _Staged(folder, layout, plan_id)
     try:
-        _write_plan(staged, plan, write.goal)
+        _write_plan(staged, data, write.goal)
     except PathOutsideError:
         return OnePathResult(False, (path_outside(layout.tmp),))
     fault_point("plan.synced")
@@ -280,15 +287,21 @@ class _Staged:
         return PlanRef(self.plan_id, self.layout)
 
 
-def _write_plan(staged: _Staged, plan: OnePathPlan, goal: bytes) -> None:
+def _plan_too_large(size: int) -> Finding:
+    message = (
+        f"the write's plan.json would be {size} bytes, more than the {RECORD_CAP} the next open reads back to "
+        "recover it, so nothing was written; give the call a shorter reply"
+    )
+    return Finding(code=PLAN_TOO_LARGE, severity=Severity.error, subject="project", message=message)
+
+
+def _write_plan(staged: _Staged, plan: bytes, goal: bytes) -> None:
     """Step 1: the goal's bytes, then ``plan.json``, each synced, in a new folder opened with no link followed:
     ``PathOutsideError`` when a folder on the way to it is a link or not a folder, and nothing is written."""
     with contained(staged.folder, staged.parts, staged.layout.tmp, create=True) as fd:
         assert fd is not None  # each missing folder was made
         _create_at(fd, GOAL_NAME, goal)
-        _publish_at(
-            fd, PLAN_NAME, canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True))
-        )
+        _publish_at(fd, PLAN_NAME, plan)
         sync_fd(fd)
 
 
