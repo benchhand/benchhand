@@ -21,9 +21,15 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `model/build.schema.json` moves from 0.6.0 to 0.7.0 (owner's 277 s clamp export, where a build's request waited for its shared kernel process behind another build's; bead `bhn-1zdp5`). `BuildStageName` gains `request_wait`: one provider request's wait for a slot of its provider, from the send to the moment it went out to the provider, or to its end when it never did, as when the host killed the process it waited on for another request's cancel, or its deadline passed after it took a slot and before its first byte, with the same `detail` as its `request` stage. A request that waited has its `request` stage from the moment it went out to its reply, and one that never went out has none. A request that took a slot at once has no `request_wait` stage, and its `request` stage runs from the send as before, once it went out: one whose deadline passed before its first byte, as while it waited for the write lock, has no stage (bead `bhn-uoykc`). The job's log writes a `request_wait` stage as an `end` line alone, with its seconds. Migration note: a consumer that reads `BuildPayload.stages` may meet the new stage name; one that adds a request's time adds its `request_wait` to its `request`.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
-        `model/build.schema.json` moves from 0.5.1 to 0.6.0 (owner's 277 s clamp export, where a build's request waited for its shared kernel process behind another build's; bead `bhn-1zdp5`). `BuildStageName` gains `request_wait`: one provider request's wait for a slot of its provider, from the send to the moment it went out to the provider, or to its end when it never did, as when the host killed the process it waited on for another request's cancel, or its deadline passed after it took a slot and before its first byte, with the same `detail` as its `request` stage. A request that waited has its `request` stage from the moment it went out to its reply, and one that never went out has none. A request that took a slot at once has no `request_wait` stage, and its `request` stage runs from the send as before, once it went out: one whose deadline passed before its first byte, as while it waited for the write lock, has no stage (bead `bhn-uoykc`). The job's log writes a `request_wait` stage as an `end` line alone, with its seconds. Migration note: a consumer that reads `BuildPayload.stages` may meet the new stage name; one that adds a request's time adds its `request_wait` to its `request`.
+        `model/build.schema.json` moves from 0.5.1 to 0.6.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildInput` gains the optional `fresh`: `true` runs every sweep side, interference pair and load case of the build and looks none of them up in the result cache (`store/result-cache-entry`), though it stores what it finds, and the part cache is still used; a release takes only a build with none reused. `BuildStageName` gains `sweep`, one side of one joint's sweep, and `interference`, one batch of pairs. `BuildStage` gains the optional `source`, `reused` alone, and `reused_from`, a `process/check-result` `CheckResultReusedFrom`, which come together: on a `sweep`, `interference` or `fea` row whose output the result cache gave, the version, commit and job that ran it, and such a row's `seconds` must be 0. No build sets either yet. Migration note: a client that sends no `fresh` sees no change; a consumer that reads `BuildPayload` may ignore the new stage names and `reused_from`.
         """,
     },
     #{
@@ -83,7 +89,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("${ID_PREFIX}model/build.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
