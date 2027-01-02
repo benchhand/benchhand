@@ -12,8 +12,10 @@ and a model with its build item) whose model metadata, says ``<format> of <pn>``
 ``mass_props`` of a tool works until the host cancels it. A build job's process plugins (M3.7e) get a whole answer:
 an ``inspect``, ``wall_thickness`` or ``mass_props`` whose ``outDir`` is in the job's ``process/`` folder measures each
 part it names at ``MEASURED_BOX``, with a sampled wall of ``WALL_MM`` and a mass from the part's density, and so does an ``inspect`` in
-its ``plates/`` folder (M6.6a); an export's ``plates`` each get two files, ``<format> of <name>``, and a readback
-that passes. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
+its ``plates/`` folder (M6.6a); an export's ``plates`` are held to the production exporter's request rules
+(``benchhand_kernel.export``), and each gets its 3MF as that exporter writes it from its items' own 3MFs, a STEP
+whose text is ``step of <name>`` and a readback that passes; with ``withhold-plate`` the reply leaves the last
+plate out. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
 ``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). Each build record holds the part's ``parameters`` as they
@@ -73,6 +75,7 @@ from viewer.glb_support import leaves_of, pack, scene_document  # noqa: E402
 KERNEL = {"name": "build123d", "version": "0.13.0"}
 MEASURED_BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+IDENTITY_3X3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
 STALL_SECONDS = 120.0
 WALL_MM = 2.5
 _VOLUME_MM3 = 1500.0
@@ -263,15 +266,70 @@ def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
         pairs = sorted({each["pn"] for each in files})
         result["readback"] = [{"pn": pn, **_UNREAD} for pn in pairs]
     if params.input.get("plates"):
-        result["plates"] = [_plate(plate, ctx, artifacts) for plate in params.input["plates"]]
+        refused = _refused(params.input)
+        if (
+            refused is not None
+        ):  # as the provider answers a request it refuses: no value, the reason in coverage
+            output = {"kernel": KERNEL, "files": [], "checks": []}
+            return HookResultBase(
+                coverage=Coverage(status=Status.unknown, reason=refused), artifacts=[], output=output
+            )
+        plates = params.input["plates"]
+        kept = plates[:-1] if WRONG == "withhold-plate" else plates
+        result["plates"] = [_plate(plate, ctx, artifacts) for plate in kept]
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=result)
 
 
+def _production() -> bool:
+    """Whether the production exporter is importable: an environment whose ``benchhand_kernel`` is a synthetic wheel
+    of the host's tests has none, and gets the plates of before, whose 3MF is text no 3MF reader opens."""
+    try:
+        import benchhand_kernel.export  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True
+
+
+def _refused(asked: dict[str, Any]) -> str | None:
+    """Why the production exporter, ``benchhand_kernel.export``, refuses the plates request ``asked``, None when it
+    takes it: the fixture holds the request to the provider's own rules, not a copy of them."""
+    if not _production():
+        return None
+    from benchhand_contracts.models.provider.protocol_schema import KernelExportInput  # noqa: PLC0415
+    from benchhand_kernel.export import _refuse_request  # noqa: PLC0415
+    from benchhand_kernel.inspection import Refusal  # noqa: PLC0415
+
+    try:
+        _refuse_request(KernelExportInput.model_validate(asked))
+    except Refusal as refusal:
+        return f"{refusal.code}: {refusal.message}"
+    return None
+
+
+def _plate_3mf(plate: dict[str, Any]) -> bytes:
+    """The plate's 3MF as the production exporter writes it (``benchhand_kernel.threemf.dumps_plate``): one object
+    per item, the one object of the item's own 3MF, named for its part, and one build item each, shifted to its
+    ``at_mm``, unturned."""
+    from benchhand_kernel import threemf  # noqa: PLC0415
+
+    objects = []
+    for item in plate["items"]:
+        (own,) = threemf.read(Path(item["print"]["path"]).read_bytes()).objects
+        shift = [float(item["at_mm"][0]), float(item["at_mm"][1]), 0.0]
+        objects.append(threemf.PlateObject(item["pn"], own.vertices, own.triangles, [*IDENTITY_3X3, *shift]))
+    return threemf.dumps_plate(objects, material=plate.get("material"))
+
+
 def _plate(plate: dict[str, Any], ctx: Context, artifacts: list[Any]) -> dict[str, Any]:
-    """A plate's two files, whose text is ``<format> of <name>``, written and listed, and a readback that passes."""
+    """A plate's two files, its 3MF as :func:`_plate_3mf` writes it and its STEP, whose text is ``step of <name>``,
+    written and listed, and a readback that passes."""
     files = []
     for output in plate["outputs"]:
-        data = f"{output['format']} of {plate['name']}".encode()
+        data = (
+            _plate_3mf(plate)
+            if output["format"] == "3mf" and _production()
+            else f"{output['format']} of {plate['name']}".encode()
+        )
         name = Path(output["path"]).relative_to(ctx.out_dir).as_posix()
         artifacts.append(
             ctx.write_artifact(name, data, f"model/{output['format']}", f"plate-{output['format']}")

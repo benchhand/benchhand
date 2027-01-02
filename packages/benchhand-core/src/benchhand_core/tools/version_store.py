@@ -41,7 +41,8 @@ from typing import Any
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.store.manifest_schema import ManifestAuthor
 from benchhand_contracts.models.version.diff_schema import VersionDiffInput
 from benchhand_contracts.models.version.list_schema import VersionListInput
@@ -53,12 +54,20 @@ from benchhand_core.flow.advisory import current_stage
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.machines.library import Library, read_library
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.project.named_save import CHECKS_FAILED, Saved, SaveRequest, save_version
+from benchhand_core.project.named_save import (
+    CHECKS_FAILED,
+    Saved,
+    SaveRequest,
+    SaveStopped,
+    check_version,
+    save_version,
+)
 from benchhand_core.project.open import Opened, handle_site, inspect_project, recheck_site
 from benchhand_core.project.plan import ABORT, interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
 from benchhand_core.project.stage_record import edited_stage
+from benchhand_core.project.suggest import Suggestion
 from benchhand_core.project.version_diff import (
     WORKING,
     VersionsDiff,
@@ -71,7 +80,7 @@ from benchhand_core.project.version_list import list_versions
 from benchhand_core.project.versions import (
     read_manifest,
 )
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 from benchhand_core.tools.op_ids import op_id_of
 from benchhand_core.tools.version_list_page import list_page
@@ -160,6 +169,8 @@ def version_save_body(directory: Directory) -> ToolBody:
             author=ManifestAuthor.agent,
             library=directory(),
         )
+        if arguments.dry_run:
+            return _dry_run(opened, request)
         try:
             result = save_version(opened, request)
         except StorageBusyError as busy:
@@ -167,11 +178,107 @@ def version_save_body(directory: Directory) -> ToolBody:
         if isinstance(result, Saved):
             stage = current_stage(opened.folder, opened.stage)
             edited = None if stage is None else edited_stage(opened.folder, stage)
-            return _ok(_save_payload(result), [*result.findings, *([] if edited is None else [edited])])
+            parts = ResultParts(
+                status=EnvelopeStatus.ok,
+                payload=_save_payload(result),
+                findings=[
+                    *_check_findings(result.checks),
+                    *result.findings,
+                    *([] if edited is None else [edited]),
+                ],
+                check=[_verdict(result.checks, result.findings)],
+            )
+            return build(parts)
         actions = [_SAVE_AGAIN] if result.finding.code == CHECKS_FAILED else []
         return _error([result.finding, *result.findings], {"published": result.published}, actions)
 
     return body
+
+
+def _dry_run(opened: Opened, request: SaveRequest) -> Envelope:
+    """A dry run of ``version.save`` (bead bhn-ylhmg): ``ok`` with what a save would take and its checks, and the
+    verdict they give; a refusal a save would give, before its checks or from them as ``save.checks_failed``, is the
+    error that save gives, with ``published`` false and no version or tag."""
+    try:
+        result = check_version(opened, request)
+    except StorageBusyError as busy:
+        return _error([busy.finding()])
+    if isinstance(result, SaveStopped):
+        actions = [_SAVE_AGAIN] if result.finding.code == CHECKS_FAILED else []
+        return _error([result.finding, *result.findings], {"published": False}, actions)
+    payload = {
+        "dry_run": True,
+        "version": result.version,
+        "tag": result.tag,
+        "checks": [
+            check.model_dump(mode="json", by_alias=True, exclude_unset=True) for check in result.checks
+        ],
+        "suggestion": None if result.suggestion is None else _suggestion(result.suggestion),
+        "published": False,
+    }
+    parts = ResultParts(
+        status=EnvelopeStatus.ok,
+        payload=payload,
+        findings=[*_check_findings(result.checks), *result.findings],
+        check=[_verdict(result.checks, result.findings)],
+    )
+    return build(parts)
+
+
+_WEAK = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown})
+CHECK_NOT_PASSED = "save.check_not_passed"
+CHECKS_NOT_PASSED_COUNTED = "save.checks_not_passed_counted"
+CHECKS_NAMED = 50
+"""The most save checks that didn't pass a reply names one by one, the failing first; a count names the rest."""
+_CHECK_MESSAGE_MAX = 2000
+_CHECK_ACTION = (
+    "Fix what the check names and save again, or run version.save with dry_run to judge the fix first."
+)
+
+
+def _check_findings(checks: Sequence[CheckResult]) -> list[Finding]:
+    """Each save check that didn't pass as a finding of the envelope, the failing ones first as errors, then each
+    ``warn`` or ``unknown`` as a warning, at most :data:`CHECKS_NAMED`, and a count of the rest: findings the cut
+    pages and never evicts, where ``payload.checks`` may be stood in whole (PR #1818 review r1)."""
+    failing = [each for each in checks if each.status is CheckResultStatus.fail]
+    weak = [each for each in checks if each.status in _WEAK]
+    found = [_check_finding(each) for each in [*failing, *weak][:CHECKS_NAMED]]
+    left = len(failing) + len(weak) - len(found)
+    if left:
+        message = f"{left} more save checks didn't pass; payload.checks holds them all"
+        found.append(info(CHECKS_NOT_PASSED_COUNTED, _PROJECT, message, subject="checks"))
+    return found
+
+
+def _check_finding(each: CheckResult) -> Finding:
+    message = f"{each.check} reads {each.status.value} on {each.subject}: {each.message or ''}"[
+        :_CHECK_MESSAGE_MAX
+    ]
+    if each.status is CheckResultStatus.fail:
+        return error(
+            CHECK_NOT_PASSED, _PROJECT, message, subject=f"{each.check}/{each.subject}", action=_CHECK_ACTION
+        )
+    return warning(
+        CHECK_NOT_PASSED, _PROJECT, message, subject=f"{each.check}/{each.subject}", action=_CHECK_ACTION
+    )
+
+
+def _verdict(checks: Sequence[CheckResult], findings: Sequence[Finding]) -> Verdict:
+    """The verdict of a save's checks, a dry run's or a saved version's: ``fail`` with an error finding or a failing
+    check, ``unknown`` with a ``warn`` or ``unknown`` check, else ``pass``."""
+    statuses = {check.status for check in checks}
+    if CheckResultStatus.fail in statuses or any(item.severity is Severity.error for item in findings):
+        return Verdict.fail
+    return Verdict.unknown if statuses & _WEAK else Verdict.pass_
+
+
+def _suggestion(suggestion: Suggestion) -> dict[str, Any]:
+    return {
+        "previous": suggestion.previous,
+        "suggested": suggestion.suggested,
+        "bump": None if suggestion.bump is None else suggestion.bump.value,
+        "reasons": [reason.model_dump(mode="json", exclude_none=True) for reason in suggestion.reasons],
+    }
 
 
 def _save_payload(saved: Saved) -> dict[str, Any]:
@@ -189,12 +296,7 @@ def _save_payload(saved: Saved) -> dict[str, Any]:
         "checks": [
             check.model_dump(mode="json", by_alias=True, exclude_unset=True) for check in saved.checks
         ],
-        "suggestion": {
-            "previous": suggestion.previous,
-            "suggested": suggestion.suggested,
-            "bump": None if suggestion.bump is None else suggestion.bump.value,
-            "reasons": [reason.model_dump(mode="json", exclude_none=True) for reason in suggestion.reasons],
-        },
+        "suggestion": _suggestion(suggestion),
         "retried": saved.retried,
         "published": True,
     }

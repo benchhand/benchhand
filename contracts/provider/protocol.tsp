@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.38.0",
+      note: """
+        `provider/protocol.schema.json` 2.38.0, on top of 2.37.0, lets a `kernel/export` request repeat a part's plate items (bead `bhn-tbmso`): each item is one copy of its part, so a part the BOM counts twice has two items, on one plate or on two, and the plate's 3MF holds a build item for each. The part is still defined once, in `parts` and `geometry`. No key, type or bound changes.
+        Migration note: a request that 2.37.0 accepted still validates and means what it did. A provider that predates 2.38.0 refuses a request with a repeated item with `kernel.export_failed`, so the host keeps no plate of it and fails the part's `fdm.print_readback` on the copies no published plate holds; a caller that repeats items needs a provider at 2.38.0 or later.
+        """,
+    },
+    #{
       version: "2.37.0",
       note: """
         `provider/protocol.schema.json` 2.37.0 lets kernel-build123d's `draw_sheet` draw a part on several sheets (design-v8.8 §M6.4d; bead `bhn-ap1t7`), when the host negotiated the protocol feature `multi-sheet` in `initialize`. A view's `sheet` in the part's `[drawing]` table puts it on that sheet, a detail view goes on its parent's, and the principal view is on sheet 1, with no sheet number skipped. With `multi_sheet = true`, a view that finds no room on its sheet goes to the next one before a larger sheet size is tried. A view off sheet 1 with no letter of its own is named by a reference arrow and its letter, as a rear view out of its place is. The reply's `sheet` holds every sheet, `drawing/sheet.schema.json` 0.5.0's `sheets` after the first, each with its own title block, whose Sheet field reads `n/m`. No shape of this schema changes; the wire protocol stays 1.
@@ -385,7 +392,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.37.0")
+@extension("x-version", "2.38.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
