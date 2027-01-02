@@ -32,6 +32,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.2",
+      note: """
+        `report/report.schema.json` 0.9.2 changes one description only (bead `bhn-yxku6`): a `ReportStep.tool_reach` that is `unknown` may now give `reach.timeout`, when the host stopped the build's `tool_reach` request at its hook deadline; its message names the operation, the deadline and the `[providers.timeouts]` key in `benchhand.toml` that raises it. No key, type or bound changes.
+        Migration note: none.
+        """,
+    },
+    #{
       version: "0.9.1",
       note: """
         `report/report.schema.json` 0.9.1 changes one example's text only (bead `bhn-b8h6v`): the two `check.not_built` results in the `analyses` example are worded for a person. No key, type or bound changes.
@@ -115,7 +122,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("${ID_PREFIX}report/report.schema.json")
-@extension("x-version", "0.9.1")
+@extension("x-version", "0.9.2")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -438,7 +445,7 @@ model ReportStep {
   @uniqueItems
   removes: ReportInstancePath[];
 
-  /** The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access` */
+  /** The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run`, `reach.timeout` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access` */
   tool_reach?: Process.CheckResult.CheckResult;
 }
 

@@ -29,7 +29,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.kernel.mount_stage import KernelMount
+from benchhand_core.kernel.mount_stage import KernelMount, mount_of
 from benchhand_core.kernel.sweep_stage import KernelSweep
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
@@ -43,6 +43,7 @@ from kernel.test_build_job import (
     sweep_reply,
     unlink_after_checks,
 )
+from kernel.test_build_sweep import STALLED_NOTE, passed_deadline_advice, passed_deadline_report, timed_out
 
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelMountDistanceInput"
 SEAT = (3.935, 0.0, 21.5)
@@ -252,6 +253,35 @@ def test_a_mount_the_kernel_refuses_is_unmeasured_and_the_build_goes_on(seated: 
     assert result["report"]["code"] == "kernel.query_invalid"
     assert "no solid on the child" in result["message"]
     assert (done.job.folder / "receipt.json").is_file()
+
+
+def test_a_mount_the_host_stopped_at_its_deadline_is_a_timeout_naming_the_operation_and_the_deadline(
+    seated: tuple[World, str],
+) -> None:
+    """Bead bhn-yxku6: the host's own timeout of the ``mount_distance`` request, at the 300 s default, leaves the mount
+    ``mount.timeout``, never ``mount.unmeasured``: the message names the operation, the hook, the deadline and the
+    setting to raise, and ends with the tail of the provider's standard error; the report holds the same facts beside
+    the mount's own."""
+    project, version = seated
+    stopped = mount_of("kernel-cadquery", timed_out("kernel-cadquery"))
+
+    done, _ = _build(project, version, FakeKernel(measured=lambda _request: stopped))
+
+    assert not done.failed, done.errors
+    result = _mounts(done)["j-007"]
+    assert _outcome(result) == ("unknown", "mount.timeout")
+    assert result["report"] == {
+        "joint": "j-007",
+        "point_mm": list(SEAT),
+        "tolerance_mm": 0.01,
+        **passed_deadline_report("kernel-cadquery", "mount_distance"),
+    }
+    assert result["message"] == (
+        "j-007: the mount point on base isn't measured, so it can't be judged: "
+        + passed_deadline_advice("kernel-cadquery", "mount_distance")
+        + "kernel-cadquery gave no mount distance"
+        + STALLED_NOTE
+    )
 
 
 def test_a_reply_for_another_joint_is_never_credited_to_the_mount(seated: tuple[World, str]) -> None:

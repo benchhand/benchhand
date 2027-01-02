@@ -31,13 +31,13 @@ from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, inspection_of
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome
 
-__all__ = ["MOUNT_HOOK", "MOUNT_OUT", "KernelMount", "MountKernel", "mount_of"]
+__all__ = ["MOUNT_HOOK", "MOUNT_OUT", "MOUNT_OPERATION", "KernelMount", "MountKernel", "mount_of"]
 
 MOUNT_HOOK = SWEEP_HOOK
 """``kernel/inspect``, the hook every inspection goes through."""
 MOUNT_OUT = "mount"
 """The mount distance's output folder in the job directory, fresh for its one request. The kernel writes no file."""
-_OPERATION = "mount_distance"
+MOUNT_OPERATION = "mount_distance"
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,8 @@ class KernelMount:
     provider: str
     output: KernelMountDistanceOutput | None = None
     finding: Finding | None = None
+    deadline_s: float | None = None
+    """The seconds of the hook's deadline when the call gave no output because it passed it, else None."""
 
 
 class MountKernel(Protocol):
@@ -60,5 +62,5 @@ class MountKernel(Protocol):
 
 def mount_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelMount:
     """The mount distance's result from the hook's ``outcome`` on the provider ``name``."""
-    output, finding, _deadline = inspection_of(name, outcome, _OPERATION, KernelMountDistanceOutput)
-    return KernelMount(name, output, finding)
+    output, finding, deadline = inspection_of(name, outcome, MOUNT_OPERATION, KernelMountDistanceOutput)
+    return KernelMount(name, output, finding, deadline)

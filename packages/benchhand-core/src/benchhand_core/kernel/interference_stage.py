@@ -34,6 +34,7 @@ from benchhand_core.providers.calls import HookOutcome
 __all__ = [
     "INTERFERENCE_HOOK",
     "INTERFERENCE_OUT",
+    "INTERFERENCE_OPERATION",
     "InterferenceKernel",
     "KernelInterference",
     "interference_of",
@@ -43,7 +44,7 @@ INTERFERENCE_HOOK = SWEEP_HOOK
 """``kernel/inspect``, the hook every inspection goes through."""
 INTERFERENCE_OUT = "interference"
 """The interference's output folder in the job directory, fresh for its one request. The kernel writes no file."""
-_OPERATION = "interference"
+INTERFERENCE_OPERATION = "interference"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ class KernelInterference:
     provider: str
     output: KernelInterferenceOutput | None = None
     finding: Finding | None = None
+    deadline_s: float | None = None
+    """The seconds of the hook's deadline when the call gave no output because it passed it, else None."""
 
 
 class InterferenceKernel(Protocol):
@@ -68,5 +71,5 @@ class InterferenceKernel(Protocol):
 
 def interference_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelInterference:
     """The interference's result from the hook's ``outcome`` on the provider ``name``."""
-    output, finding, _deadline = inspection_of(name, outcome, _OPERATION, KernelInterferenceOutput)
-    return KernelInterference(name, output, finding)
+    output, finding, deadline = inspection_of(name, outcome, INTERFERENCE_OPERATION, KernelInterferenceOutput)
+    return KernelInterference(name, output, finding, deadline)

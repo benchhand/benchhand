@@ -21,13 +21,14 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import KernelToolReachInput
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
-from benchhand_core.kernel.reach_stage import KernelReach
+from benchhand_core.kernel.reach_stage import KernelReach, reach_of
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
 from kernel.test_build_job import FakeKernel, late_lost, reach_reply, unlink_after_checks
+from kernel.test_build_sweep import STALLED_NOTE, passed_deadline_advice, passed_deadline_report, timed_out
 
 STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelToolReachInput"
@@ -257,6 +258,37 @@ def test_a_call_that_gives_no_reply_leaves_the_step_not_run_and_the_build_goes_o
         "heat_set_head_bushing's tool path isn't shown to be clear: soldering iron: kernel-build123d gave no tool reach: refused"
     )
     assert (done.job.folder / "receipt.json").is_file()
+
+
+def test_a_reach_the_host_stopped_at_its_deadline_is_a_timeout_naming_the_operation_and_the_deadline(
+    iron: tuple[World, str],
+) -> None:
+    """Bead bhn-yxku6: the host's own timeout of the ``tool_reach`` request, at the 300 s default, leaves the step
+    ``reach.timeout``, never ``reach.not_run``: the message names the operation, the hook, the deadline and the
+    setting to raise, and ends with the tail of the provider's standard error; the tool's report holds the same
+    facts."""
+    project, version = iron
+    stopped = reach_of("kernel-build123d", timed_out("kernel-build123d"))
+
+    done = _build(project, version, FakeKernel(reached=lambda _request: stopped))
+
+    [result] = _results(done).values()
+    assert (result["status"], result["reason"]) == ("unknown", "reach.timeout")
+    assert result["report"] == {
+        "accesses": [
+            {
+                "tool": "soldering iron",
+                "reason": "reach.timeout",
+                **passed_deadline_report("kernel-build123d", "tool_reach"),
+            }
+        ]
+    }
+    assert result["message"] == (
+        "heat_set_head_bushing's tool path isn't shown to be clear: soldering iron: "
+        + passed_deadline_advice("kernel-build123d", "tool_reach")
+        + "kernel-build123d gave no tool reach"
+        + STALLED_NOTE
+    )
 
 
 def test_a_tool_known_by_name_only_stays_unknown_and_the_kernel_is_never_asked(

@@ -315,10 +315,14 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.field_image import FieldImage, caption_of, image_role, is_image_role
-from benchhand_core.kernel.interference_stage import INTERFERENCE_OUT, InterferenceKernel
+from benchhand_core.kernel.interference_stage import (
+    INTERFERENCE_OPERATION,
+    INTERFERENCE_OUT,
+    InterferenceKernel,
+)
 from benchhand_core.kernel.keys import Admitting, EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
-from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
+from benchhand_core.kernel.mount_stage import MOUNT_OPERATION, MOUNT_OUT, MountKernel
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, ProviderUnkeyed, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
@@ -336,7 +340,7 @@ from benchhand_core.kernel.process_stage import (
     resolved_snapshots,
     run_stage,
 )
-from benchhand_core.kernel.reach_stage import INSERTION_OUT, REACH_OUT, ReachKernel
+from benchhand_core.kernel.reach_stage import INSERTION_OUT, REACH_OPERATION, REACH_OUT, ReachKernel
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
@@ -2193,7 +2197,7 @@ def _interference(
     """Send the one ``interference`` request over the scene the assembly was built from, and judge each pair of it
     (:func:`~benchhand_core.checks.interference.interference_results`); each subject is ``interference.not_run`` when
     there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
-    reply."""
+    reply, and ``interference.timeout`` when the host stopped the request at its hook deadline (bead bhn-yxku6)."""
     request = _interference_request(built, call, interfaces)
     if isinstance(request, str):
         return interfering.not_run(subjects, request)
@@ -2207,6 +2211,9 @@ def _interference(
     if isinstance(body, str):
         return interfering.not_run(subjects, body)
     reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
+    if reply.output is None and reply.finding is not None and reply.deadline_s is not None:
+        passed = (reply.provider, reply.deadline_s, INTERFERENCE_OPERATION)
+        return interfering.timed_out(subjects, *_deadline_passed(passed, reply.finding, "interference"))
     if reply.output is None:
         why = f"{reply.provider} gave no interference" + (
             f": {reply.finding.message}" if reply.finding else ""
@@ -2432,21 +2439,30 @@ def _past_deadline(
     joints: Mapping[str, ProjectJoint], provider: str, seconds: float, finding: Finding
 ) -> list[CheckResult]:
     """Each side ``sweep.timeout`` because the host stopped the sweep at its hook deadline of ``seconds`` (bead
-    bhn-kfh1w), as the call's ``finding`` says: the message opens with the operation, the provider, the hook, the
-    deadline and the ``benchhand.toml`` key that raises it, and ends with the tail of the provider's standard error
-    the finding kept; the report holds them, but the tail."""
-    key = f"{provider}:{SWEEP_HOOK}"
-    advice = deadline_advice(provider, SWEEP_HOOK, seconds, SWEEP_OPERATION)
+    bhn-kfh1w), as the call's ``finding`` says (:func:`_deadline_passed`)."""
+    passed = (provider, seconds, SWEEP_OPERATION)
+    return sweeping.timed_out(joints, *_deadline_passed(passed, finding, "sweep, so the side isn't judged"))
+
+
+def _deadline_passed(
+    passed: tuple[str, float, str], finding: Finding, gave: str
+) -> tuple[str, dict[str, Any]]:
+    """Why a ``kernel/inspect`` request the host stopped at its hook deadline gave no ``gave``, and the report of it
+    (beads bhn-kfh1w, bhn-yxku6). ``passed`` is the provider, the deadline's seconds and the operation asked, and
+    ``finding`` the call's. The message opens with the operation, the provider, the hook, the deadline and the
+    ``benchhand.toml`` key that raises it, and ends with the tail of the provider's standard error the finding kept;
+    the report holds them, but the tail."""
+    provider, seconds, operation = passed
+    advice = deadline_advice(provider, SWEEP_HOOK, seconds, operation)
     report = {
         "code": finding.code,
         "provider": provider,
         "hook": SWEEP_HOOK,
-        "operation": SWEEP_OPERATION,
+        "operation": operation,
         "deadline_s": seconds,
-        "setting": key,
+        "setting": f"{provider}:{SWEEP_HOOK}",
     }
-    why = f"{advice}. {provider} gave no sweep, so the side isn't judged{stderr_note_of(finding.message)}"
-    return sweeping.timed_out(joints, why, report)
+    return f"{advice}. {provider} gave no {gave}{stderr_note_of(finding.message)}", report
 
 
 def _geometry(built: _Rows, scene: Built) -> list[dict[str, Any]] | str:
@@ -2477,7 +2493,8 @@ def _mounts(
     """Send the one ``mount_distance`` request over the scene the assembly was built from, and judge each mount
     the record declares (:func:`~benchhand_core.checks.mount.mount_results`); each is ``mount.unmeasured`` when
     there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
-    reply. A joint that declares no mount is no mount here."""
+    reply, and ``mount.timeout`` when the host stopped the request at its hook deadline (bead bhn-yxku6). A joint
+    that declares no mount is no mount here."""
     declared = mounting.mounts_of(joints)
     if not declared:
         return []
@@ -2493,6 +2510,9 @@ def _mounts(
         finding = reply.finding
         if finding is None:
             return mounting.not_measured(declared, f"{reply.provider} gave no mount distance")
+        if reply.deadline_s is not None:
+            passed = (reply.provider, reply.deadline_s, MOUNT_OPERATION)
+            return mounting.timed_out(declared, *_deadline_passed(passed, finding, "mount distance"))
         why = f"{reply.provider} gave no mount distance: {finding.message}"
         return mounting.not_measured(declared, why, {"code": finding.code})
     instances = (
@@ -2527,7 +2547,8 @@ def _reaches(kernel: ReachKernel, built: _Rows, call: BuildCall, expected: Expec
     """One ``assembly.tool_reach`` result for each step the set expects it of, in its order (:mod:`benchhand_core.checks.
     reach`): the one ``tool_reach`` request over the scene the assembly was built from, with each step's state from the
     record the build pinned. A step the plan doesn't give is ``reach.not_run``, as every step is while there is no built
-    assembly, a cancel came first, the request breaks its contract or the call gives no usable reply."""
+    assembly, a cancel came first, the request breaks its contract or the call gives no usable reply; it is
+    ``reach.timeout`` when the host stopped the request at its hook deadline (bead bhn-yxku6)."""
     plan = reach_plan(built.pinned)
     given = {} if isinstance(plan, str) else {each.step: each for each in plan}
     gap = plan if isinstance(plan, str) else "the project's steps give it no tool access to ask"
@@ -2551,8 +2572,8 @@ def _reaches(kernel: ReachKernel, built: _Rows, call: BuildCall, expected: Expec
     asked = reaching.ask(steps, instances, geometry)
     if asked.request is None:
         return reaching.reach_results(asked, (None, "no tool access of it can be asked"), instances)
-    why = _reach_sent(kernel, built, asked)
-    return reaching.reach_results(asked, why, instances)
+    output, why, deadline = _reach_sent(kernel, built, asked)
+    return reaching.reach_results(asked, (output, why), instances, deadline=deadline)
 
 
 def _insertions(
@@ -2563,7 +2584,7 @@ def _insertions(
     each inserted part along its step's direction over the scene the assembly was built from, with each step's state
     from the record the build pinned. A step the plan doesn't give is ``insertion.not_run``, as every step is while
     there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
-    reply."""
+    reply, and ``insertion.timeout`` when the host stopped the request at its hook deadline (bead bhn-yxku6)."""
     plan = insertion_plan(built.pinned)
     given = {} if isinstance(plan, str) else {each.step: each for each in plan}
     gap = plan if isinstance(plan, str) else "the project's steps give it no insertion to sweep"
@@ -2592,8 +2613,10 @@ def _insertions(
         return reaching.reach_results(
             asked, (None, "no insertion of it can be swept"), instances, insertion=True
         )
-    why = _reach_sent(kernel, built, asked, (INSERTION_OUT, inserting.CHECK, "insertion path"))
-    return reaching.reach_results(asked, why, instances, insertion=True)
+    output, why, deadline = _reach_sent(
+        kernel, built, asked, (INSERTION_OUT, inserting.CHECK, "insertion path")
+    )
+    return reaching.reach_results(asked, (output, why), instances, insertion=True, deadline=deadline)
 
 
 def _reach_sent(
@@ -2601,26 +2624,32 @@ def _reach_sent(
     built: _Rows,
     asked: reaching.Asked,
     where: tuple[str, str, str] = (REACH_OUT, reaching.CHECK, "tool reach"),
-) -> tuple[KernelToolReachOutput | None, str]:
-    """The kernel's output for ``asked``'s request, or None and why there is none. ``where`` is the request's folder
-    in the job directory, the check it answers and what the reply gives."""
+) -> tuple[KernelToolReachOutput | None, str, dict[str, Any] | None]:
+    """The kernel's output for ``asked``'s request, or None and why there is none, with the report of the hook
+    deadline the host stopped it at when that is why (:func:`_deadline_passed`), else None. ``where`` is the
+    request's folder in the job directory, the check it answers and what the reply gives."""
     out, check, noun = where
     try:
         request = KernelToolReachInput.model_validate(asked.request)
     except ValidationError as refusal:
         first = refusal.errors()[0]
         at = ".".join(str(part) for part in first["loc"])
-        return None, f"its request breaks the kernel's contract at {at}: {first['msg']}"
+        return None, f"its request breaks the kernel's contract at {at}: {first['msg']}", None
     folder = make_new_job_folder(built.job, out)
     if isinstance(folder, Finding):
-        return None, folder.message
+        return None, folder.message, None
     built.inspected[check] = frozenset(each.pn for each in request.geometry)
     reply = kernel.reach(assembling_kernel(built.kernels), built.job.folder / out, request)
+    if reply.output is None and reply.finding is not None and reply.deadline_s is not None:
+        built.served.add(reply.provider)  # it ran, as a swept joint's timeout does
+        return None, *_deadline_passed(
+            (reply.provider, reply.deadline_s, REACH_OPERATION), reply.finding, noun
+        )
     if reply.output is None:
         found = reply.finding.message if reply.finding is not None else "no output"
-        return None, f"{reply.provider} gave no {noun}: {found}"
+        return None, f"{reply.provider} gave no {noun}: {found}", None
     built.served.add(reply.provider)
-    return reply.output, ""
+    return reply.output, "", None
 
 
 def _sweep_request(

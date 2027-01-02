@@ -13,8 +13,8 @@ only the declared point: the bore, shank and contact patch of the prototype's #3
 
 Fail closed. A mount the reply doesn't measure, or measures twice, or measures with an occurrence or a part number other
 than the one the joint names, at a world point other than the mount point through the parent's placement, or with a
-distance that isn't a finite number, is ``unknown`` with ``mount.unmeasured``. A joint with no
-mount gets no result. ``distance <= TOLERANCE_MM`` passes: the figure is the kernel's exact one, so a point exactly the
+distance that isn't a finite number, is ``unknown`` with ``mount.unmeasured``, and a request the host stopped at its
+hook deadline ``unknown`` with ``mount.timeout``. A joint with no mount gets no result. ``distance <= TOLERANCE_MM`` passes: the figure is the kernel's exact one, so a point exactly the
 tolerance away is within it.
 
 This module builds the kernel's request from the record and judges its reply. It runs neither."""
@@ -40,6 +40,7 @@ from benchhand_core.kernel.scene import Instance
 __all__ = [
     "CHECK",
     "OFF_CONTACT",
+    "TIMEOUT",
     "TOLERANCE_MM",
     "UNMEASURED",
     "Mount",
@@ -47,11 +48,13 @@ __all__ = [
     "mount_results",
     "mounts_of",
     "not_measured",
+    "timed_out",
 ]
 
 CHECK: Final = "mount"
 OFF_CONTACT: Final = "mount.off_contact"
 UNMEASURED: Final = "mount.unmeasured"
+TIMEOUT: Final = "mount.timeout"
 WORLD_TOLERANCE_MM: Final = 1e-6
 """How far the reply's world point may differ from the one the host computes: only the rounding of the arithmetic."""
 TOLERANCE_MM: Final = 0.01
@@ -110,12 +113,29 @@ def not_measured(
     mounts: Sequence[Mount], why: str, report: dict[str, Any] | None = None
 ) -> list[CheckResult]:
     """An ``unknown`` result with ``mount.unmeasured`` for each of ``mounts``, when the build couldn't send the
-    request or its kernel gave no usable reply: ``why`` says which, and ``report`` adds what the call gave."""
+    request or its kernel gave no usable reply: ``why`` says which, and ``report`` adds what the call gave. A request
+    the host stopped at its hook deadline is :func:`timed_out`'s ``mount.timeout`` instead."""
     found = []
     for mount in mounts:
         result = _unmeasured(mount, why)
         found.append(result.model_copy(update={"report": {**(result.report or {}), **(report or {})}}))
     return found
+
+
+def timed_out(mounts: Sequence[Mount], why: str, report: dict[str, Any]) -> list[CheckResult]:
+    """An ``unknown`` result with ``mount.timeout`` for each of ``mounts``, when the host stopped the mount distance
+    request at its hook deadline: ``why`` names the operation, the deadline and the setting that raises it, and
+    ``report`` adds them to each mount's own (bead bhn-yxku6)."""
+    return [
+        _result(
+            mount,
+            CheckResultStatus.unknown,
+            TIMEOUT,
+            f"{mount.joint}: the mount point on {mount.parent} isn't measured, so it can't be judged: {why}",
+            report,
+        )
+        for mount in mounts
+    ]
 
 
 def _distance(distance: float) -> str:
