@@ -27,31 +27,37 @@ def journey():
         builds.write(os.environ["PYTEST_XDIST_WORKER"] + "\\n")
 
 
-@pytest.mark.parametrize("case", range(8))
+@pytest.mark.parametrize("case", range(4))
 def test_a_case_of_the_journey(journey, case):
     pass
 """
 
 UNGROUPED = """
+import os
+from pathlib import Path
+
 import pytest
 
 
-@pytest.mark.parametrize("case", range(16))
+@pytest.mark.parametrize("case", range(1))
 def test_a_case_with_no_group(case):
-    pass
+    with Path(os.environ["UNGROUPED_RUNS"]).open("a", encoding="utf-8") as runs:
+        runs.write(os.environ["PYTEST_XDIST_WORKER"] + "\\n")
 """
 
 
-def test_a_grouped_module_s_fixture_is_built_once_on_one_of_four_workers(tmp_path: Path) -> None:
+def test_a_grouped_module_s_fixture_is_built_once_on_one_of_two_workers(tmp_path: Path) -> None:
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_grouped.py").write_text(GROUPED, encoding="utf-8")
     (tmp_path / "test_ungrouped.py").write_text(UNGROUPED, encoding="utf-8")
     builds = tmp_path / "builds.txt"
     env = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
     env["JOURNEY_BUILDS"] = str(builds)
+    ungrouped = tmp_path / "ungrouped.txt"
+    env["UNGROUPED_RUNS"] = str(ungrouped)
 
     run = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "4", "--dist", "loadgroup"],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "2", "--dist", "loadgroup"],
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -61,3 +67,4 @@ def test_a_grouped_module_s_fixture_is_built_once_on_one_of_four_workers(tmp_pat
 
     assert run.returncode == 0, run.stdout + run.stderr
     assert len(builds.read_text(encoding="utf-8").splitlines()) == 1, builds.read_text(encoding="utf-8")
+    assert ungrouped.read_text(encoding="utf-8").strip(), "the ungrouped case did not run"

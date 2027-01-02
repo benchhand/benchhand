@@ -265,7 +265,7 @@ Option (c), no skipping and only parallelism, is the choice. A hash stamp would 
 | Lint (Python) | ruff | ruff; add `S` and `C901` | ruff `E F W I B UP C901 PLR*` | Kept. Ruff `S` (security) is not enabled: a recommendation below. |
 | Types (Python) | none (slopvac has no Python types gate) | pyright or mypy, strict for new code | `[tool.pyright]` configured but never run; mypy in the dev group, never run; 1,800 errors when run, nearly all in `reference/` | Added pyright 1.1.414 (`just typecheck-python`), scoped to `packages/`, `tests/`, `tools/`. 0 errors. Pre-push and CI. |
 | Types (TypeScript) | harness-plugins `tsc` | `tsc --noEmit` | `task typecheck` (ui) | Kept as `task typecheck-ui`. `task typecheck` runs both. |
-| Tests | slopvac pytest; platevault nextest | `pytest -x` in CI | `uv run pytest`, wheel tests | Kept. `task test-fast` (`packages/` with xdist, pytest-xdist 3.8.0) added for pre-push. |
+| Tests | slopvac pytest; platevault nextest | `pytest -x` in CI | `uv run pytest`, wheel tests | Kept. `task test-fast` (`packages/` with pytest-xdist; `pyproject.toml` pins it) added for pre-push. |
 | Coverage | slopvac and platevault have coverage workflows (Rust) | Python coverage reported | None | Added pytest-cov 7.1.0 (`task test-coverage`). The CI summary lists files below 100%. No threshold. |
 | Dead code | none for Python | vulture at 100% confidence with reviewed exceptions | None | Added vulture 2.16 at 60% confidence, which finds unused functions, classes and variables, not just unused arguments. Config and reasons in `[tool.vulture]`. Pre-push and CI. |
 | Duplicate code | none | `jscpd` as a report, not a gate | None | Recommend only. Run `jscpd` once as a report on `packages/` and `tools/` before choosing a threshold. |
