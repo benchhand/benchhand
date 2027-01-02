@@ -36,15 +36,29 @@ WAITING = {
 
 
 def test_a_module_that_waits_for_a_later_slice_keeps_its_row_checked() -> None:
-    table, beads = merge_shards(load_shards(TABLE_PATH)), load_beads()
-    assert check_inventory(REPO_ROOT, table, beads) == []
-    rows = {row["path"]: row.get("bead") for row in table["module"]}
-    assert {path: rows[path] for path in WAITING} == WAITING
+    rows = {row["path"]: row.get("bead") for row in merge_shards(load_shards(TABLE_PATH))["module"]}
+    assert {path: rows.get(path) for path in WAITING} == WAITING
+
+
+def test_a_module_a_later_slice_names_is_in_scope_without_a_scan_finding_it(tmp_path: Path) -> None:
+    """A controlled tree, not the checked-out one: whether every module of the whole tree has its row is the
+    release gate's check (`task inventory-check`, docs/testing.md), so a pull request that adds a test module
+    doesn't fail here."""
+    repo = _repo(tmp_path)
+    waiting = "packages/p/tests/test_waits.py"
+    (repo / waiting).parent.mkdir(parents=True)
+    (repo / waiting).write_text("def test_w() -> None:\n    pass\n", encoding="utf-8")
+    (repo / BEADS_FILE).write_text('[[bead]]\nid = "M1.2"\n\n[[bead]]\nid = "M5.7a"\n', encoding="utf-8")
+    deleted = f'[[deleted]]\nslice = "M5.7a"\nmodules = ["yaml"]\ntests = ["{waiting}"]\n'
+    row = f'[[module]]\npath = "{waiting}"\ndisposition = "port"\nbead = "M5.7a"\nreason = "r"\n'
+    shard = repo / TABLE_FOLDER / "tests-root.toml"
+    shard.write_text(f"{shard.read_text(encoding='utf-8')}\n{deleted}", encoding="utf-8")
+    (repo / TABLE_FOLDER / "p-root.toml").write_text(row, encoding="utf-8")
+    table, beads = merge_shards(load_shards(repo / TABLE_FOLDER)), load_beads(repo / BEADS_FILE)
+    assert check_inventory(repo, table, beads) == []
     without = copy.deepcopy(table)
-    without["module"] = [row for row in without["module"] if row["path"] not in WAITING]
-    assert check_inventory(REPO_ROOT, without, beads) == sorted(
-        Problem("row.missing", path, f"slice {slice_}") for path, slice_ in WAITING.items()
-    )
+    without["module"] = [each for each in without["module"] if each["path"] != waiting]
+    assert check_inventory(repo, without, beads) == [Problem("row.missing", waiting, "slice M5.7a")]
 
 
 def test_an_entry_that_names_a_missing_test_module_fails() -> None:
