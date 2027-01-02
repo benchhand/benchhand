@@ -53,6 +53,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical
 from benchhand_contracts.models.project.part_schema import LoadCase, PartFile
+from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_provider import contract
 
@@ -193,6 +194,8 @@ class Analysed:
     """The picture of each case solved here whose provider drew one (:func:`_draw`), by part number and case id."""
     image_errors: dict[tuple[str, str], str] = field(default_factory=dict)
     """Why a case solved here that was asked for a picture has none, by part number and case id."""
+    requirements: RequirementsFile | None = None
+    """The record's requirements, whose displacement limits judge ``fea.stiffness``."""
 
     def add(self, pn: str, found: Sequence[CheckResult]) -> None:
         self.results.setdefault(pn, []).extend(found)
@@ -255,7 +258,8 @@ def tools_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
     """Both checks of each case of ``pn`` unknown with ``fea.solver_failed``, for a build whose probe after the
     solves found other tools than the one before them: no level of it may be credited."""
     why = (
-        "the solver's tools changed while the build solved it, so its levels may come from two installations"
+        "the FEA solver was updated while the build ran, so its mesh levels may come from two versions. Build "
+        "again"
     )
     return [
         each for case in part.load_case or [] for each in unknown_results(pn, case.id, SOLVER_FAILED, why)
@@ -283,11 +287,13 @@ def analyse(  # noqa: PLR0913 - the stage's own inputs, each keyword-only
     cancelled: Callable[[], bool],
     cached: Mapping[str, Sequence[AnalysisReport]] | None = None,
     images: bool = False,
+    requirements: RequirementsFile | None = None,
 ) -> Analysed:
     """Solve and judge every load case of ``parts``. ``mechanical`` gives a part's material data; ``cached`` the
     reports a reused part's cache entry holds, by part number, which are judged with no solve. With ``images``, each
-    case solved here that reached a report is also drawn at its finest level (:func:`_draw`)."""
-    done = Analysed()
+    case solved here that reached a report is also drawn at its finest level (:func:`_draw`). ``requirements`` give
+    the displacement limits ``fea.stiffness`` is judged by."""
+    done = Analysed(requirements=requirements)
     for each in parts:
         material = mechanical(each.part)
         reused = (cached or {}).get(each.pn)
@@ -328,7 +334,8 @@ def _cached(reports: Sequence[AnalysisReport], case: LoadCase) -> AnalysisReport
 
 def _judge(done: Analysed, report: AnalysisReport, material: MaterialMechanical | None) -> None:
     done.reports[(report.part, report.load_case)] = report
-    done.add(report.part, results(report, None if material is None else material.strength_mpa))
+    strength = None if material is None else material.strength_mpa
+    done.add(report.part, results(report, strength, done.requirements))
 
 
 def _features(case: LoadCase) -> list[str]:
@@ -350,10 +357,13 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
     files, cancelled = ports
     pn = part.pn
     if material is None or material.e_mpa is None or material.nu is None:
-        why = "its material states no e_mpa and nu under [<id>.mechanical], which a solve needs"
+        why = "its material states no e_mpa and nu in its [mechanical] table in materials.toml, which the analysis needs"
         return unknown_results(pn, case.id, MATERIAL_MISSING, why), None
     if part.step is None or part.features is None or part.diagonal_mm is None:
-        why = "its build gave no verified STEP, no features.json or no bounds, so its features resolve to no face"
+        why = (
+            "the build gave no verified STEP model, features.json or size for the part, so the load case's faces "
+            "can't be found. Fix the part's build first"
+        )
         return unknown_results(pn, case.id, FEATURE_UNKNOWN, why), None
     exclude = case.exclude_mm if case.exclude_mm is not None else DEFAULT_EXCLUDE_MM
     study = Study(pn, case.id, exclude, _features(case), material.strength_mpa, [])
@@ -362,7 +372,11 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
         solved, kept = _levels(solver, study, (inputs, case, material, part.diagonal_mm), files, cancelled)
     except _Stop as stop:
         if stop.code == SOLVER_MISSING:  # no solve ran, so there is no report (``solver/analysis``)
-            return unknown_results(pn, case.id, SOLVER_MISSING, str(stop)), None
+            why = (
+                f"the FEA solver (gmsh and CalculiX) isn't available: {stop}. Run `benchhand doctor` to see what is "
+                "missing, then `benchhand setup` to install it"
+            )
+            return unknown_results(pn, case.id, SOLVER_MISSING, why), None
         return study.failed(stop.code), None
     report = study.report(_loads(case, solved), solved["reactionN"])
     if not images:

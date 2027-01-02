@@ -209,7 +209,8 @@ def unfold_check(i: Inputs) -> CheckResult:
     output = unfolded.output
     if unfolded.reason == PROVIDER_OUTDATED:
         message = (
-            f"{pn} isn't unfolded: the sheet provider is too old for the K and checks the plugin asks for"
+            f"{pn} isn't unfolded: the installed sheet provider is too old for the K factor and checks asked for. "
+            "Run `benchhand setup` to update it"
         )
         return finish(pn, UNFOLD, [unknown(message, PROVIDER_OUTDATED)])
     if unfolded.inconsistent is not None:
@@ -445,13 +446,17 @@ def _sequence_step(i: Inputs, plan: Mapping[str, Any]) -> tuple[Step, dict[str, 
             if plan["unchecked"]
             else ""
         )
-        message = f"flatmat proposes the bend order {order} ({plan['nodes']} nodes){left}; a proposal proves nothing"
+        message = (
+            f"flatmat proposes the bend order {order} ({plan['nodes']} nodes){left}; it is only a proposal, so check "
+            "it on the press brake, then waive sheet.bend_sequence at release"
+        )
         return unknown(message, SEQUENCE_UNPROVEN), report
     collisions = [_collision_text(each) for each in plan["collisions"]]
     report["collisions"] = list(plan["collisions"])
     if plan["nodes"] >= SEARCH_NODE_LIMIT:
         message = (
-            f"flatmat's search stopped at {plan['nodes']} nodes without an order, so none isn't ruled out"
+            f"flatmat's bend-order search stopped after {plan['nodes']} steps without finding an order, so an order "
+            "may still exist"
         )
         return unknown(message, SEARCH_LIMIT), report
     if not collisions:
@@ -589,7 +594,7 @@ def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     if largest > machine.max_force_kn + _FORCE_ROUNDING:
         message = (
             f"the largest bend force of {pn} is {_wire(largest)} kN, over the press brake's {machine.max_force_kn:g} kN, "
-            "though flatmat lists no DFM_TONNAGE"
+            "though flatmat didn't flag it"
         )
         return Step(CheckResultStatus.fail, message, CheckResultBasis.machine)
     message = f"the largest bend force is {largest:g} kN of the press brake's {machine.max_force_kn:g} kN"

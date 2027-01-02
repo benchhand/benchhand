@@ -32,6 +32,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.1",
+      note: """
+        `report/report.schema.json` 0.9.1 changes one example's text only (bead `bhn-b8h6v`): the two `check.not_built` results in the `analyses` example are worded for a person. No key, type or bound changes.
+        Migration note: none.
+        """,
+    },
+    #{
       version: "0.9.0",
       note: """
         `report/report.schema.json` (version `0.9.0`) is provisional. It adds the required `sheet`: one `ReportSheetPart` per made part of the `sheet` process, in part-number order (design-v8.7 §§6 Sheet metal, 10; M4.16, bead `bhn-hdcaj.16`). Each holds the part's matched `sheet.*` results in the plugin's check order, each with `release`: `no waiver needed` for `pass` or `not_applicable`, `waiver required` for `warn` or `unknown`, and `no waiver clears it` for `fail`. The report shows that a pair needs a waiver, never a waiver or its reason: only `manifest.json` holds those [C-53]. A part whose `sheet.unfold` passed adds its `flat` (the thickness, the flat size and area, and the bend table of `cut/<PN>.bends.json`, one `provider/protocol` `CadAppUnfoldBend` per bend). A part whose `sheet.k_factor` judged a K adds its `k`: the K, the bend-table row it came from or why none matched, its convention and its source. A part with a bend order flatmat proposes adds its `order`: the bends in order, the steps, the bends flatmat left unchecked, the search's nodes and what flatmat's model leaves out. `report/index.html` and `report/report.pdf` show the section, the bend table among it. It is empty when no made part is sheet.
@@ -108,7 +115,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("${ID_PREFIX}report/report.schema.json")
-@extension("x-version", "0.9.0")
+@extension("x-version", "0.9.1")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -563,7 +570,7 @@ union ReportSweepSide {
       subject: "project",
       status: "unknown",
       reason: "check.not_built",
-      message: "fea.strength isn't built yet, so nothing assessed it on project",
+      message: "fea.strength isn't available in this version of benchhand, so it didn't run on project",
     },
     stiffness: #{
       milestone: "build",
@@ -571,7 +578,7 @@ union ReportSweepSide {
       subject: "project",
       status: "unknown",
       reason: "check.not_built",
-      message: "fea.stiffness isn't built yet, so nothing assessed it on project",
+      message: "fea.stiffness isn't available in this version of benchhand, so it didn't run on project",
     },
   }
 );

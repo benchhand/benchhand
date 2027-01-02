@@ -13,7 +13,8 @@ trace: [spec-017/US3, spec-017/FR-018, spec-017/FR-019, spec-017/FR-020, tools/e
 ## Goal
 After the lamp's release, the owner asks for the base to be made 10 mm wider. The agent changes the base part,
 shows the change against the release, and takes the change through a new save, build, approval and release. The wider
-base fails its mass target, so the owner raises the target before the release. Done means a second release whose
+base's nominal mass is over its mass target, and as the base prints below 100 % infill that mass is only an upper
+bound, so the gate can't judge it; the owner raises the target before the release. Done means a second release whose
 approval is new, while the first release still verifies.
 
 ## Preconditions
@@ -45,12 +46,12 @@ approval is new, while the first release still verifies.
 - **Expect:** the job ends `succeeded`.
 
 ### S7 — The release gate catches the heavier base {#S7}
-- **Do:** ask for the release view of 0.1.1, try to approve it with the first release's view digest, then with
-  its own digest and a waiver of every waivable check.
+- **Do:** ask for the release view of 0.1.1, then try to approve it with the first release's view digest and a
+  waiver of every waivable check.
 - **Expect:** the view is ok, its digest isn't the first release's, and it lists LMP-0001's `mass_target` as
-  failed: the wider base weighs more than its 313 g target allows.
-- **Expect (negative):** the approval with the old digest is refused with `release.stale`. The approval with the
-  new digest is refused with `release.blocked`, naming `mass_target`, since waivers can't cover a failed check.
+  waivable and `unknown`, not failed: the wider base's nominal solid mass is over its 313 g target, but the base
+  prints below 100 % infill, so the printed part may weigh less (`mass.upper_bound`).
+- **Expect (negative):** the approval with the old digest is refused with `release.stale`.
 
 ### S8 — Raise the base's mass target {#S8}
 - **Do:** the owner accepts the heavier base: read the base part again and edit its mass target from 313 g to
@@ -73,7 +74,7 @@ approval is new, while the first release still verifies.
 ## Success criteria
 - SC1: J01's 11 steps and all 10 steps here pass on one copy in one run (P1, S2 to S11).
 - SC2: no approval reaches a release it wasn't given for: the first release's digest is refused for 0.1.1, and
-  0.1.1's failed mass target can't be approved (S7).
+  0.1.1's over-target nominal mass reads as unknown, never as a pass or a fail (S7).
 - SC3: 0.1.0 still verifies after the second release (S11).
 
 ## Known gaps

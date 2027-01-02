@@ -15,12 +15,14 @@ a file's name, ``record.too_large`` past the cap and ``record.empty`` for a blob
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import BaseModel
 
@@ -31,7 +33,7 @@ from benchhand_core.project.assembly import (
     assembly_of,
     split_files,
 )
-from benchhand_core.project.load import FileKind, Loaded, judge
+from benchhand_core.project.load import PART, FileKind, Loaded, judge, part_file
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.read import (
     TOML_CAP_BYTES,
@@ -49,6 +51,7 @@ __all__ = [
     "DECLARATION_UNREAD",
     "CommittedVersion",
     "committed_assembly",
+    "committed_parts",
     "committed_version",
     "load_committed",
     "read_blob",
@@ -127,6 +130,17 @@ def load_committed[T: BaseModel](tree: pygit2.Tree, relative: str, kind: FileKin
     if isinstance(text, Finding):
         return Loaded(relative, None, None, (text,))
     return judge(relative, text, kind)
+
+
+def committed_parts(tree: pygit2.Tree, pns: Iterable[str]) -> dict[str, PartFile]:
+    """The ``part.toml`` of each part ``pns`` names in the version's ``tree``, by part number, as
+    :func:`load_committed` loads it; a part whose file doesn't load is left out."""
+    found: dict[str, PartFile] = {}
+    for pn in sorted(pns):
+        loaded = load_committed(tree, part_file(pn), PART)
+        if loaded.model is not None:
+            found[pn] = loaded.model
+    return found
 
 
 def committed_assembly(tree: pygit2.Tree) -> Loaded[AssemblyFile]:

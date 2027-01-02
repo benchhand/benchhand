@@ -296,7 +296,7 @@ def test_an_item_past_lib3mf_s_precision_is_never_a_pass_and_names_its_part(tmp_
     assert readback["status"] == "unknown"
     assert readback["reason"] == "readback.not_compared"
     assert [(each["field"], each["pn"]) for each in readback["failures"]] == [("plate.read", TALL)]
-    assert "lib3mf" in readback["failures"][0]["message"]
+    assert "32-bit coordinates" in readback["failures"][0]["message"]
 
 
 def test_a_part_near_the_origin_still_passes_and_so_does_its_exact_edge_contact(tmp_path: Path) -> None:

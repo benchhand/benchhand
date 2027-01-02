@@ -20,11 +20,11 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 
-from benchhand_core.checks.fea import withhold_legacy_pass
+from benchhand_core.checks.credit import credited_rows
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
 from benchhand_core.preview.api_reply import NOT_BUILT, NOT_FOUND, READ_FAILED, ApiError
 from benchhand_core.preview.kept import KeptBuilds
-from benchhand_core.project.committed import read_blob
+from benchhand_core.project.committed import committed_parts, read_blob
 from benchhand_core.project.read import Refused
 from benchhand_core.project.store import Store
 from benchhand_core.project.versions import VersionTag, read_manifest, tree_prefix
@@ -129,12 +129,13 @@ def build_file(saved: Saved, build: AttachedBuild, name: str) -> bytes:
 
 def build_checks(saved: Saved, build: AttachedBuild) -> BuildChecks:
     """The ``checks.json`` of ``build``, which must be this version's: a document of another version commit, or one
-    that doesn't fit its contract, is ``serve.read_failed``. A whole-part ``fea.strength`` pass an older build
-    published reads as unknown, as the build's own credit reads it."""
+    that doesn't fit its contract, is ``serve.read_failed``. A ``pass`` an older build published that the current checks
+    don't give reads as unknown, judged against this version's ``part.toml`` files, as the build's own credit and
+    ``release.prepare`` read it (:func:`~benchhand_core.checks.credit.credited_rows`)."""
     document = BuildChecks.model_validate_json(build_file(saved, build, _CHECKS)).model_dump(
         mode="json", by_alias=True, exclude_unset=True
     )
-    document["checks"] = withhold_legacy_pass(document["checks"])
+    document["checks"] = credited_rows(document["checks"], committed_parts(saved.tree, saved.manifest.parts))
     checks = BuildChecks.model_validate(document)
     if checks.version_commit != str(saved.commit):
         message = f"the checks of the build of version {saved.version} name another version commit"

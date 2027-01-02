@@ -101,7 +101,10 @@ def test_a_thin_wedge_of_plate_reads_as_thin_and_fails_the_nozzle(world: World) 
     found = _judged(row)
     assert found.status.value == "fail"
     assert found.basis is not None
-    assert "a sampled wall of" in found.message and "is under the 0.4 mm limit" in found.message
+    assert (
+        "a wall measures" in found.message
+        and "under the 0.4 mm set as the least feature this machine prints" in found.message
+    )
 
 
 def test_the_same_wedge_blunted_to_the_nozzle_passes(world: World) -> None:

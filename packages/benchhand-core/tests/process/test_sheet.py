@@ -235,7 +235,7 @@ def test_a_search_flatmat_cut_short_at_its_node_limit_is_unknown_with_bend_searc
     assert (sequence.status.value, sequence.reason) == ("unknown", "bend.search_limit")
     assert sequence.report is not None and sequence.report["nodes"] == 2000
     assert sequence.message == (
-        "flatmat's search stopped at 2000 nodes without an order, so none isn't ruled out"
+        "flatmat's bend-order search stopped after 2000 steps without finding an order, so an order may still exist"
     )
     assert results("box", tmp_path)["bend_sequence"].report["nodes"] == 3  # type: ignore[index]
 
@@ -430,7 +430,7 @@ def test_a_force_over_the_brakes_capacity_fails_other_rules_whatever_flatmat_lis
     assert found.status.value == status
     if status == "fail":
         assert f"BRK-0001 is {force:.6f}".rstrip("0").rstrip(".") in found.message
-        assert "kN, over the press brake's 400 kN, though flatmat lists no DFM_TONNAGE" in found.message
+        assert "kN, over the press brake's 400 kN, though flatmat didn't flag it" in found.message
 
 
 def test_a_check_block_of_another_material_than_the_one_asked_credits_no_sheet_check(tmp_path: Path) -> None:
