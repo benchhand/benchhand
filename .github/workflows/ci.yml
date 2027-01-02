@@ -502,6 +502,7 @@ jobs:
     steps: *shard-steps
 
   wheels:
+    name: wheels (${{ matrix.leg }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).wheels }}
     runs-on: ubuntu-latest
@@ -513,6 +514,22 @@ jobs:
     # is the heavy tier, which adds the real-kernel lamp journeys: on rc/v0.3.0-rc.11 (run 53148429608) it reached
     # 43 % after 15 minutes and hit the 20-minute ceiling, so a dispatch run gets 60.
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 60 || 20 }}
+    # Two legs: the four journeys of tests/test_acceptance_journey.py, one xdist group each, and every other wheel
+    # test. In one job the heavy tier took 1034 s of pytest (job 164965815511), 786 s of it lamp-fdm-full's setup; once
+    # lamp-mixed drew its head's sheet too, two runs hit the 20 minutes at 83 % (jobs 164979883338, 164995460624).
+    # The `journeys` leg has four groups for four workers, so `--dist loadgroup` gives each worker one journey and
+    # queues nothing behind the longest. `journeys` names its module and `rest` ignores exactly that, so each wheel
+    # test runs in one leg (tests/test_ci_runner_routing.py). Each leg builds its own candidate, as each worker's
+    # module fixture did in the one job: a stamp and build is under a minute (test_fresh_install's build and kernel
+    # install took 45 s), so the legs share no artifact.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: journeys
+            tests: tests/test_acceptance_journey.py
+          - leg: rest
+            tests: --ignore=tests/test_acceptance_journey.py
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -545,10 +562,12 @@ jobs:
         env:
           HEAVY: ${{ needs.changes.outputs.heavy }}
           BENCHHAND_BUILD_SPEED: ${{ runner.temp }}/build-speed/build-speed.json
+          TESTS: ${{ matrix.tests }}
         run: |
-          if [ "$HEAVY" = true ]; then task test-wheel; else task test-wheel-no-heavy; fi
+          read -ra tests <<<"$TESTS"
+          if [ "$HEAVY" = true ]; then task test-wheel -- "${tests[@]}"; else task test-wheel-no-heavy -- "${tests[@]}"; fi
       - name: The lamp-fdm-full build's stage times
-        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' && matrix.leg == 'journeys' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
