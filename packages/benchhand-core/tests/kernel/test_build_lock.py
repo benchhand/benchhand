@@ -668,3 +668,38 @@ def test_a_report_another_writer_put_is_never_removed_when_a_receiptless_build_w
     present = _present_of(folder)
     assert (present["status"], present["reason"]) == ("fail", "output.missing")
     assert "viewer/product.glb" in present["report"]["missing"]
+
+
+def test_a_report_another_writer_puts_just_before_its_retirement_stays_as_that_writer_left_it(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-tt5n3: a fresh part's GLB is lost after ``checks.json``, so the report is retired and put again.
+    Another writer replaces ``report/report.json`` after the build judged it its own and before it is retired. The
+    retirement judges the file it moved, not the one it looked at, so that writer's file keeps its bytes and inode
+    and goes in the loss map, and the rest of the report is put again. The old code removed it."""
+    project, version, _ = lamp
+    _unlink_fresh_glb(monkeypatch)
+    retire = build_job.retire_documents
+    placed: list[int] = []
+
+    def replaced_first(job: Any, *args: Any) -> Any:
+        report = job.folder / JSON_PATH
+        report.unlink()
+        report.write_bytes(REPLACED)
+        placed.append(report.stat().st_ino)
+        return retire(job, *args)
+
+    monkeypatch.setattr(build_job, "retire_documents", replaced_first)
+
+    done = _build(project, version)
+
+    folder = done.job.folder
+    assert placed
+    assert not (folder / "receipt.json").exists()
+    assert (folder / JSON_PATH).read_bytes() == REPLACED
+    assert (folder / JSON_PATH).stat().st_ino == placed[0]
+    assert not list((folder / JSON_PATH).parent.glob(".*.retired"))
+    present = _present_of(folder)
+    assert (present["status"], present["reason"]) == ("fail", "output.missing")
+    assert JSON_PATH in present["report"]["missing"]
+    assert (folder / PDF_PATH).is_file()

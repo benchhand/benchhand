@@ -669,3 +669,75 @@ def test_a_stage_past_the_protocol_s_bounds_refuses_its_parts_alone(tmp_path: Pa
     assert stages.stages == {}
     assert {each.code for each in stages.findings} == {"build.request_invalid"}
     assert {each.subject for each in stages.findings} >= {"LMP-0001", "LMP-0008"}
+
+
+@pytest.fixture(scope="module")
+def retiring(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """A one-part project of its own, saved once, whose jobs the retirement tests make."""
+    found = world(tmp_path_factory.mktemp("retiring"))
+    return found, saved(found.save("the bracket")).version
+
+
+OURS = b'{"report": "this build\'s"}\n'
+THEIRS = b"another writer's report\n"
+REPORT = "report/report.json"
+
+
+def _held(data: bytes) -> tuple[str, int]:
+    return hashlib.sha256(data).hexdigest(), len(data)
+
+
+def test_retire_removes_the_jobs_own_file_and_leaves_another_writers_with_its_inode(
+    retiring: tuple[World, str],
+) -> None:
+    """Bead bhn-tt5n3: a file the job published is retired; another writer's file at the same role, judged after
+    the move, not before it, is renamed back with its inode, and no trash name is left."""
+    job = _job(*retiring)
+    assert job_module.publish_in_job(job, REPORT, OURS) == job.folder / REPORT
+
+    assert job_module.retire_own_in_job(job, REPORT, _held(OURS)) is True
+    assert not (job.folder / REPORT).exists()
+
+    (job.folder / REPORT).write_bytes(THEIRS)
+    inode = (job.folder / REPORT).stat().st_ino
+
+    assert job_module.retire_own_in_job(job, REPORT, _held(OURS)) is False
+    assert (job.folder / REPORT).read_bytes() == THEIRS
+    assert (job.folder / REPORT).stat().st_ino == inode
+    assert sorted(path.name for path in (job.folder / "report").iterdir()) == ["report.json"]
+    assert job_module.retire_own_in_job(job, "report/none.json", _held(OURS)) is False
+
+
+def test_retire_puts_another_writers_file_back_by_a_link_where_there_is_no_no_replace_rename(
+    retiring: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = _job(*retiring)
+    (job.folder / "report").mkdir(exist_ok=True)
+    (job.folder / REPORT).write_bytes(THEIRS)
+    inode = (job.folder / REPORT).stat().st_ino
+    monkeypatch.setattr(job_module, "rename_new_at", lambda *_: False)
+
+    assert job_module.retire_own_in_job(job, REPORT, _held(OURS)) is False
+    assert (job.folder / REPORT).stat().st_ino == inode
+    assert sorted(path.name for path in (job.folder / "report").iterdir()) == ["report.json"]
+
+
+def test_retire_keeps_another_writers_file_under_its_trash_name_when_a_third_took_the_role_meanwhile(
+    retiring: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither writer's file is removed or written over: the third keeps the role, the second its bytes."""
+    job = _job(*retiring)
+    (job.folder / "report").mkdir(exist_ok=True)
+    (job.folder / REPORT).write_bytes(THEIRS)
+    holds = job_module._holds  # noqa: SLF001
+
+    def third_first(folder: int, name: str, held: tuple[str, int]) -> bool:
+        (job.folder / REPORT).write_bytes(b"a third writer's report\n")
+        return holds(folder, name, held)
+
+    monkeypatch.setattr(job_module, "_holds", third_first)
+
+    assert job_module.retire_own_in_job(job, REPORT, _held(OURS)) is False
+    assert (job.folder / REPORT).read_bytes() == b"a third writer's report\n"
+    (kept,) = (job.folder / "report").glob(".report.json.*.retired")
+    assert kept.read_bytes() == THEIRS

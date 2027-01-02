@@ -3338,15 +3338,16 @@ def _put_again(
 ) -> Documents:
     """Retire the files at the roles of ``rewrite``, whole, then put the ``rendered`` files, or render them again
     first when there are none, in their place: what was put, and the first refusal. A role the retirement couldn't
-    remove is not put, and neither is one that no longer holds the bytes this build published there: another
-    writer's file is never removed or written over (bead bhn-lv50v), and it goes in the build's loss map."""
+    remove is not put, and neither is one that no longer holds the bytes this build published there: retired by its
+    identity, another writer's file is never removed or written over (beads bhn-lv50v, bhn-tt5n3), and it goes in
+    the build's loss map."""
     inputs, planned = rewrite
-    foreign = _foreign_documents(built, planned)
-    _lose(built, (PlannedOutput(role, PROJECT) for role in foreign))
+    retired = retire_documents(built.job, built.documents.published, planned)
+    foreign = retired.foreign
+    _lose(built, (PlannedOutput(role, PROJECT) for role in sorted(foreign)))
     roles = [role for role in planned if role not in foreign]
-    retired = retire_documents(built.job, roles)
-    if retired is not None:
-        rewritten = Documents(error=retired, roles=tuple(roles))
+    if retired.error is not None:
+        rewritten = Documents(error=retired.error, roles=tuple(roles))
     elif rendered is None:
         rewritten = republish_documents(built.job, inputs, roles)
     else:
@@ -3356,21 +3357,6 @@ def _put_again(
     if rewritten.error is None:
         built.document_inputs = inputs
     return rewritten
-
-
-def _foreign_documents(built: _Rows, roles: Sequence[str]) -> frozenset[str]:
-    """Each of ``roles`` that holds no longer the bytes this build published there, read again now: another writer's
-    file, or none."""
-    taken = _measure_now(built.job, [PlannedOutput(role, PROJECT) for role in roles])
-    if isinstance(taken, Finding):
-        return frozenset(roles)
-    held = built.documents.published
-    return frozenset(
-        each.output.role
-        for each in taken
-        if each.found is None
-        or (each.found.get("sha256"), each.found.get("size")) != held.get(each.output.role)
-    )
 
 
 def _kept(built: _Rows) -> frozenset[str]:

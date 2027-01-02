@@ -28,7 +28,8 @@ and the rest isn't published. Any of these errors fails the build, which then ha
 :class:`Documents` gives the sha256 and size of each file this build published, the bytes the measurement must find
 at its role. A build that ends with no receipt leaves the files it published where they are: no unlink can tell its
 own file from an edit another writer made in place since, and with no receipt nothing credits them. Once the late
-recheck withdrew a result the report holds, though, :func:`retire_documents` removes each file this build published
+recheck withdrew a result the report holds, though, :func:`retire_documents` removes each file this build published,
+by its identity, so never another writer's,
 before anything else is written, then :func:`republish_documents` renders both again from the corrected results and
 puts the new files in their place (bead bhn-vuawl), so a failed build's report shows no pass the build withdrew, and
 a kill or a refusal on the way leaves no file of the old set."""
@@ -50,7 +51,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_core.checks.outputs import DOCUMENT_ROLES, GUIDE_ROLE, OUTPUT_MAX_BYTES
 from benchhand_core.kernel.field_image import FieldImage
 from benchhand_core.kernel.scene import Built
-from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, remove_in_job
+from benchhand_core.project.job import PATH_REFUSED, Job, publish_in_job, retire_own_in_job
 from benchhand_core.record.finding import error
 from benchhand_core.report import JSON_PATH, BuildOutcome, ReportRefusedError, build_report, render_report
 from benchhand_core.report.build import ReportSource
@@ -63,6 +64,7 @@ __all__ = [
     "VIEWER_REFUSED",
     "DocumentInputs",
     "Documents",
+    "Retired",
     "publish_documents",
     "put_documents",
     "render_documents",
@@ -160,12 +162,31 @@ def put_documents(job: Job, rendered: Mapping[str, bytes], roles: Sequence[str])
     return Documents(published, roles=tuple(roles))
 
 
-def retire_documents(job: Job, roles: Sequence[str]) -> Finding | None:
-    """Remove the file this build published at each of ``roles``, the whole set before anything is rendered or
-    written again, so a kill or a refusal after it leaves no file of the old report, at worst none at all (PR #1489
-    delta review, P0): None, or the first refusal, after trying each."""
-    refused = [found for role in roles if (found := remove_in_job(job, role)) is not None]
-    return refused[0] if refused else None
+@dataclass(frozen=True)
+class Retired:
+    """What :func:`retire_documents` did: the ``foreign`` roles, where another writer's file, or none, stood in place of
+    the one this build published and stays as it is, and the first refusal, when one stopped a role."""
+
+    foreign: frozenset[str] = frozenset()
+    error: Finding | None = None
+
+
+def retire_documents(job: Job, published: Mapping[str, tuple[str, int]], roles: Sequence[str]) -> Retired:
+    """Remove the file this build published at each of ``roles``, whose sha256 and size ``published`` gives, the whole
+    set before anything is rendered or written again, so a kill or a refusal after it leaves no file of the old
+    report, at worst none at all (PR #1489 delta review, P0). Each goes by its identity
+    (:func:`~benchhand_core.project.job.retire_own_in_job`), so a file another writer put at a role, even just before
+    it is retired, is never removed (bead bhn-tt5n3). The foreign roles and the first refusal, after trying each."""
+    foreign: set[str] = set()
+    refused: list[Finding] = []
+    for role in roles:
+        held = published.get(role)
+        done = False if held is None else retire_own_in_job(job, role, held)
+        if isinstance(done, Finding):
+            refused.append(done)
+        elif not done:
+            foreign.add(role)
+    return Retired(frozenset(foreign), refused[0] if refused else None)
 
 
 def _rendered(job: Job, inputs: DocumentInputs) -> dict[str, bytes] | Finding:
