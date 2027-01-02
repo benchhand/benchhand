@@ -1,0 +1,9 @@
+[project]
+title = "Threaded rod and tapped block"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "build123d"

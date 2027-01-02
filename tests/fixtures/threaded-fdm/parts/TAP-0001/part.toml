@@ -1,0 +1,14 @@
+title = "Threaded rod"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+core_radius = 4.6
+pitch = 1.75
+thread_length = 64.0
+end_length = 2.0
+
+[hints.fdm]
+orientation = "as-modelled"

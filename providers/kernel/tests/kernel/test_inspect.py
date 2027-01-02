@@ -900,6 +900,35 @@ def test_a_part_with_no_solid_gets_its_measurements_and_a_not_applicable_reason(
     }
 
 
+THREADED = CHECKOUT / "providers" / "kernel" / "tests" / "fixtures" / "threaded-fdm-bd"
+
+
+def test_an_inspect_that_asks_for_no_strict_boolean_check_never_runs_it_and_says_so(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The FDM process checks and the plate layout read only the bounds, and the strict check takes many minutes on
+    a modelled thread (bead bhn-zoiar): a request with ``strict_boolean`` false gets each part's bounds and counts,
+    and a check that is ``not_run``, never a pass, with the reason in the coverage."""
+    tapped = world.snapshot / "TAP-0002.step"
+    tapped.write_bytes((THREADED / "TAP-0002.step").read_bytes())
+    geometry = [world.entry("TAP-0002", tapped)]
+    asked = {"operation": "inspect", "geometry": geometry, "strict_boolean": False}
+    result = world.inspect(asked)
+    (part,) = result.result["output"]["values"]["parts"]
+    assert part["strict_boolean"] == {"status": "not_run", "failures": []}
+    assert (part["valid"], part["solids"], part["faces"]) == (True, 1, 49)
+    assert part["bounds_mm"]["min"] == pytest.approx([-15.0, -15.0, 0.0], abs=1e-6)
+    assert part["bounds_mm"]["max"] == pytest.approx([15.0, 15.0, 72.0], abs=1e-6)
+    assert result.result["coverage"] == {
+        "status": "pass",
+        "reason": "the strict Boolean check was not run: the request didn't ask for it",
+    }
+    runs: list[Any] = []
+    monkeypatch.setattr(measure, "strict_boolean", lambda shape, solids: runs.append(shape))
+    inspection.op_inspect(inspection.KernelInspectPartsInput.model_validate(asked), world.work)
+    assert runs == []
+
+
 WALL = "TST-0020"
 FIN = "TST-0021"
 OPEN_BOX = "TST-0022"

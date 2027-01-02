@@ -1,0 +1,15 @@
+title = "Tapped block"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+side = 30.0
+bore_radius = 4.6
+pitch = 1.75
+tap_length = 68.0
+end_length = 2.0
+
+[hints.fdm]
+orientation = "as-modelled"

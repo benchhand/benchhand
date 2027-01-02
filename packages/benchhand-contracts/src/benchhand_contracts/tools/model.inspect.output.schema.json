@@ -1752,7 +1752,7 @@
       ]
     },
     "provider.protocol.KernelStrictBooleanStatus": {
-      "description": "OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check",
+      "description": "OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check or the request didn't ask for the check",
       "enum": [
         "pass",
         "fail",

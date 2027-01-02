@@ -194,6 +194,8 @@ LINEAR_FLOOR_MM = 0.001
 REFINEMENTS = 4
 """How many times ``mesh_shape`` halves its deflection to give a sliver face a triangle, before the shape is refused."""
 ANGULAR_RAD = 0.25
+FREE_FORM = ("BSplineSurface", "BezierSurface")
+"""The surfaces ``mesh_shape`` can mesh with a coarser interior: a sweep's, such as a modelled thread's helix."""
 FACES, EDGES = "faces", "edges"
 """The names of a part GLB's two nodes: the face mesh, one primitive per B-rep face, and the edge layer, one LINES
 primitive per B-rep edge."""
@@ -230,17 +232,31 @@ def deflection_mm(shape: Any) -> float:
     return min(LINEAR_CAP_MM, max(LINEAR_FLOOR_MM, LINEAR_FACTOR * diagonal))
 
 
-def _mesh_once(shape: Any, linear_mm: float) -> None:
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh  # noqa: PLC0415
+def _parameters(linear_mm: float, interior_mm: float | None = None) -> Any:
     from OCP.IMeshTools import IMeshTools_Parameters  # noqa: PLC0415
 
     parameters = IMeshTools_Parameters()
     parameters.Deflection = linear_mm
+    if interior_mm is not None:
+        parameters.DeflectionInterior = interior_mm
     parameters.Angle = ANGULAR_RAD
     parameters.Relative = False
     parameters.InParallel = False
     parameters.ControlSurfaceDeflection = True
-    BRepMesh_IncrementalMesh(shape, parameters)
+    return parameters
+
+
+def _mesh_once(shape: Any, linear_mm: float, free_form_interior_mm: float | None = None) -> None:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh  # noqa: PLC0415
+
+    if free_form_interior_mm is not None:
+        free = _parameters(linear_mm, free_form_interior_mm)
+        for face in sub_shapes(shape, "Face"):
+            if BRepAdaptor_Surface(face).GetType().name.removeprefix("GeomAbs_") in FREE_FORM:
+                BRepMesh_IncrementalMesh(face, free)
+    # a face meshed above keeps its triangulation: its deflection on the boundary is linear_mm's
+    BRepMesh_IncrementalMesh(shape, _parameters(linear_mm))
 
 
 def _every_face_has_a_triangle(shape: Any) -> bool:
@@ -254,22 +270,28 @@ def _every_face_has_a_triangle(shape: Any) -> bool:
     return True
 
 
-def mesh_shape(shape: Any, linear_mm: float) -> None:
+def mesh_shape(shape: Any, linear_mm: float, *, free_form_interior_mm: float | None = None) -> None:
     """Triangulate the faces of ``shape`` in place, serially, so the same shape gives the same mesh in every worker.
     The surface deflection is controlled on every surface, which holds a torus fillet to its deflection. A sliver
     face thinner than ``linear_mm`` can come out with no triangle: the whole shape is then meshed again at half the
     deflection, up to ``REFINEMENTS`` times, so the faces still share their edges' points. A finer mesh is within
-    ``linear_mm`` too. A face still without a triangle after that is the caller's to refuse."""
+    ``linear_mm`` too. A face still without a triangle after that is the caller's to refuse.
+
+    With ``free_form_interior_mm``, each B-spline or Bézier face (``FREE_FORM``), a modelled thread's helical face
+    among them, is meshed first, alone, with its interior held to that deflection and its boundary to
+    ``linear_mm``: OCCT's surface control on a long helical face is superlinear in its length at a fine deflection
+    (bead bhn-zoiar). The caller measures how far such a mesh lies from its surface."""
     from OCP.BRepTools import BRepTools  # noqa: PLC0415
 
     finer = linear_mm
-    _mesh_once(shape, finer)
+    _mesh_once(shape, finer, free_form_interior_mm)
     for _ in range(REFINEMENTS):
         if _every_face_has_a_triangle(shape):
             return
         BRepTools.Clean_s(shape)
         finer /= 2.0
-        _mesh_once(shape, finer)
+        interior = None if free_form_interior_mm is None else free_form_interior_mm * finer / linear_mm
+        _mesh_once(shape, finer, interior)
 
 
 def no_triangle(number: int, linear_mm: float) -> MeshError:
