@@ -25,6 +25,8 @@ COMMANDS: tuple[tuple[str, ...], ...] = (
     ("setup", "--json"),
     ("doctor", "--json"),
     ("gc", "--json"),
+    ("providers", "--json"),
+    ("completion", "bash"),
     ("init", "--json"),
     ("version",),
     ("prime", "--json"),
@@ -95,8 +97,8 @@ CASES = [
     pytest.param(words, place, id=f"{' '.join(words)} ({' in '.join(place)})")
     for words in COMMANDS
     for place in PLACES
-    # version takes no --project, and init takes its folder as FOLDER
-    if not (words[0] in {"version", "init"} and place[1] == "--project")
+    # version and completion take no --project, and init takes its folder as FOLDER
+    if not (words[0] in {"version", "init", "completion"} and place[1] == "--project")
 ]
 
 

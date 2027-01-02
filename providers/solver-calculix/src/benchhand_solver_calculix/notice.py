@@ -23,3 +23,10 @@ NOTICE = (
     + " benchhand neither bundles nor rehosts them: they come in the FreeCAD download from upstream, which the user "
     "asks for, or from PATH."
 )
+PROBE_NOTICE = (
+    NOTICE
+    + " The probe runs each tool's --version only: a found tool reported a version this provider accepts, and "
+    "neither tool was asked to mesh or solve."
+)
+"""The notice of the ``probe`` report: the licence notice, and what a found tool's version does and doesn't show (PR
+#1816 review r1)."""

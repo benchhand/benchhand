@@ -71,7 +71,6 @@ from benchhand_solver_calculix.runs import (
 __all__ = [
     "MAX_EXECUTABLE_BYTES",
     "MISSING_CODE",
-    "UNVERIFIED_CODE",
     "Found",
     "Located",
     "NotFound",
@@ -82,7 +81,6 @@ __all__ = [
 ]
 
 MISSING_CODE = "fea.solver_missing"
-UNVERIFIED_CODE = "fea.solver_unverified"
 MAX_RECORD_BYTES = 1 << 16
 """The most of an ``install.json`` that is read: a record of a few lines."""
 INSTALL_SCHEMA_ID = contract_id("env/freecad-install.schema.json")
@@ -154,7 +152,7 @@ class Located:
     @property
     def ready(self) -> bool:
         """Whether every tool is there and reports a version the provider accepts. That is the tools' own word, not
-        a check that they work: see ``unverified``."""
+        a check that they work."""
         return not self.missing
 
     def reason(self) -> str:
@@ -175,16 +173,6 @@ class Located:
             " ("
             + "; ".join(f"skipped the FreeCAD install {item.folder}: {item.reason}" for item in self.skipped)
             + ")"
-        )
-
-    def unverified(self) -> str:
-        """Why a lookup with every tool there is still ``unknown``: the versions are self-reported, and nothing has
-        asked either tool to mesh or solve."""
-        versions = " and ".join(f"{found.tool.title} {found.version}" for found in self.found)
-        return (
-            f"{UNVERIFIED_CODE}: {versions} report their versions, which a program can print whatever it is; "
-            "no check has asked either to mesh or solve, so whether the solver works is unknown"
-            + self.skip_note()
         )
 
 

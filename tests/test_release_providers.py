@@ -184,14 +184,11 @@ def test_an_installed_candidate_builds_solver_calculix_from_its_wheel_folder_and
         timeout=1800,
     )
     envelope = json.loads(done.stdout)
-    # A probe's coverage is unknown, so the run exits 1 (exit_codes.py): what matters is that it got that far.
-    assert (done.returncode, envelope["status"], envelope["verdict"]) == (1, "ok", "unknown"), done.stderr
-    assert envelope["payload"]["coverage"]["reason"].startswith("fea.solver_unverified")
-    tools_seen = envelope["payload"]["output"]["tools"]
-    assert {name: tool["reportedVersion"] for name, tool in tools_seen.items()} == {
-        "gmsh": "5.0.0",
-        "ccx": "2.24",
-    }
+    # Both tools run and report a version the provider accepts, so the probe is ready: coverage pass, exit 0.
+    assert (done.returncode, envelope["status"], envelope["verdict"]) == (0, "ok", "pass"), done.stderr
+    assert envelope["payload"]["output"]["verdict"] == "ready"
+    needs = {need["name"]: need for need in envelope["payload"]["output"]["needs"]}
+    assert {name: need["version"] for name, need in needs.items()} == {"gmsh": "5.0.0", "ccx": "2.24"}
     inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
     assert {
         ("package", "providers/builtin/solver-calculix/benchhand-provider.toml"),

@@ -13,6 +13,7 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.providers import ProviderHost
 from benchhand_core.tools.provider_cli import provider_cli_body
+from benchhand_core.tools.provider_list import provider_list_factory
 
 
 def _provider_cli(tool: str) -> BodyFactory:
@@ -33,5 +34,6 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
     {
         "provider.cli": _provider_cli("provider.cli"),
         "provider.cli_admin": _provider_cli("provider.cli_admin"),
+        "provider.list": provider_list_factory,
     }
 )

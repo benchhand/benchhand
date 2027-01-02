@@ -41,6 +41,7 @@ from benchhand_provider import (
 )
 
 from . import run
+from .probe import probe
 from .scene import SceneError, scene_of
 
 NAME = "dynamics-mujoco"
@@ -134,3 +135,6 @@ def hold_result(request: dict[str, Any], ctx: Context, bound_s: float = run.BOUN
 @provider.hook("dynamics", "hold")
 def hold(params: HookParamsBase, ctx: Context) -> HookResultBase:
     return hold_result(checked_input(params), ctx)
+
+
+provider.cli("probe")(probe(NAME))

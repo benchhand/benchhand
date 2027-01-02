@@ -10,11 +10,15 @@
           "found_via": "macos-app",
           "version": "1.2.0",
           "version_status": "supported",
+          "python": "3.11.13",
           "modules": {
             "Part": true,
             "TechDraw": true,
-            "Assembly": true
+            "Assembly": true,
+            "JointObject": true,
+            "UtilsAssembly": true
           },
+          "round_trip": true,
           "facts": [
             {
               "name": "version",
@@ -32,11 +36,15 @@
           "found_via": "path",
           "version": "1.2.0",
           "version_status": "supported",
+          "python": "3.11.13",
           "modules": {
             "Part": true,
             "TechDraw": false,
-            "Assembly": true
+            "Assembly": true,
+            "JointObject": true,
+            "UtilsAssembly": true
           },
+          "round_trip": true,
           "facts": [
             {
               "name": "version",
@@ -59,11 +67,15 @@
           "found_via": "environment",
           "version": "1.1.4",
           "version_status": "unlisted",
+          "python": "3.11.13",
           "modules": {
             "Part": true,
             "TechDraw": true,
-            "Assembly": true
+            "Assembly": true,
+            "JointObject": true,
+            "UtilsAssembly": true
           },
+          "round_trip": true,
           "facts": [
             {
               "name": "version",
@@ -87,11 +99,15 @@
             "found_via": "macos-app",
             "version": "1.2.0",
             "version_status": "supported",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": true,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -114,11 +130,15 @@
             "found_via": "macos-app",
             "version": "1.2.0",
             "version_status": "supported",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": true,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -142,11 +162,15 @@
             "found_via": "macos-app",
             "version": "1.2.0",
             "version_status": "supported",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": true,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -168,11 +192,15 @@
             "found_via": "path",
             "version": "1.2.0",
             "version_status": "supported",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": false,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -200,11 +228,15 @@
             "found_via": "path",
             "version": "1.2.0",
             "version_status": "supported",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": false,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -233,11 +265,15 @@
             "found_via": "path",
             "version": "1.2.0",
             "version_status": "supported",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": false,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -264,11 +300,15 @@
             "found_via": "environment",
             "version": "1.1.4",
             "version_status": "unlisted",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": true,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -292,11 +332,15 @@
             "found_via": "environment",
             "version": "1.1.4",
             "version_status": "unlisted",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": true,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",
@@ -321,11 +365,15 @@
             "found_via": "environment",
             "version": "1.1.4",
             "version_status": "unlisted",
+            "python": "3.11.13",
             "modules": {
               "Part": true,
               "TechDraw": true,
-              "Assembly": true
+              "Assembly": true,
+              "JointObject": true,
+              "UtilsAssembly": true
             },
+            "round_trip": true,
             "facts": [
               {
                 "name": "version",

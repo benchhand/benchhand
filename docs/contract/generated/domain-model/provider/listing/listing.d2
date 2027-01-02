@@ -1,0 +1,47 @@
+...@../../classes
+direction: right
+
+"provider_listing": {
+  class: document
+  label: "listing  «document»"
+  shape: sql_table
+  "all": "boolean"
+}
+"aggregate__provider_listing__ProviderListing": {
+  class: aggregate
+  label: "ProviderListing"
+  "provider_listing__ProviderListing": {
+    class: owned
+    label: "ProviderListing  «type»"
+    shape: sql_table
+    "all": "boolean" { constraint: "req" }
+    "providers": "ProviderEntry[0..256]" { constraint: "req" }
+  }
+  "provider_listing__ProviderEntry": {
+    class: owned
+    label: "ProviderEntry  «type»"
+    shape: sql_table
+    "name": "ProviderName" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+    "source": "ProviderSource = builtin|settings|entry-point" { constraint: "req" }
+    "selected": "boolean" { constraint: "req" }
+    "state": "ProviderState = missing|unknown" { constraint: "req" }
+    "reason": "string" { constraint: "req" }
+    "fix": "string"
+    "kinds": "HookKind[0..16]" { constraint: "req" }
+    "mounted": "boolean" { constraint: "req" }
+    "unmounted": "string"
+    "commands": "ProviderCommand[0..32]" { constraint: "req" }
+  }
+  "provider_listing__ProviderCommand": {
+    class: owned
+    label: "ProviderCommand  «type»"
+    shape: sql_table
+    "name": "CliCommandName" { constraint: "req" }
+    "summary": "string"
+    "access": "enum read|admin" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_listing__ProviderListing"."provider_listing__ProviderEntry"."commands" -> "aggregate__provider_listing__ProviderListing"."provider_listing__ProviderCommand": "commands [0..32]" { class: composition }
+"aggregate__provider_listing__ProviderListing"."provider_listing__ProviderListing"."providers" -> "aggregate__provider_listing__ProviderListing"."provider_listing__ProviderEntry": "providers [0..256]" { class: composition }

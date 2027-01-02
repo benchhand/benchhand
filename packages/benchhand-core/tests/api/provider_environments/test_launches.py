@@ -59,11 +59,12 @@ class FoundFreeCAD:
     """A test locator that finds the interpreter it was given, as a ``supported`` selection: a selection with no
     status fails closed, and every verdict of it is UNKNOWN (FR-052)."""
 
-    def __init__(self, interpreter: Path) -> None:
+    def __init__(self, interpreter: Path, place: str | None = None) -> None:
         self.interpreter = interpreter
+        self.place = place
 
     def find(self) -> FreeCADInterpreter | FreeCADNotFound:
-        return FreeCADInterpreter(self.interpreter, status="supported")
+        return FreeCADInterpreter(self.interpreter, status="supported", place=self.place)
 
 
 def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two optional inputs, named
@@ -174,6 +175,24 @@ def test_freecad_provider_starts_under_the_located_interpreter_with_freecadcmd_s
     assert Path(outcome.result["output"]["prefix"]).resolve() == Path(sys.prefix).resolve()
     assert outcome.result["output"]["files"] is None  # no pinned file, so no files folder and no build
     assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.usefixtures("process_allowed")
+def test_freecad_provider_is_handed_the_selections_place_and_status_for_the_probe(tmp_path: Path) -> None:
+    """Spec 015, FR-057: the probe reports the place and the listed status the host's lookup gave, with no second
+    lookup, so the host hands both over beside ``FREECADCMD``. A selection with no place hands over none."""
+    placed = kind_host(
+        tmp_path / "a", "freecad", FREECAD_COMMAND, freecad=FoundFreeCAD(Path(sys.executable), "managed")
+    )
+    unplaced = kind_host(
+        tmp_path / "b", "freecad", FREECAD_COMMAND, freecad=FoundFreeCAD(Path(sys.executable))
+    )
+    given = solved_by(placed, tmp_path / "a").result
+    withheld = solved_by(unplaced, tmp_path / "b").result
+
+    assert given is not None and withheld is not None
+    assert (given["output"]["freecad_place"], given["output"]["freecad_status"]) == ("managed", "supported")
+    assert (withheld["output"]["freecad_place"], withheld["output"]["freecad_status"]) == (None, "supported")
 
 
 @pytest.mark.usefixtures("process_allowed")

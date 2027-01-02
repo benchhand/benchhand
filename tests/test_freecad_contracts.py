@@ -55,7 +55,9 @@ PROBE: dict[str, Any] = {
     "found_via": "path",
     "version": "1.2.0",
     "version_status": "supported",
-    "modules": {"Part": True, "TechDraw": True, "Assembly": True},
+    "python": "3.11.13",
+    "modules": {"Part": True, "TechDraw": True, "Assembly": True, "JointObject": True, "UtilsAssembly": True},
+    "round_trip": True,
     "facts": [{"name": "version", "value": "1.2.0"}],
 }
 
@@ -194,15 +196,40 @@ def test_a_supported_probe_needs_every_module_imported() -> None:
 
 
 @pytest.mark.parametrize(("verdict", "status"), [("supported", "supported"), ("deprecated", "deprecated")])
-@pytest.mark.parametrize("missing", [["Part", "TechDraw", "Assembly"], ["Part"], ["Assembly"], ["TechDraw"]])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ["Part", "TechDraw", "Assembly", "JointObject", "UtilsAssembly"],
+        ["Part"],
+        ["Assembly"],
+        ["TechDraw"],
+        ["JointObject"],
+        ["UtilsAssembly"],
+    ],
+)
 def test_a_passing_probe_needs_part_techdraw_and_assembly_reported(
     verdict: str, status: str, missing: list[str]
 ) -> None:
-    """FR-037, FR-039: a module the job didn't report is false, so a pass needs all three keys."""
+    """FR-037, FR-039: a module the job didn't report is false, so a pass needs all five keys: the base cases'
+    Part, TechDraw and Assembly, and the document export's JointObject and UtilsAssembly."""
     modules = {name: True for name in PROBE["modules"] if name not in missing}
     report = {**PROBE, "verdict": verdict, "version_status": status, "modules": modules, "fix": "Upgrade."}
     assert set(_pointers(PROBE_ID, report)) == {"/modules"}, missing
     assert _pointers(PROBE_ID, {**report, "modules": PROBE["modules"]}) == [], verdict
+
+
+@pytest.mark.parametrize(("verdict", "status"), [("supported", "supported"), ("deprecated", "deprecated")])
+@pytest.mark.parametrize("field", ["python", "round_trip"])
+def test_a_passing_probe_needs_the_python_version_and_a_document_round_trip(
+    verdict: str, status: str, field: str
+) -> None:
+    """bhn-3ed7c: a pass reports the Python FreeCAD runs with and a document that was saved, reopened and read back."""
+    report = {**PROBE, "verdict": verdict, "version_status": status, "fix": "Upgrade."}
+    without = {name: value for name, value in report.items() if name != field}
+    assert _pointers(PROBE_ID, without) == [""], field
+    assert _pointers(PROBE_ID, report) == []
+    if field == "round_trip":
+        assert _pointers(PROBE_ID, {**report, "round_trip": False}) == ["/round_trip"]
 
 
 @pytest.mark.parametrize("verdict", ["supported", "deprecated", "unsupported"])
