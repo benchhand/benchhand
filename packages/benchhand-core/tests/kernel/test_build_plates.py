@@ -277,7 +277,8 @@ def test_a_bounds_request_the_host_stopped_at_its_deadline_is_a_timeout_naming_t
         "the inspect request of kernel-build123d:kernel/inspect passed its deadline of 300 s; to allow longer, set "
         '[providers.timeouts] "kernel-build123d:kernel/inspect" = <seconds> in benchhand.toml'
     ), timeouts[0].message
-    assert timeouts[0].message.endswith(STALLED_NOTE), timeouts[0].message  # the provider's last words are kept
+    # the provider's last words are kept
+    assert timeouts[0].message.endswith(STALLED_NOTE), timeouts[0].message
     assert "kernel.reply_invalid" not in {each.code for each in done.findings}, done.findings
     assert kernel.plates_asked() == []
 
