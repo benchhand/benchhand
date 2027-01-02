@@ -812,6 +812,11 @@ disposition = "keep"
 reason = "provider warm state; providers kept"
 
 [[module]]
+path = "tests/test_xdist_loadgroup.py"
+disposition = "keep"
+reason = "new v8 test module: pytest-xdist's --dist loadgroup, which task test-wheel and flatmat's suite run with, keeps a module marked xdist_group on one worker, so its module fixture is built once in the run"
+
+[[module]]
 path = "tests/test_celcheck_findings.py"
 disposition = "keep"
 reason = "M2.14 ported it to <name>.cel.toml: each finding of a bad rule list names its TOML line, and an excluded field is refused before the policy compiler runs"
