@@ -57,6 +57,10 @@ export interface BuildInput {
    * The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
    */
   idempotency_key?: string;
+  /**
+   * Whether a build of the newest mainline version cancels this server's queued or running builds of older mainline versions of the project; absent is true. false keeps them running, for a comparison
+   */
+  supersede?: boolean;
 }
 /**
  * The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged
@@ -92,6 +96,7 @@ export interface BuildPayload {
    * @maxItems 10000
    */
   stages?: BuildStage[];
+  superseded_by?: BuildSupersededBy;
 }
 /**
  * What became of one requested part: built in its kernel provider, reused from its stored build, failed with its error, cancelled when its child job was stopped, or not_run when no child reached it (FR-064). error is present exactly when state is failed
@@ -150,6 +155,26 @@ export interface BuildStage {
    * How long the stage took, in seconds
    */
   seconds: number;
+}
+/**
+ * The build of a newer version that cancelled this one (bead bhn-fv377); present only on a build whose cancel was accepted
+ */
+export interface BuildSupersededBy {
+  job_id: string;
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
+}
+/**
+ * The build that superseded a cancelled one: its job and the newer version it builds
+ */
+export interface BuildSupersededBy1 {
+  job_id: string;
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
 }
 /**
  * A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed

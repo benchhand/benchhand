@@ -178,6 +178,28 @@ class BuildFailedEvent(ContractModel):
     """
 
 
+class BuildCancelledEvent(ContractModel):
+    """
+    A build's job was cancelled, by jobs.cancel or a build of a newer version that superseded it; it never counts as the version's build
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    type: Literal["build.cancelled"]
+    job: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    """
+
+
 class ReleaseComposedEvent(ContractModel):
     """
     A release of a version was composed: its release tag exists
@@ -230,6 +252,7 @@ class ServeEvent(
         | BuildFinishedEvent
         | BuildAttachedEvent
         | BuildFailedEvent
+        | BuildCancelledEvent
         | ReleaseComposedEvent
         | FlowStageChangedEvent
         | ResyncEvent
@@ -243,6 +266,7 @@ class ServeEvent(
         | BuildFinishedEvent
         | BuildAttachedEvent
         | BuildFailedEvent
+        | BuildCancelledEvent
         | ReleaseComposedEvent
         | FlowStageChangedEvent
         | ResyncEvent
@@ -264,6 +288,7 @@ class ServeEvent(
                     "version": "0.2.0",
                     "build_commit": "5555555555555555555555555555555555555555",
                 },
+                {"type": "build.cancelled", "job": "01KDG0A1B2C3D4E5F6G7H8J9K0", "version": "0.9.0"},
                 {
                     "type": "build.failed",
                     "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",

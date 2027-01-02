@@ -20,6 +20,7 @@ Relationships in diagram 1:
 | events | inheritance (the source is the parent) | BuildFinishedEvent | — |
 | events | inheritance (the source is the parent) | BuildAttachedEvent | — |
 | events | inheritance (the source is the parent) | BuildFailedEvent | — |
+| events | inheritance (the source is the parent) | BuildCancelledEvent | — |
 | events | inheritance (the source is the parent) | ReleaseComposedEvent | — |
 | events | inheritance (the source is the parent) | FlowStageChangedEvent | — |
 | events | inheritance (the source is the parent) | ResyncEvent | — |
@@ -94,6 +95,16 @@ A build's job failed, or its build lacked a planned output and was recorded as f
 | `job` | `JobId` | yes |  |
 | `version` | `ManifestSemver` | yes |  |
 | `reason` | `FindingCode` | yes |  |
+
+### `BuildCancelledEvent`
+
+A build's job was cancelled, by jobs.cancel or a build of a newer version that superseded it; it never counts as the version's build
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `type` | `const build.cancelled` | yes |  |
+| `job` | `JobId` | yes |  |
+| `version` | `ManifestSemver` | yes |  |
 
 ### `ReleaseComposedEvent`
 

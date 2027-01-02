@@ -375,6 +375,50 @@ def _journal(database: Path) -> sqlite3.Connection:
     return writer
 
 
+def test_a_cancelled_build_job_is_told_so_the_page_stops_showing_it_as_building(tmp_path: Path) -> None:
+    """Bead bhn-fv377: a cancelled job was told no event, so the companion showed it building until a reload. A job
+    seen running and then cancelled is told ``build.cancelled``; one first seen cancelled is told queued, then
+    cancelled, as it may never have started."""
+    project = world(tmp_path, lamp=True)
+    writer = _journal(project.folder / ".benchhand" / "jobs.sqlite")
+    running, never = JOB.format(1), JOB.format(2)
+    try:
+        writer.execute(
+            "INSERT INTO jobs VALUES (?, NULL, 'running', NULL, ?)", (running, _entry(running, "running"))
+        )
+        with _serving(project) as host:
+            listener = _listen(host.port)
+            try:
+                writer.execute(
+                    "UPDATE jobs SET status = 'cancelled', entry = ? WHERE job_id = ?",
+                    (_entry(running, "cancelled"), running),
+                )
+                writer.execute(
+                    "INSERT INTO jobs VALUES (?, NULL, 'cancelled', NULL, ?)",
+                    (never, _entry(never, "cancelled", "0.2.0")),
+                )
+                host.events.poll()
+                with listener.came:
+                    listener.came.wait_for(
+                        lambda: (
+                            listener.ended
+                            or sum(data["type"] == "build.cancelled" for _, data in listener.messages) >= 2
+                        ),
+                        timeout=JOIN_S,  # a missing event fails here, never waits on the feed's heartbeats
+                    )
+            finally:
+                listener.close()
+    finally:
+        writer.close()
+
+    told = [data for _, data in listener.messages if data.get("job") in (running, never)]
+    assert told == [
+        {"type": "build.cancelled", "job": running, "version": "0.1.0"},
+        {"type": "build.queued", "job": never, "version": "0.2.0"},
+        {"type": "build.cancelled", "job": never, "version": "0.2.0"},
+    ]
+
+
 def test_a_bad_journal_row_neither_stops_nor_silences_the_feed(tmp_path: Path) -> None:
     """One row's arguments are a list, not an object, and another's version isn't one, so its event doesn't fit
     the contract. The save and the good job of the same poll still reach the client, and the poller still runs:

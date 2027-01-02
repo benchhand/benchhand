@@ -31,6 +31,11 @@
           "build_commit": "5555555555555555555555555555555555555555"
         },
         {
+          "type": "build.cancelled",
+          "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+          "version": "0.9.0"
+        },
+        {
           "type": "build.failed",
           "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
           "version": "0.2.0",
@@ -175,12 +180,42 @@
           "pointer": "/type",
           "instance": {
             "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+            "version": "0.9.0"
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "type": "build.cancelled",
+            "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+            "version": "0.9.0",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/type",
+          "instance": {
+            "type": 12345,
+            "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
+            "version": "0.9.0"
+          }
+        },
+        {
+          "example": 6,
+          "mutation": "remove-property",
+          "pointer": "/type",
+          "instance": {
+            "job": "01KDG0A1B2C3D4E5F6G7H8J9K0",
             "version": "0.2.0",
             "reason": "output.missing"
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -192,7 +227,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/type",
           "instance": {
@@ -203,7 +238,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "remove-property",
           "pointer": "/type",
           "instance": {
@@ -212,7 +247,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -223,7 +258,7 @@
           }
         },
         {
-          "example": 6,
+          "example": 7,
           "mutation": "wrong-type",
           "pointer": "/type",
           "instance": {
@@ -233,7 +268,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 8,
           "mutation": "remove-property",
           "pointer": "/type",
           "instance": {
@@ -242,7 +277,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 8,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -253,7 +288,7 @@
           }
         },
         {
-          "example": 7,
+          "example": 8,
           "mutation": "wrong-type",
           "pointer": "/type",
           "instance": {
@@ -263,13 +298,13 @@
           }
         },
         {
-          "example": 8,
+          "example": 9,
           "mutation": "remove-property",
           "pointer": "/type",
           "instance": {}
         },
         {
-          "example": 8,
+          "example": 9,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -278,7 +313,7 @@
           }
         },
         {
-          "example": 8,
+          "example": 9,
           "mutation": "wrong-type",
           "pointer": "/type",
           "instance": {
@@ -286,7 +321,7 @@
           }
         },
         {
-          "example": 9,
+          "example": 10,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
