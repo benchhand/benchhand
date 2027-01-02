@@ -52,3 +52,7 @@ A copy of `tests/fixtures/lamp-fdm`, opened, saved as 0.1.0, at `specify` with `
 - **A build mismatch on Brief waits** for the next read of the record; the page doesn't read it again itself.
 - **The browser can't go back to a page.** Opening a page replaces the history entry rather than adding one.
 - Phone layout is M6.2d. Only Linux and Chromium were tried.
+
+## Later changes
+
+- **The flow view is gone** (PR #1814). The band's timeline shows each stage in its phase and marks the current one. The page lost two things the band doesn't show: where each transition leads, and the conditions out of the current stage that are met. The band lists only the unmet ones. It marks no stage done, because the record holds no history of the stages the flow passed through, and a flow can skip a stage. A phase with no stage and no page of its own is left out of the band.

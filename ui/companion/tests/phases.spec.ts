@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The band's phases and the conditions out of the current stage, the phase pages and the flow view (design-v8.8-m6
+// The band's timeline of phases and the conditions out of the current stage, and the phase pages (design-v8.8-m6
 // §M6.2, bead bhn-bn3w.9.7), on the lamp: its `/api/flow` is the real body of lamp-fdm at `specify` with its
 // requirements.toml emptied (test_companion_fixtures.py compares the two), so it is the shipped flow.
 
@@ -49,17 +49,18 @@ const blockedWords = (page: Page): Promise<string[]> =>
     ),
   );
 
-test("the band lists each stage under its own phase, and none outside the five", async ({ page }) => {
+test("the band lists each stage under its own phase, and leaves out a phase the flow gives no stage", async ({
+  page,
+}) => {
   const flow = await lampFlow();
   await page.goto(site.url);
   const phases = page.locator("ol.phases > li.phase");
-  await expect(phases).toHaveCount(5);
+  // The shipped flow has no Make and test stage, and that phase has no page: it isn't drawn (the owner's rc walkthrough).
   expect(await phases.evaluateAll((els) => els.map((el) => el.getAttribute("data-phase")))).toEqual([
     "brief",
     "design",
     "develop",
     "issue",
-    "make",
   ]);
   const shown = await page
     .locator("li.phase li.phase-stage")
@@ -69,7 +70,39 @@ test("the band lists each stage under its own phase, and none outside the five",
   expect(shown).toEqual(flow.stages.map((s) => [s.id, s.phase]));
   await expect(page.locator("li.phase-stage.is-current")).toHaveAttribute("data-stage", "specify");
   await expect(page.locator('li.phase[data-phase="brief"]')).toHaveAttribute("aria-current", "step");
-  await expect(page.locator('li.phase[data-phase="make"] .phase-empty')).toHaveText("No stage");
+  await expect(page.locator("ol.phases")).not.toContainText("No stages");
+});
+
+test("a flow that skips a stage marks only the current one, and no stage done", async ({ page }) => {
+  // A custom flow may move from A straight to C (flow/loader.py checks an edge's ends, not that they are next to each
+  // other), and the record holds no history of the stages passed: B was never visited and must not read as done.
+  const flow = await lampFlow();
+  const stages = [
+    { ...flow.stages[0], id: "a", title: "Stage A", phase: "brief" },
+    { ...flow.stages[0], id: "b", title: "Stage B", phase: "brief" },
+    { ...flow.stages[0], id: "c", title: "Stage C", phase: "design" },
+  ];
+  const skipped = {
+    ...flow,
+    current: "c",
+    stages,
+    transitions: [{ ...flow.transitions[0], from: "a", to: "c" }],
+    conditions: [],
+  };
+  site.override("flow", { body: JSON.stringify(skipped) });
+  await page.goto(site.url);
+  const steps = page.locator("ol.phases li.phase-stage");
+  await expect(steps).toHaveCount(3);
+  expect(await steps.evaluateAll((els) => els.map((el) => el.className))).toEqual([
+    "phase-stage",
+    "phase-stage",
+    "phase-stage is-current",
+  ]);
+  await expect(page.locator('li.phase-stage[aria-current="step"]')).toHaveAttribute("data-stage", "c");
+  // Neither its look nor its words say B is done, to the eye or to a screen reader.
+  const b = page.locator('li.phase-stage[data-stage="b"]');
+  await expect(b).not.toContainText(/done/i);
+  await expect(page.locator("ol.phases")).not.toContainText(/done/i);
 });
 
 test("the popover lists each unmet condition as flow.condition_unmet with its message and next, and nothing reads blocked", async ({
@@ -135,31 +168,71 @@ test("the band moves to the stage the flow moved to when the stream tells flow.s
   await expect(page.locator('[data-key="unmet-toggle"]')).toHaveCount(0);
 });
 
-test("the flow view shows one edge per transition of the shipped flow, the current stage and each unmet condition", async ({
+test("the band is one timeline: the phases as groups with their steps inside, no step drawn as a control, and no Flow page", async ({
   page,
 }) => {
+  // bhn-r6sao, bhn-7xvk5.
   const flow = await lampFlow();
-  await page.goto(site.url);
-  await page.locator('[data-key="page:flow"]').click();
-  await expect(page.locator("#page")).toBeVisible();
-  await expect(page.locator("#main")).toBeHidden();
-  const edges = page.locator("li.flow-edge");
-  await expect(edges).toHaveCount(flow.transitions.length);
-  expect(
-    await edges.evaluateAll((els) => els.map((el) => [el.getAttribute("data-from"), el.getAttribute("data-to")])),
-  ).toEqual(flow.transitions.map((t) => [t.from, t.to]));
-  await expect(page.locator("li.flow-stage")).toHaveCount(13);
-  await expect(page.locator("li.flow-stage.is-current")).toHaveAttribute("data-stage", "specify");
-  const unmetLines = page.locator("li.flow-unmet-line");
-  await expect(unmetLines).toHaveCount(2);
-  await expect(unmetLines.locator(".unmet-message")).toHaveText(flow.conditions.map((c) => c.message));
-  await expect(page.locator('li.flow-edge[data-transition="2"] li.flow-condition')).toHaveCount(2);
-  expect(await blockedWords(page)).toEqual([]);
-  expect(new URL(page.url()).searchParams.get("page")).toBe("flow");
-  await page.keyboard.press("Escape");
+  await page.goto(`${site.url}?page=flow`);
+  // The flow view is gone, with its button: a link to it opens the workbench.
+  await expect(page.locator('[data-key="page:flow"]')).toHaveCount(0);
   await expect(page.locator("#main")).toBeVisible();
   await expect(page.locator("#page")).toBeHidden();
-  expect(new URL(page.url()).searchParams.get("page")).toBeNull();
+  // One list of groups, each step inside its phase, in flow order: only specify is marked, as the current stage.
+  const steps = page.locator("ol.phases li.phase-stage");
+  await expect(steps).toHaveCount(flow.stages.length);
+  expect(await steps.evaluateAll((els) => els.map((el) => el.className))).toEqual(
+    flow.stages.map((s) => (s.id === "specify" ? "phase-stage is-current" : "phase-stage")),
+  );
+  // A step does nothing, so it looks like a point on the line: no control inside it, no border, no pointer.
+  expect(await steps.evaluateAll((els) => els.filter((el) => el.querySelector("button, a")).length)).toBe(0);
+  const looks = await steps.first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { border: cs.borderTopWidth, cursor: cs.cursor, role: el.getAttribute("role") };
+  });
+  expect(looks).toEqual({ border: "0px", cursor: "default", role: null });
+});
+
+/** Whether the open tooltip is on screen and on top at its middle and near each corner: a box an ancestor clips, or
+ * one another element covers, fails, where `toBeVisible` accepts any nonempty box. */
+const tipReadable = (page: Page): Promise<boolean> =>
+  page.evaluate(() => {
+    const tip = document.querySelector<HTMLElement>(".band-top .term.open .tip");
+    if (!tip) return false;
+    const r = tip.getBoundingClientRect();
+    if (r.width < 20 || r.height < 10) return false;
+    const points: [number, number][] = [
+      [r.left + r.width / 2, r.top + r.height / 2],
+      [r.left + 3, r.top + 3],
+      [r.right - 3, r.top + 3],
+      [r.left + 3, r.bottom - 3],
+      [r.right - 3, r.bottom - 3],
+    ];
+    return points.every(([x, y]) => tip.contains(document.elementFromPoint(x, y)));
+  });
+
+test("the Stage term says on hover and on focus what the stage is and what it still needs, where it can be read", async ({
+  page,
+}) => {
+  // bhn-ndvco: the definition opens on hover and names the stage, its phase, what it writes and what is unmet. It
+  // opens below the band, outside the stage element, so nothing the band holds may clip it.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(site.url);
+  await page.locator('[data-key="stage"]').hover();
+  const tip = page.locator(".band-top .term.open .tip");
+  await expect(tip).toBeVisible();
+  await expect.poll(() => tipReadable(page)).toBe(true);
+  await expect(tip).toContainText("Specify, in Brief");
+  await expect(tip).toContainText("It writes requirements.toml, interfaces.toml.");
+  await expect(tip).toContainText("2 conditions are unmet");
+  // The unmet count is a disclosure, not a question mark that promises a tooltip.
+  await expect(page.locator('[data-key="unmet-toggle"] .icon-circle-help')).toHaveCount(0);
+  // From the keyboard: the pointer leaves, focus comes to the term, and the same tooltip opens readable.
+  await page.mouse.move(700, 600);
+  await expect(tip).toBeHidden();
+  await page.locator('[data-key="stage"]').focus();
+  await expect(tip).toBeVisible();
+  await expect.poll(() => tipReadable(page)).toBe(true);
 });
 
 test("Brief shows spec.md and each requirement with its credit, and only a credited one takes the pass colour", async ({
@@ -387,26 +460,25 @@ test("a flow read that lacks a condition's evaluation, or whose stage isn't in t
   page,
 }) => {
   const flow = await lampFlow();
+  const tip = page.locator(".band-top .term.open .tip");
   // The two evaluations out of specify are gone while its transition still holds both conditions.
   site.override("flow", { body: JSON.stringify({ ...flow, conditions: [] }) });
-  await page.goto(`${site.url}?page=flow`);
+  await page.goto(site.url);
   await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
-  await expect(page.locator("section.flow-unmet")).toContainText(
-    "The evaluation of the conditions out of Specify isn't available",
-  );
-  await expect(page.locator("section.flow-unmet")).not.toContainText("is unmet.");
-  await expect(page.locator("#flow-unmet-title")).toHaveText("Unmet · not known");
+  await page.locator('[data-key="stage"]').hover();
+  await expect(tip).toContainText("What it still needs isn't known");
+  await expect(tip).not.toContainText("is met");
   // One of the two: what is listed is unmet, and the rest is still not known.
   site.override("flow", { body: JSON.stringify({ ...flow, conditions: flow.conditions.slice(0, 1) }) });
   await page.reload();
   await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
-  await expect(page.locator("li.flow-unmet-line")).toHaveCount(1);
-  await expect(page.locator("#flow-unmet-title")).toHaveText("Unmet · not known");
-  // A stage the project names that the flow doesn't hold, as the producer gives it: no conditions.
+  // A stage the project names that the flow doesn't hold, as the producer gives it: no conditions. The band says
+  // no stage is set, never a blank or a made-up one, and no step is current (bhn-j7bc7).
   site.override("flow", { body: JSON.stringify({ ...flow, current: "sketch", conditions: [] }) });
   await page.reload();
   await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
-  await expect(page.locator("section.flow-unmet")).not.toContainText("is unmet.");
+  await expect(page.locator(".band-top .stage-title")).toHaveText("None set");
+  await expect(page.locator("li.phase-stage.is-current")).toHaveCount(0);
   await expect(page.locator('[data-key="unmet-toggle"]')).toHaveCount(0);
 });
 
@@ -466,22 +538,6 @@ test("a page's read that answers after another page was asked moves no focus and
   await expect(page.locator("tr.decision")).toHaveCount(0);
   await expect(page.locator(".page-title")).toHaveText("Develop and verify");
 });
-
-test("the flow view open when the stream tells flow.stage_changed marks the stage the flow moved to", async ({
-  page,
-}) => {
-  const flow = await lampFlow();
-  await page.goto(`${site.url}?page=flow`);
-  await expect.poll(() => site.streams()).toBe(1);
-  await expect(page.locator("li.flow-stage.is-current")).toHaveAttribute("data-stage", "specify");
-  site.override("flow", { body: JSON.stringify({ ...flow, current: "concept", conditions: [] }) });
-  site.emit({ type: "flow.stage_changed", from: "specify", to: "concept" });
-  await expect(page.locator("li.flow-stage.is-current")).toHaveAttribute("data-stage", "concept");
-  await expect(page.locator("li.flow-unmet-line")).toHaveCount(0);
-  await expect(page.locator("span.flow-unmet")).toHaveCount(0);
-  await expect(page.locator("section.flow-unmet")).toContainText("No condition out of Concept is unmet.");
-});
-
 test("the record loads at a stage whose conditions have no reason: the host leaves reason out, never null (bhn-6fq7v)", async ({
   page,
 }) => {

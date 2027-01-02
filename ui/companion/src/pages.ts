@@ -4,8 +4,8 @@
 
 // The pages that replace the workbench under the band (design-v8.8-m6 §M6.2): Brief, spec.md and the requirements with
 // their credit; Design, the decisions with their status and approval, and each exploration's rounds with their concepts (M6.10d); Develop and verify,
-// every saved version with the tally of its kept build's checks; and the flow view, the stages and transitions of the
-// flow with the current stage marked and each unmet condition. Each reads the newest saved version, as the band does.
+// every saved version with the tally of its kept build's checks. Each reads the newest saved version, as the band does.
+// The flow has no page of its own: the band's timeline shows its stages and the conditions out of the current one.
 // A page's reads are adopted only while it is still the page asked for and no newer draw started, so a late answer
 // never paints over a newer page. A read of the record that fails (main.ts `reread`, `state.stale`) or a feed that is
 // degraded draws the open page again, so a pending draw adopts nothing: while the record is stale a page shows the
@@ -17,7 +17,6 @@ import { getDecisions, getExploration, getExplorations, getFiles, getRequirement
 import { copy } from "./copy";
 import { byId, type Child, emptyState, errorState, fill, h, icon, reflowing, skeleton, status } from "./dom";
 import { explorationView } from "./explorations";
-import { edgesOf, evaluated, stageTitle, unmet } from "./flow";
 import { explorationSection } from "./rounds";
 import { latestOf, type RecordModel } from "./record";
 import { type Page, set, state, subscribe } from "./state";
@@ -40,7 +39,6 @@ const TITLE: Record<Page, string> = {
   brief: copy.phases.titles.brief,
   design: copy.phases.titles.design,
   develop: copy.phases.titles.develop,
-  flow: copy.flow.title,
 };
 /** The title of a page, as its heading and the band say it. */
 export const pageTitle = (page: Page): string => TITLE[page];
@@ -275,96 +273,10 @@ function developPage(): Child[] {
   ];
 }
 
-function flowPage(): Child[] {
-  const { flow } = model();
-  const f = copy.flow;
-  const edges = edgesOf(flow);
-  const open = unmet(flow);
-  const known = evaluated(flow);
-  const here = stageTitle(flow, flow.current);
-  return [
-    h(
-      "section.page-section.flow-stages",
-      { "aria-labelledby": "flow-stages-title" },
-      h("h2.page-heading", { id: "flow-stages-title" }, f.stages(flow.stages.length)),
-      h(
-        "ol.flow-stage-list",
-        {},
-        flow.stages.map((s) =>
-          h(
-            `li.flow-stage${s.id === flow.current ? ".is-current" : ""}`,
-            { "data-stage": s.id, "data-phase": s.phase, "aria-current": s.id === flow.current ? "step" : null },
-            h("span.flow-stage-title", {}, s.title),
-            h("span.muted", {}, copy.phases.titles[s.phase]),
-            s.id === flow.current ? h("span.flow-current", {}, f.current) : null,
-          ),
-        ),
-      ),
-    ),
-    h(
-      "section.page-section.flow-edges",
-      { "aria-labelledby": "flow-edges-title" },
-      h("h2.page-heading", { id: "flow-edges-title" }, f.transitions(edges.length)),
-      h(
-        "ol.flow-edge-list",
-        {},
-        edges.map((e) =>
-          h(
-            `li.flow-edge${e.from === flow.current ? ".is-out" : ""}`,
-            { "data-from": e.from, "data-to": e.to, "data-transition": String(e.index) },
-            h("span.flow-edge-title", {}, f.edge(stageTitle(flow, e.from), stageTitle(flow, e.to))),
-            e.conditions.length
-              ? h(
-                  "ul.flow-conditions",
-                  {},
-                  e.conditions.map((c) =>
-                    h(
-                      "li.flow-condition",
-                      { "data-pointer": c.pointer, "data-result": c.result },
-                      c.result === "pass"
-                        ? h("span.flow-met", {}, f.met)
-                        : h("span.flow-unmet", {}, copy.unmet.result[c.result]),
-                      " ",
-                      h("span", {}, c.message),
-                    ),
-                  ),
-                )
-              : null,
-          ),
-        ),
-      ),
-    ),
-    h(
-      "section.page-section.flow-unmet",
-      { "aria-labelledby": "flow-unmet-title" },
-      h("h2.page-heading", { id: "flow-unmet-title" }, known ? f.unmet(open.length) : f.unmetUnknown),
-      known ? null : h("p.muted.flow-not-evaluated", {}, f.notEvaluated(here)),
-      open.length
-        ? h(
-            "ul.flow-unmet-list",
-            {},
-            open.map((c) =>
-              h(
-                "li.flow-unmet-line",
-                { "data-pointer": c.pointer, "data-result": c.result },
-                h("p.unmet-message", {}, c.message),
-                c.reason ? h("p.muted", {}, c.reason) : null,
-                h("p", {}, h("span.muted", {}, copy.unmet.next), " ", h("code", {}, c.next)),
-              ),
-            ),
-          )
-        : known
-          ? h("p.muted", {}, f.noneUnmet(here))
-          : null,
-    ),
-  ];
-}
-
 const RENDER: Record<Page, () => Child[] | Promise<Child[]>> = {
   brief: briefPage,
   design: designPage,
   develop: developPage,
-  flow: flowPage,
 };
 
 /** The page whose draw last started, so a failure of another page's read is not this one's. */

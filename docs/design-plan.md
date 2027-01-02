@@ -246,7 +246,7 @@ Every boundary has one machine-readable contract, and no hand-written copy of it
 
 `benchhand` (Typer) subcommands:
 - `mcp [--http] [--project DIR]` starts the MCP server. This is what the MCP configs run.
-- `serve [--project DIR] [--open]` runs the preview host alone (viewer, flow view, gallery) for browsing a project without an agent.
+- `serve [--project DIR] [--open]` runs the preview host alone (the companion page: the model, the record, the checks and the flow's timeline) for browsing a project without an agent.
 - `install --harness X [--user|--project DIR] [--container]` writes the MCP registration, the bootstrap skill, the agent profiles and the harness-specific settings (section 10).
 - `doctor [--warm] [--json]` replaces preflight. `setup [--yes]` replaces setup and includes the FreeCAD managed install.
 - `policy get|set` changes the gate modes and records the DR.

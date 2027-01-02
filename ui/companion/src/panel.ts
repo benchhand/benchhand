@@ -39,7 +39,9 @@ import {
   versionOf,
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe, type Tab, withVisibility } from "./state";
+import { geometryNote } from "./partsfold";
 import { STATUS_KIND } from "./status";
+import { modelGeometry } from "./viewer";
 import { fetchFile, RecordFetchError } from "./url";
 import { packAll, save } from "./zip";
 
@@ -329,6 +331,7 @@ async function partsTab(cur: ServeVersion): Promise<Child[]> {
         pnRef,
         h("span.row-title", {}, p.title),
         h("span.muted", {}, p.material ?? ""),
+        geometryNote(modelGeometry(p.pn)) ? h("span.part-note", {}, geometryNote(modelGeometry(p.pn))) : null,
         expander(p.pn),
       ),
       opened.has(p.pn) ? parameterDetail(cur, base, p.pn) : null,
