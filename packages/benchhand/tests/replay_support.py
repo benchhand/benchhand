@@ -25,7 +25,7 @@ from benchhand_core.project.plan import Plan, PlanStep, begin_plan
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref
 from benchhand_core.project.store import Store, find_store, new_ulid
-from wait_support import poll
+from pause_support import wait_until_ready
 
 OLD, NEW = b"old = 1\n", b"new = 2\n"
 PART = "part.toml"
@@ -91,8 +91,21 @@ def killed_in(pauses: Path, point: str, run: Callable[[], object]) -> None:
             run()
         finally:
             os._exit(1)
-    ready = signal_file(pauses, point, "ready")
-    poll(ready.exists, 10)
-    os.kill(pid, signal.SIGKILL)
-    _, status = os.waitpid(pid, 0)
-    assert ready.exists() and os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status
+    left: list[int] = []
+
+    def ended() -> bool:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            left.append(status)
+        return bool(done)
+
+    # No deadline of its own (bead bhn-thd1c): under load the child took longer than the 10 s it had to reach the point.
+    wait_until_ready(
+        signal_file(pauses, point, "ready"), ended, lambda: f"the child left before {point}: {left}"
+    )
+    if left:  # it wrote the marker, then left on its own: no kill stopped it at the point
+        status = left[0]
+    else:
+        os.kill(pid, signal.SIGKILL)
+        _, status = os.waitpid(pid, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status

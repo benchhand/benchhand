@@ -29,11 +29,11 @@ from typing import Any
 
 import pytest
 from benchhand.cli.edge import build_edge
+from pause_support import HANG_GUARD_SECONDS
 from test_server_build import (
     FAKE_KERNEL,
     PROVIDER,
     SWEEPER,
-    WAIT_S,
     Served,
     World,
     _finished,
@@ -151,15 +151,16 @@ def _serve_with_uv(world: World, cwd: Path, started: list[Served]) -> Served:
 
 
 def _warm_up_ended(server: Served, lamp: Path) -> None:
-    """Wait until the warm-up the bind started has returned and its environments are built."""
+    """Wait until the warm-up the bind started has returned and its environments are built. The waits here are of
+    events a host under load only slows, so their bound is the hang guard (bead bhn-thd1c)."""
     for each in threading.enumerate():
         if each.name == "benchhand-warm-up":
-            each.join(WAIT_S)
+            each.join(HANG_GUARD_SECONDS)
             assert not each.is_alive(), "the warm-up never returned"
     assert server.edge.runtime is not None
     host = server.edge.runtime.hosts(lamp)
     assert host is not None
-    assert host.wait_warm(WAIT_S)
+    assert host.wait_warm(HANG_GUARD_SECONDS)
 
 
 def _record_warm_ups(server: Served) -> threading.Event:
@@ -226,7 +227,7 @@ def test_a_server_that_project_open_bound_builds_twice_and_the_second_build_reus
     server = _serve_with_uv(world, work, served)
     warmed = _record_warm_ups(server)
     _ok(server.call("project.open", {"folder": str(world.lamp)}))
-    assert warmed.wait(WAIT_S), "project.open bound the project and started no warm-up"
+    assert warmed.wait(HANG_GUARD_SECONDS), "project.open bound the project and started no warm-up"
     version = _save(server)
     _warm_up_ended(server, world.lamp)
 
@@ -330,5 +331,7 @@ def test_a_server_whose_client_cant_be_asked_for_roots_warms_the_working_directo
     edge.runtime.hosts.warm = recorded
     served.append(Served(edge))
 
-    assert started.wait(WAIT_S), "the bound working directory's warm-up didn't start before any tool call"
+    assert started.wait(HANG_GUARD_SECONDS), (
+        "the bound working directory's warm-up didn't start before any tool call"
+    )
     assert roots == [world.lamp]

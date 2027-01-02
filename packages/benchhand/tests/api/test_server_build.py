@@ -42,6 +42,7 @@ from benchhand_core.providers import host as provider_host
 from benchhand_core.providers.environments.freecad import FreeCADNotFound
 from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
 from benchhand_core.tools import model_build
+from pause_support import HANG_GUARD_SECONDS
 from test_server_stdio import LAMP_FDM, REPOSITORY, Client, host
 from wait_support import poll, wait_until
 
@@ -248,16 +249,17 @@ def _save(server: Served) -> str:
 
 
 def _finished(server: Served, job_id: str) -> dict[str, Any]:
-    """The job's handle once it left queued and running, through jobs.status. It polls to a terminal state, and a job
-    that never ends fails the test at the WAIT_S watchdog, where returning a ``running`` handle would read as a
-    failed build."""
+    """The job's handle once it left queued and running, through jobs.status. It polls to a terminal state, never
+    returning a ``running`` handle, which would read as a failed build. Its bound is the hang guard, no speed check: a
+    build under load took longer than the 60 s it had (bead bhn-thd1c), and a job that never ends is caught by
+    pytest-timeout."""
     handles: list[dict[str, Any]] = []
 
     def ended() -> bool:
         handles[:] = [_ok(server.call("jobs.status", {"job_id": job_id}))]
         return handles[0]["status"] not in RUNNING
 
-    wait_until(ended, WAIT_S, what=f"job {job_id} to end")
+    wait_until(ended, HANG_GUARD_SECONDS, what=f"job {job_id} to end")
     return handles[0]
 
 

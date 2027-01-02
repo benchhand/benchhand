@@ -6,7 +6,9 @@
 
 The wait ends on an event the child causes: it writes ``<point>.ready``, or it leaves. Its bound is no speed check:
 it is far past the test's own timeout, so a host under load only makes the wait longer, never a failure, and a child
-that hangs is caught by pytest-timeout, which fails the test with a stack of where it waits."""
+that hangs is caught by pytest-timeout, which fails the test with a stack of where it waits. A wait of another event a
+host under load only slows, such as a job reaching its end, takes the same bound (``HANG_GUARD_SECONDS``). The tests the
+root pytest config collects reach this module through its `pythonpath`, so it needs no package dependency."""
 
 from __future__ import annotations
 
