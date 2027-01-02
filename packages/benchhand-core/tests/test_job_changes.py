@@ -17,7 +17,9 @@ from benchhand_core.jobs.changes import JobChanges
 WAIT_S = 30.0
 
 
-def test_a_wait_ends_at_the_job_s_next_progress_and_at_once_on_a_job_that_doesn_t_run() -> None:
+def test_a_wait_ends_at_the_job_s_next_progress_and_at_once_on_a_job_that_doesn_t_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A wait on a running job returns the change that moved its version, with the progress reported; a report or
     a status that changes nothing wakes no one, and a queued job's start does. A job never started, or ended,
     answers at once, so no wait outlives its job."""
@@ -31,12 +33,17 @@ def test_a_wait_ends_at_the_job_s_next_progress_and_at_once_on_a_job_that_doesn_
     kept.progressed("job-a", None, None)  # the same progress: no change
     waiting = threading.Event()
     found: list[object] = []
+    block = kept._changed.wait  # noqa: SLF001 - the one sign that the waiter is blocked on the condition
 
-    def wait() -> None:
-        waiting.set()
-        found.append(kept.wait("job-a", before.version, WAIT_S))
+    def entered(timeout: float | None = None) -> bool:
+        waiting.set()  # the lock is held until the condition lets it go, so no publish precedes the block
+        return block(timeout)
 
-    waiter = threading.Thread(target=wait)
+    monkeypatch.setattr(kept._changed, "wait", entered)  # noqa: SLF001
+    # a wait longer than the join below: one that no publish woke is still blocked when the join gives up
+    waiter = threading.Thread(
+        target=lambda: found.append(kept.wait("job-a", before.version, 4 * WAIT_S)), daemon=True
+    )
     waiter.start()
     assert waiting.wait(WAIT_S)
     kept.progressed("job-a", 0.3, "assemble running")
