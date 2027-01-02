@@ -38,7 +38,13 @@ without lib3mf or trimesh: each part's readback and each plate's is ``unknown`` 
 as a kernel provider built for protocol schema 2.24.0 does, except with the second argument ``outdated``, which
 lists neither, as an older provider (beads bhn-ni4ib.43, bhn-jathi). With ``deaf``, its ``parts`` stage writes ``deaf.json`` in the
 request's ``outDir``, naming its pid and process group, and then ignores the protocol's cancel and never answers, so
-only the host's kill at the end of the cancel grace ends it (PR #1227 review r1). With ``topopt``, each part's
+only the host's kill at the end of the cancel grace ends it (PR #1227 review r1). With ``gated=<folder>``, it takes two
+requests at once, and each part of a ``parts`` request is gated by the named pipes of ``<folder>`` that name it
+(bead bhn-li8vg): with ``<pn>.deaf`` the request writes its pid and process group to that pipe, before it writes
+anything, and then ignores the cancel as ``deaf`` does; with ``<pn>.arrived`` and ``<pn>.release`` it writes its
+files, then its pid and process group to the first, and answers only once the test has opened the second and
+closed it. Each open of a pipe waits for the test's end of it, so the test reads each arrival, and lets each
+request on, with no polling. With ``topopt``, each part's
 features document holds that part alone, with the planes ``fixed_end``, ``load_strip`` and ``top_pad`` a topology
 run names, as ``topopt.test_run.features_of`` writes it (PR #1269 review r1)."""
 
@@ -115,6 +121,9 @@ def _mesh(fmt: str, text: str) -> bytes:
 
 NAME = sys.argv[1] if len(sys.argv) > 1 else "kernel-build123d"
 WRONG = sys.argv[2] if len(sys.argv) > 2 else None
+GATED = "gated="
+GATES = Path(WRONG.removeprefix(GATED)) if WRONG is not None and WRONG.startswith(GATED) else None
+"""The folder of the named pipes that gate each part of a ``parts`` request, with ``gated=<folder>``."""
 NO_ORACLE = "no-oracle"
 _UNREAD = {"status": "unknown", "failures": [], "reason": "readback.oracle_missing"}
 """The readback of a print pair or a plate on a kernel environment without lib3mf or trimesh."""
@@ -124,7 +133,7 @@ provider = Provider(
     "1.0.0",
     ProviderOptions(
         needs=Needs(freecad=False, chromium=False, network=False),
-        max_in_flight=1,
+        max_in_flight=1 if GATES is None else 2,
         optional_features=FEATURES
         if WRONG == "outdated"
         else (*FEATURES, "integer-parameters", "step-import"),
@@ -336,6 +345,26 @@ def _deaf(out_dir: Path) -> None:
     time.sleep(STALL_SECONDS)
 
 
+def _gate(pns: list[str], suffix: str) -> Path | None:
+    """The first pipe ``<pn><suffix>`` of ``GATES`` for a part of ``pns``, or None."""
+    if GATES is None:
+        return None
+    return next((GATES / f"{pn}{suffix}" for pn in pns if (GATES / f"{pn}{suffix}").is_fifo()), None)
+
+
+def _announce(pipe: Path) -> None:
+    """Write this process's pid and group to ``pipe``: its open waits for the test to open it for reading."""
+    with pipe.open("w", encoding="utf-8") as told:
+        told.write(json.dumps({"pid": os.getpid(), "group": os.getpgid(0)}))
+
+
+def _held(arrived: Path) -> None:
+    """Say the request arrived on ``arrived``, then wait for the test to open its ``release`` pipe and close it."""
+    _announce(arrived)
+    with arrived.with_suffix(".release").open(encoding="utf-8") as release:
+        release.read()
+
+
 @provider.hook("kernel", "build")
 def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
@@ -344,6 +373,11 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert params.input["stage"] == "parts"
     if WRONG == "deaf":
         _deaf(Path(ctx.out_dir))
+    pns = [part["pn"] for part in params.input["parts"]]
+    deaf = _gate(pns, ".deaf")
+    if deaf is not None:  # ignores the cancel, as ``deaf`` does
+        _announce(deaf)
+        time.sleep(STALL_SECONDS)
     rows, artifacts = [], []
     for part in params.input["parts"]:
         pn, outputs = part["pn"], part["outputs"]
@@ -374,6 +408,9 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
             rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})
     kernel = {**KERNEL, "name": NAME.removeprefix("kernel-")}
     output = {"stage": "parts", "kernel": kernel, "parts": rows}
+    arrived = _gate(pns, ".arrived")
+    if arrived is not None:
+        _held(arrived)
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=output)
 
 
