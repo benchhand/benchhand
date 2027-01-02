@@ -790,6 +790,16 @@ tasks:
 
   # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
   # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.
+  # Profile one workload (docs/performance.md, ADR-0035): py-spy with --subprocesses --idle --native to a speedscope
+  # file and an SVG, and memray or pyinstrument when asked, into profile/<stamp>/, which git ignores.
+  # `task profile -- benchhand doctor`, `task profile -- --memray python -m pytest tests/test_x.py`.
+  profile:
+    desc: Profile one workload with py-spy, and memray or pyinstrument, into profile/.
+    cmds:
+      - |
+        set -- {{.CLI_ARGS}}
+        uv run python tools/profile/profile_workload.py "$@"
+
   bench:
     desc: The wall-time budgets of the plan's performance goals, serially.
     cmds:

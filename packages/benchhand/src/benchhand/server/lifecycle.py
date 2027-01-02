@@ -196,6 +196,11 @@ class Lifecycle:
         while not self._finished.wait(POLL_S):
             pass
 
+    def seconds_left(self) -> float | None:
+        """The seconds until the exit deadline, at least 0; None before the first end signal fixed it."""
+        deadline = self.exit_deadline
+        return None if deadline is None else max(deadline - self._clock(), 0.0)
+
     def _run(self) -> None:
         self._events.get()  # the first end signal, of either kind, is T
         began = self._clock()

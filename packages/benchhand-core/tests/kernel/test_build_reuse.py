@@ -44,6 +44,7 @@ from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, b
 from benchhand_core.kernel.part_cache import CachedOutput, Evicted, KernelResult, PartCache, evict, store
 from benchhand_core.kernel.part_key import part_key as key_of
 from benchhand_core.kernel.reuse import reused_paths
+from benchhand_core.kernel.stage_times import BUILD_STAGES, INNER_STAGES
 from benchhand_core.project import job as job_module
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.load import load_part
@@ -55,6 +56,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifact
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, host_failure
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from metrics_support import Point, collected, drained, reader
 from project.save_support import World, saved, saving_failed_checks, world
 from repo_support import CHECKOUT
 
@@ -326,15 +328,40 @@ def _files_of(done: BuildDone, pn: str) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in sorted(folder.iterdir())}
 
 
+def _assert_build_metrics(points: list[Point], project: World) -> None:
+    """The metrics of the lamp's second build (ADR-0035): its stages by name, the kernel's by provider, one part
+    lookup missed (LMP-0004) and every other hit, and no attribute naming the project's folder, a version or a
+    part, however plain the name."""
+    stages = [point for point in points if point.metric == "benchhand.build.stage.duration"]
+    by_stage = {point.attributes["stage"] for point in stages}
+    assert {"parts", "assemble", "checks", "finish", "kernel"} <= by_stage, by_stage
+    assert by_stage <= {*BUILD_STAGES, *INNER_STAGES}, by_stage
+    assert {
+        point.attributes.get("provider") for point in stages if point.attributes["stage"] == "kernel"
+    } == {"kernel-cadquery"}
+    lookups = {
+        (point.metric, point.attributes["kind"]): point.amount
+        for point in points
+        if point.metric.startswith("benchhand.cache.")
+    }
+    assert lookups == {("benchhand.cache.misses", "part"): 1, ("benchhand.cache.hits", "part"): 5}
+    values = {value for point in points for value in point.attributes.values()}
+    assert values <= {*BUILD_STAGES, *INNER_STAGES, "kernel-cadquery", "part"}, values
+    assert project.folder.name not in values  # a plain name, which the label pattern alone would let through
+
+
 def test_a_changed_part_alone_is_dispatched_and_every_other_made_part_is_reused(tmp_path: Path) -> None:
     """PR-justified: design-v8.7 §9 Part cache, reuse never credits a part from other inputs; it is the one test of
     a reused part keeping every stored byte while a changed one is built, and a wrong hit is false credit."""
+    reader()
     project = _lamp(tmp_path)
     first, _ = _build(project, _save(project, "0.1.0"))
     _edit(project.folder / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+    drained()
 
     done, kernel = _build(project, _save(project, "0.2.0"))
 
+    _assert_build_metrics(collected(), project)
     assert kernel.parts == ["LMP-0004"]
     assert _states(done) == {pn: "built" if pn == "LMP-0004" else "reused" for pn in LAMP_PARTS}
     rows, before, outputs = (

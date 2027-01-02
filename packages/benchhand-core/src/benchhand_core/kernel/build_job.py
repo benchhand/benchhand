@@ -1884,7 +1884,7 @@ def _ask_stage(
     built, clock = timed
     pns = [each.pn for each in stage.parts]
     begun = clock.since_start()
-    with clock.stage("kernel", provider_of(name)):
+    with clock.stage("kernel", provider_of(name), provider=provider_of(name)):
         reply = kernel.build_parts(name, out_dir, stage)
     _part_times(reply, begun, clock)
     for pn, refused in reply.refused.items():
@@ -1923,7 +1923,7 @@ def _part_times(reply: KernelParts, begun: float, clock: StageClock) -> None:
         return
     for row in reply.output.parts:
         if row.seconds is not None:
-            clock.add("part", row.pn, begun, row.seconds)
+            clock.add("part", row.pn, begun, row.seconds, provider=reply.provider)
 
 
 def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:

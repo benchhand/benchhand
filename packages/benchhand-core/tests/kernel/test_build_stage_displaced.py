@@ -25,6 +25,7 @@ from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.diagnostics import DISPLACED_BY, PROVIDER_EXITED, host_failure
+from metrics_support import collected, drained, reader
 
 DISPLACED = host_failure(PROVIDER_EXITED, "the provider was killed", detail={DISPLACED_BY: 3})
 CRASHED = host_failure(PROVIDER_EXITED, "the provider exited: its output ended")
@@ -207,7 +208,10 @@ def test_a_request_s_wait_for_its_provider_s_slot_is_a_stage_of_its_own_until_it
     is no run: the request may still end unsent. A request that found its slot free is timed from the call, when it
     went out, and has no stage when it never did (bead bhn-uoykc). The
     build starts at 10 s on the timeline and calls at 11 s. The full paths through the provider host are
-    ``api/provider_discovery/test_send_budget.py``'s and ``api/test_build_tools.py``'s."""
+    ``api/provider_discovery/test_send_budget.py``'s and ``api/test_build_tools.py``'s. Each stage is also its
+    metric, by its own name and its provider (ADR-0035), so a wait is never recorded as ``other``."""
+    reader()
+    drained()
     outcome = first if isinstance(first, HookOutcome) else failed(first)
     timeline = _Timeline()
     kernel = _kernel(tmp_path, [outcome, ANSWERED], [], scripts=(scripts, timeline))
@@ -220,3 +224,8 @@ def test_a_request_s_wait_for_its_provider_s_slot_is_a_stage_of_its_own_until_it
     assert [(each.stage, each.detail, each.offset_s, each.seconds) for each in clock.times()] == [
         (stage, "kernel-build123d kernel/build", offset, seconds) for stage, offset, seconds in stages
     ]
+    assert sorted(
+        (point.attributes["stage"], point.attributes.get("provider"))
+        for point in collected()
+        if point.metric == "benchhand.build.stage.duration"
+    ) == sorted((stage, "kernel-build123d") for stage, _offset, _seconds in stages)

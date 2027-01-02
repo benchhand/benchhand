@@ -42,6 +42,11 @@ dev = [
   "pytest-codspeed==5.1.0",        # the CodSpeed benchmarks in tests/benchmarks (docs/testing.md)
   "pytest-socket==0.7.0",
   "syrupy==8.0.2",
+  # The profilers of `task profile` (docs/performance.md, ADR-0035): dev-only, never shipped.
+  "py-spy==0.4.4",
+  "pyinstrument==5.1.4",
+  "memray==1.21.1; sys_platform != 'win32'",
+  "viztracer==1.1.1",                        # 2.0.0 is inside renovate's 7-day minimum release age
 ]
 
 [tool.ruff]
@@ -533,6 +538,16 @@ forbidden_modules = ["benchhand_core.checks.motion"]
 # build's motion stage (M6.9b). That path reaches checks.motion only as a tool of the registry: no collision check
 # reads a motion result through it.
 ignore_imports = ["benchhand_core.middleware.build -> benchhand_core.tools.wiring"]
+
+# ADR-0035: the core records metrics through one module, benchhand_core.telemetry, on the OpenTelemetry API. import-linter
+# sees an external package whole, so the ban on the SDK itself (opentelemetry.sdk, opentelemetry.exporter) in every
+# shipped library package is the ast-grep rule rules/no-import-otel-sdk-in-libraries.yml.
+[[tool.importlinter.contracts]]
+name = "Only benchhand_core.telemetry imports OpenTelemetry in the libraries"
+type = "forbidden"
+source_modules = ["benchhand_core", "benchhand_provider", "benchhand_contracts"]
+forbidden_modules = ["opentelemetry"]
+ignored_imports = ["benchhand_core.telemetry -> opentelemetry"]
 
 [[tool.importlinter.contracts]]
 name = "The packages keep their layers"

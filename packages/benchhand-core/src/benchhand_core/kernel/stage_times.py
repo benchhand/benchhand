@@ -8,7 +8,8 @@ A :class:`StageClock` times the stages of one build. ``stage`` is a context mana
 job's log as the stage begins, and an ``end`` line with its seconds as it ends, however it ends, and keeps a
 :class:`StageTime` for the payload's ``stages``. ``add`` keeps a stage timed elsewhere, such as a part's own seconds,
 which the kernel provider reports, and writes only its ``end`` line, which carries its seconds: its start was never
-seen here. The build's top-level stages also set the job's progress: the fraction of them
+seen here. Each stage kept is also recorded as a metric, by its name and the provider it ran on
+(:func:`~benchhand_core.telemetry.stage_seconds`, ADR-0035), never by its detail, which may name a part. The build's top-level stages also set the job's progress: the fraction of them
 done and the one running.
 
 As each top-level stage ends, the clock also takes the findings the build holds that no earlier stage ended with, from
@@ -40,6 +41,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 
+from benchhand_core import telemetry
 from benchhand_core.jobs.provisional import Provisional, StageFinding
 
 __all__ = ["BUILD_STAGES", "MAX_STAGES", "StageClock", "StageTime", "Timed", "build_fraction"]
@@ -58,6 +60,9 @@ BUILD_STAGES = (
 )
 """The build's top-level stages, in the order it runs them: the fraction of them done is the job's progress, and the
 one running its message, ``attach`` the last (``model.build`` runs it after the build)."""
+INNER_STAGES = ("kernel", "part", "provider_start", "request_wait", "request")
+"""The stages timed inside a top-level one: a kernel's session, one part, a provider's start, one request's wait for a slot and one request."""
+telemetry.bound(telemetry.STAGE, (*BUILD_STAGES, *INNER_STAGES))
 MAX_STAGES = 10000
 """The most stages a payload lists, the contract's bound: a build past it keeps its first ones."""
 _DETAIL_MAX = 200
@@ -153,10 +158,11 @@ class StageClock:
         self._failed = failed
 
     @contextmanager
-    def stage(self, name: str, detail: str | None = None) -> Iterator[Timed]:
+    def stage(self, name: str, detail: str | None = None, *, provider: str | None = None) -> Iterator[Timed]:
         """Time the stage ``name`` on ``detail`` while the block runs. A block that did none of the stage's work says
         so with ``skip()``: the stage is then left out of ``times``, so the payload never lists as run a stage that
-        wasn't, and its log line says ``skipped``. It counts as done for the progress either way."""
+        wasn't, and its log line says ``skipped``. It counts as done for the progress either way. ``provider`` names
+        the provider the stage ran on, for its metric."""
         begun = self._clock()
         self._write(name, detail, "start")
         top = name in BUILD_STAGES
@@ -172,17 +178,21 @@ class StageClock:
             if timed.skipped:
                 self._write(name, detail, "skipped")
             else:
-                self.add(name, detail, begun - self._started, seconds)
+                self.add(name, detail, begun - self._started, seconds, provider=provider)
             if top:
                 self._stage_ended(name)
 
-    def add(self, name: str, detail: str | None, offset_s: float, seconds: float) -> None:
-        """Keep a stage timed elsewhere, and write its ``end`` line."""
+    def add(
+        self, name: str, detail: str | None, offset_s: float, seconds: float, *, provider: str | None = None
+    ) -> None:
+        """Keep a stage timed elsewhere, run on ``provider`` when it names one, write its ``end`` line and record
+        its metric."""
         kept = StageTime(name, detail, max(offset_s, 0.0), max(seconds, 0.0))
         with self._lock:
             if len(self._times) < MAX_STAGES:
                 self._times.append(kept)
         self._write(name, detail, f"end {kept.seconds:.3f} s")
+        telemetry.stage_seconds(name, kept.seconds, provider)
 
     def since_start(self) -> float:
         """The seconds since the build started, on the clock's own reading."""

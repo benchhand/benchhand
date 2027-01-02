@@ -21,6 +21,9 @@ dependencies = [
   "benchhand-sdk",
   "mcp==2.3.0",
   "openfeature-sdk==0.10.0",
+  # The metrics SDK (ADR-0035): `benchhand.metrics` exports the core's metrics to a local file, and to OTLP only when
+  # configured. Its API version moves with it.
+  "opentelemetry-sdk==1.46.2",
   "platformdirs>=4.14",
   "typer>=0.15",
 ]
