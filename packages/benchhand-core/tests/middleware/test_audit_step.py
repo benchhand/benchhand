@@ -15,10 +15,13 @@ import json
 import multiprocessing
 import os
 import shutil
+import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, tzinfo
 from importlib.resources import files
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import platformdirs
@@ -531,6 +534,72 @@ def test_a_file_another_process_holds_locked_gives_the_warning_at_once_and_no_li
     assert [finding.code for finding in result.findings] == [findings.AUDIT_NOT_WRITTEN]
     assert "lock" in result.findings[0].message
     assert lines_in(project / AUDIT_PATH) == []
+
+
+class _ObservedLock:
+    """The audit folder's own lock, with ``blocked`` set when a thread finds it held and has to wait."""
+
+    def __init__(self, inner: threading.Lock, blocked: threading.Event) -> None:
+        self._inner = inner
+        self._blocked = blocked
+
+    def __enter__(self) -> None:
+        if not self._inner.acquire(blocking=False):
+            self._blocked.set()
+            self._inner.acquire()
+
+    def __exit__(
+        self,
+        _kind: type[BaseException] | None,
+        _value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self._inner.release()
+
+
+def test_two_calls_of_one_process_that_end_at_once_both_write_their_line(
+    project: Path, day: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job's end and the commit of another call of the same server land together (bead bhn-o3ujq). The first
+    call holds the day file's real ``flock`` while the second commits: the second waits for the folder's own lock
+    and then writes, and never reads the first one's ``flock`` as another process's."""
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    (folder / day).touch()
+    chain = chain_of(bound("example.read"))
+    second_reached = threading.Event()  # the second call waits for the folder's lock, or has tried the flock
+    started: list[threading.Thread] = []
+    second: list[Any] = []
+    real_lock = audit_module._directory_lock
+    real_flock = fcntl.flock
+
+    def observed_lock(descriptor: int) -> Any:
+        return _ObservedLock(real_lock(descriptor), second_reached)
+
+    def second_call() -> None:
+        second.append(chain.call("example.read", encoded({}), replace(context(project), call_id="call-2")))
+
+    def flock(descriptor: int, operation: int) -> None:
+        if started:  # the second call's own attempt: taken, or refused by the first one's lock
+            try:
+                real_flock(descriptor, operation)
+            finally:
+                second_reached.set()
+            return
+        real_flock(descriptor, operation)  # the first call now holds the day file's lock
+        started.append(threading.Thread(target=second_call))
+        started[0].start()
+        second_reached.wait(timeout=30)
+
+    monkeypatch.setattr(audit_module, "_directory_lock", observed_lock)
+    monkeypatch.setattr(fcntl, "flock", flock)
+
+    first = chain.call("example.read", encoded({}), context(project))
+    started[0].join(timeout=30)
+
+    assert first.findings == []
+    assert second[0].findings == []
+    assert sorted(entry["call_id"] for entry in entries_in(folder)) == ["call-1", "call-2"]
 
 
 def _aged(folder: Path, name: str, days: float) -> Path:
