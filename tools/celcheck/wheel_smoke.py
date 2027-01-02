@@ -75,7 +75,7 @@ GO_PROGRAMS = frozenset({"go", "gofmt"})
 """The programs of a Go toolchain that `system_folder` leaves out."""
 DECOY = "#!/bin/sh\necho 'the decoy benchhand-celcheck on PATH ran' >&2\nexit 3\n"
 """The `benchhand-celcheck` first on each environment's `PATH`: a lookup that searched `PATH` would run it."""
-SCANNER_REF = "3a824314def9799e7e9aced630590e0cea259900"  # v3.16.0
+SCANNER_REF = "70a57447d20a9e13739aa0889ac987508c11a16c"  # v3.17.0
 """The ci-workflows commit of the package-contents scanner, the one release.yml and ci.yml run. Renovate bumps it with
 the version comment (renovate.json)."""
 SCANNER_RESOLUTION = "2026-12-21T00:00:00Z"
