@@ -439,22 +439,32 @@ def merged(
     subjects: list[SweepSubject] = []
     used: dict[Side, Hit] = {}
     for joint in request.joints:
-        if not _moves(joint):
-            fixed = given.pop((joint.joint, None), None)
-            if fixed is None and fresh is None:
-                fixed = KernelSweepFixed(joint=joint.joint, status="not_applicable", reason="fixed_joint")
-            if fixed is not None:
-                subjects.append(fixed)
+        if _moves(joint):
+            subjects.extend(_sides_of(joint.joint, given, hits, used))
             continue
-        for side in SWEEP_SIDES:
-            found = given.pop((joint.joint, side), None)
-            if found is None and (cached := hits.subject((joint.joint, side))) is not None:
-                found = cached
-                used[(joint.joint, side)] = hits.hits[(joint.joint, side)]
-            if found is not None:
-                subjects.append(found)
+        fixed = given.pop((joint.joint, None), None)
+        if fixed is None and fresh is None:
+            fixed = KernelSweepFixed(joint=joint.joint, status="not_applicable", reason="fixed_joint")
+        if fixed is not None:
+            subjects.append(fixed)
     subjects.extend(given.values())
     return subjects, used
+
+
+def _sides_of(
+    joint: str, given: dict[tuple[str, str | None], SweepSubject], hits: SweepHits, used: dict[Side, Hit]
+) -> list[SweepSubject]:
+    """The subject of each side of the moving ``joint``: the reply's, taken out of ``given``, else its hit's, which
+    goes into ``used``."""
+    found: list[SweepSubject] = []
+    for side in SWEEP_SIDES:
+        subject = given.pop((joint, side), None)
+        if subject is None and (cached := hits.subject((joint, side))) is not None:
+            subject = cached
+            used[(joint, side)] = hits.hits[(joint, side)]
+        if subject is not None:
+            found.append(subject)
+    return found
 
 
 def _reused_from(hit: Hit) -> CheckResultReusedFrom:
@@ -507,12 +517,9 @@ def store_swept(
     """Store each side of ``reply``, the ``joint_sweep`` hook's whole reply, that ``documents`` keys and the
     store-time guard passes (design §5.6), with the near set of its envelope; the store itself checks the reply's
     coverage first. The warnings of the stores that failed or found a conflict."""
-    output = (reply.result or {}).get("output")
-    subjects = ((output or {}).get("values") or {}).get("subjects") if isinstance(output, dict) else None
     keyed: dict[Side, SweepSideKeyDocument] = {}
-    for subject in subjects if isinstance(subjects, list) else ():
-        side = (subject.get("joint"), subject.get("side")) if isinstance(subject, dict) else None
-        document = documents.get(side) if side is not None else None  # type: ignore[arg-type]
+    for subject in _raw_subjects(reply):
+        document = documents.get((subject.get("joint"), subject.get("side")))  # type: ignore[arg-type]
         if document is not None and subject.get("status") in ("pass", "fail"):
             near = _guarded(scene, document, subject)
             if near is not None:
@@ -521,18 +528,32 @@ def store_swept(
                 )
     findings = []
     for done in store_sweep_sides(cache, reply, keyed, produced):
-        if done.outcome == "failed":
-            message = (
-                "a joint sweep side couldn't be stored in the result cache, so the next build sweeps it again"
-            )
-            findings.append(warning(STORE_FAILED, producer_of(done.key), message))
-        elif done.outcome == "conflict":
-            message = (
-                "a joint sweep side's result-cache entry holds another sweep of the same inputs, so it is marked not "
-                "reusable and the next build sweeps it again"
-            )
-            findings.append(warning(STORE_CONFLICT, producer_of(done.key), message))
+        message = _STORE_WARNINGS.get(done.outcome)
+        if message is not None:
+            findings.append(warning(message[0], producer_of(done.key), message[1]))
     return findings
+
+
+_STORE_WARNINGS: Final = {
+    "failed": (
+        STORE_FAILED,
+        "a joint sweep side couldn't be stored in the result cache, so the next build sweeps it again",
+    ),
+    "conflict": (
+        STORE_CONFLICT,
+        "a joint sweep side's result-cache entry holds another sweep of the same inputs, so it is marked not "
+        "reusable and the next build sweeps it again",
+    ),
+}
+"""The warning of each store outcome a build reports: its code and message."""
+
+
+def _raw_subjects(reply: HookOutcome) -> list[dict[str, Any]]:
+    """The subjects of ``reply``'s raw output, each an object, for the store-time guard to read."""
+    output = (reply.result or {}).get("output")
+    values = output.get("values") if isinstance(output, dict) else None
+    subjects = values.get("subjects") if isinstance(values, dict) else None
+    return [each for each in subjects if isinstance(each, dict)] if isinstance(subjects, list) else []
 
 
 def _guarded(
