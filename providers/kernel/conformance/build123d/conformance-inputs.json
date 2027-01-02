@@ -902,5 +902,20 @@
         }
       }
     ]
+  },
+  "cli/run": {
+    "call": {
+      "command": "probe",
+      "args": []
+    },
+    "expect": {
+      "coverage": "pass"
+    },
+    "outside": {
+      "command": "probe",
+      "args": [
+        "--words"
+      ]
+    }
   }
 }

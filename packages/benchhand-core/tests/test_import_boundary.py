@@ -362,8 +362,9 @@ def test_benchhand_provider_has_no_code_that_loads_a_provider_in_process() -> No
         if (sites := loading_sites(path.read_text(encoding="utf-8")))
     }
     assert len(sources) > 10
-    # The one dynamic import is the package's lazy attribute lookup, which loads only its own submodules.
-    assert found == {"__init__.py": ["import_module"]}
+    # Two dynamic imports: the package's lazy attribute lookup, which loads only its own submodules, and the probe's
+    # ``python_module`` need, which imports a module the provider depends on (never a provider) to say whether it loads.
+    assert found == {"__init__.py": ["import_module"], "probe.py": ["import_module"]}
     for name in benchhand_provider.__all__:
         value = getattr(benchhand_provider, name)
         # A constant such as AT_EXIT_SECONDS has no __module__; its lazy-import entry names where it comes from.
@@ -562,8 +563,8 @@ from . import discovery
 
 
 def test_acceptance_the_mount_reaches_the_host_only_through_the_chain_call_of_a_tool() -> None:
-    """The mount imports nothing of ``benchhand_core.providers`` and asks the host for one thing, ``inspect()``,
-    which starts nothing. Every call goes through ``Edge.call``, so through the chain, to the tool body."""
+    """The mount imports nothing of ``benchhand_core.providers`` and asks the host for two things, ``inspect()`` and
+    ``allow_unsupported_freecad()`` (the ``--allow-unsupported`` option), which start nothing. Every call goes through ``Edge.call``, so through the chain, to the tool body."""
     tree = ast.parse(PROVIDER_COMMANDS.read_text(encoding="utf-8"))
     imported = [
         node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.level == 0
@@ -578,7 +579,7 @@ def test_acceptance_the_mount_reaches_the_host_only_through_the_chain_call_of_a_
         and isinstance(node.value, ast.Attribute)
         and node.value.attr == "providers"
     }
-    assert host_uses == {"inspect"}
+    assert host_uses == {"inspect", "allow_unsupported_freecad"}
     calls = {
         node.func.attr
         for node in ast.walk(tree)
